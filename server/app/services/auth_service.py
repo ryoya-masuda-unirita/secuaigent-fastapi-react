@@ -7,7 +7,6 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import password_mismatch_store
-from app.core.config import get_password_reset_settings
 from app.core.password_policy import check_password_not_reused, verify_password_strength
 from app.core.security import create_access_token, hash_password, verify_password_async
 from app.models.user import User
@@ -309,13 +308,8 @@ class AuthService:
                 detail=INVALID_CREDENTIALS_MESSAGE,
             )
 
-        settings = get_password_reset_settings()
         if await password_mismatch_store.is_locked_out(
-            user.id,
-            tenant_id,
-            settings.max_failure_attempts,
-            settings.lockout_minutes,
-            redis_client,
+            user.id, tenant_id, redis_client
         ):
             raise HTTPException(
                 status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -331,11 +325,7 @@ class AuthService:
 
         if not await verify_password_async(old_password, latest.password):
             if await password_mismatch_store.record_failure_and_check_lockout(
-                user.id,
-                tenant_id,
-                settings.max_failure_attempts,
-                settings.lockout_minutes,
-                redis_client,
+                user.id, tenant_id, redis_client
             ):
                 raise HTTPException(
                     status_code=status.HTTP_429_TOO_MANY_REQUESTS,
