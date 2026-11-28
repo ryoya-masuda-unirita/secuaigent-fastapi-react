@@ -1,4 +1,5 @@
-from datetime import UTC, datetime
+import re
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -1170,3 +1171,38 @@ class TestGetPromptTemplatesTieBreaker:
         assert response.status_code == 200
         ids = [t["id"] for t in response.json()["content"]]
         assert ids == sorted((t.id for t in templates), reverse=True)
+
+
+@pytest.mark.asyncio
+class TestPromptTemplateUpdatedAtTimezone:
+    """一覧の updatedAt をタイムゾーン付きで返すこと（NAW-1480）"""
+
+    async def test_list_updated_at_has_timezone_and_saved_time(
+        self,
+        client: AsyncClient,
+        admin_headers: dict[str, str],
+        session: AsyncSession,
+        tenant: Tenant,
+    ) -> None:
+        """一覧の更新日時は、画面が日本時間に直せるよう、タイムゾーン付きで保存した時刻のとおりに返ること"""
+        before = datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=1)
+        saved = PromptTemplate(
+            tenant_id=tenant.id, name="日時の確認", description=None, system_prompt="p"
+        )
+        session.add(saved)
+        await session.commit()
+
+        async with client as c:
+            response = await c.get(
+                "/api/admin/prompt-templates",
+                params={"search": "日時の確認"},
+                headers=admin_headers,
+            )
+
+        assert response.status_code == 200
+        updated_at = next(
+            t["updatedAt"] for t in response.json()["content"] if t["id"] == saved.id
+        )
+        assert re.search(r"(Z|[+-]\d{2}:\d{2})$", updated_at)
+        after = datetime.now(UTC) + timedelta(seconds=1)
+        assert before <= datetime.fromisoformat(updated_at) <= after
