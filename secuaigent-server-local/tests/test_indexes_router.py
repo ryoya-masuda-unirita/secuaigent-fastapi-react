@@ -634,6 +634,37 @@ class TestDeleteFile:
         assert file is not None
         assert file.status == FileStatus.DELETED
 
+    async def test_list_files_excludes_logically_deleted_after_delete(
+        self,
+        client: httpx.AsyncClient,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        """学習解除（論理削除）したファイルが状態未指定の一覧にも総件数にも出ないこと"""
+        for file_id in ["f1", "f2", "f3"]:
+            await insert_file(session_factory, file_id)
+        res = await client.request(
+            "DELETE", f"{BASE}/files/f2", json={"deletionServiceName": "del"}
+        )
+        assert res.status_code == 204
+
+        res = await client.get(
+            f"{BASE}/files", params={"page": 0, "size": 10}, headers=TENANT
+        )
+        body = res.json()
+        assert [f["id"] for f in body["content"]] == ["f1", "f3"]
+        assert body["totalElements"] == 2
+        assert body["numberOfElements"] == 2
+
+        # 状態を明示した検索では、論理削除した行も引き続き取れる
+        res = await client.get(
+            f"{BASE}/files",
+            params={"page": 0, "size": 10, "status": "DELETED"},
+            headers=TENANT,
+        )
+        body = res.json()
+        assert [f["id"] for f in body["content"]] == ["f2"]
+        assert body["totalElements"] == 1
+
     async def test_delete_not_found(
         self, client: httpx.AsyncClient, fake_waha: FakeWahaClient
     ) -> None:
