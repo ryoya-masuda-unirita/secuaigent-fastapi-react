@@ -25,7 +25,7 @@ class FileSearchCondition:
     user_id : str | None
         登録したユーザーの ID。
     status : FileStatus | None
-        ファイルの状態。
+        ファイルの状態。None のときは論理削除（DELETED）を除いたすべて。
     updated_at_from : datetime | None
         更新日時の下限（この日時を含む）。
     updated_at_to : datetime | None
@@ -68,6 +68,10 @@ def _build_conditions(cond: FileSearchCondition) -> list[ColumnElement[bool]]:
         conditions.append(File.user_id == cond.user_id)
     if cond.status is not None:
         conditions.append(File.status == int(cond.status))
+    else:
+        # 状態の指定がない通常の一覧では、学習解除などで論理削除した行を
+        # 一覧にも総件数にも含めない（NAW-1463）。明示的な状態検索は残す。
+        conditions.append(File.status != int(FileStatus.DELETED))
     if cond.updated_at_from is not None:
         conditions.append(File.updated_at >= cond.updated_at_from)
     if cond.updated_at_to is not None:
