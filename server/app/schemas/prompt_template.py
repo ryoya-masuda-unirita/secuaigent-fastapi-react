@@ -1,6 +1,6 @@
-from datetime import datetime
+from datetime import UTC, datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.models.prompt_template import NAME_MAX_LENGTH
 
@@ -44,6 +44,29 @@ class PromptTemplateResponse(BaseModel):
     groups: set[str]
     updatedAt: datetime
     addedAt: datetime | None = None
+
+    @field_validator("updatedAt", "addedAt")
+    @classmethod
+    def _ensure_utc(cls, value: datetime | None) -> datetime | None:
+        """タイムゾーンの無い日時を UTC として扱う。
+
+        タイムゾーンの無い日時で返すと、画面が UTC の時刻を日本時間として表示し
+        9 時間ずれる（NAW-1480）。DB には UTC で保存されるため、ドライバによって
+        タイムゾーンが落ちた値（SQLite など）にも UTC を付け、必ずタイムゾーン付きで返す。
+
+        Parameters
+        ----------
+        value : datetime | None
+            DB から取得した日時。
+
+        Returns
+        -------
+        datetime | None
+            タイムゾーン付きの日時。None はそのまま返す。
+        """
+        if value is None or value.tzinfo is not None:
+            return value
+        return value.replace(tzinfo=UTC)
 
 
 class PagedPromptTemplateResponse(BaseModel):
