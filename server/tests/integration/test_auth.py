@@ -5,7 +5,6 @@ import pytest
 from app.core import password_mismatch_store
 from app.core.password_mismatch_store import LOGIN_FAILURE_THRESHOLD
 from app.core.session_store import SESSION_COOKIE_NAME
-from app.core.config import get_password_reset_settings
 from app.models.group import Group, GroupUser
 from app.services.auth_service import (
     INVALID_CREDENTIALS_MESSAGE,
@@ -24,7 +23,7 @@ from app.models.user import User
 LOGIN_KEY = "test-login-key-1234"
 
 # サービスと同じ設定から取り、.env で上限を変えてもテストが実装とずれないようにする
-MAX_FAILURE_ATTEMPTS = get_password_reset_settings().max_failure_attempts
+MAX_FAILURE_ATTEMPTS = LOGIN_FAILURE_THRESHOLD
 
 
 def _reset_body(
@@ -373,6 +372,43 @@ class TestAuthAPI:
         assert response.status_code == 429
         assert response.json()["message"] == PASSWORD_RESET_LOCKED_MESSAGE
         assert SESSION_COOKIE_NAME not in response.cookies
+
+    async def test_post_auth_login_rejected_after_password_reset_lock(
+        self,
+        client: AsyncClient,
+        test_tenant: Tenant,
+        test_user_with_password: dict[str, Any],
+    ) -> None:
+        """NAW-1464: パスワード再設定で6回失敗してロックされたあとは、正しいパスワードでもログインも再設定もできないこと"""
+        login_id = test_user_with_password["user"].login_id
+        plain_password = test_user_with_password["plain_password"]
+        async with client as c:
+            failures = [
+                await c.post(
+                    "/auth/password/reset",
+                    json=_reset_body(login_id, "WrongPassword999!"),
+                    headers={"X-Tenant-ID": test_tenant.id},
+                )
+                for _ in range(LOGIN_FAILURE_THRESHOLD)
+            ]
+            login_response = await c.post(
+                "/auth/login",
+                json=_login_body(login_id, plain_password),
+                headers={"X-Tenant-ID": test_tenant.id},
+            )
+            reset_response = await c.post(
+                "/auth/password/reset",
+                json=_reset_body(login_id, plain_password),
+                headers={"X-Tenant-ID": test_tenant.id},
+            )
+
+        assert LOGIN_FAILURE_THRESHOLD == 6
+        assert [r.status_code for r in failures] == [403] * 5 + [429]
+        assert login_response.status_code == 429
+        assert login_response.json()["message"] == LOGIN_LOCKED_MESSAGE
+        assert SESSION_COOKIE_NAME not in login_response.cookies
+        assert reset_response.status_code == 429
+        assert reset_response.json()["message"] == PASSWORD_RESET_LOCKED_MESSAGE
 
     async def test_post_auth_password_reset_success_resets_failure_count(
         self,

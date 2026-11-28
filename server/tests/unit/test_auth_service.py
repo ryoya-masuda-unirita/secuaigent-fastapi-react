@@ -6,7 +6,6 @@ from uuid import uuid4
 
 from app.core import password_mismatch_store
 from app.core.password_mismatch_store import LOGIN_FAILURE_THRESHOLD
-from app.core.config import get_password_reset_settings
 from app.services.auth_service import (
     INVALID_CREDENTIALS_MESSAGE,
     LOGIN_FAILED_MESSAGE,
@@ -25,9 +24,8 @@ from contextlib import AbstractContextManager
 REPO_PATH = "app.services.auth_service.PasswordHistoryRepository"
 GROUP_USER_REPO_PATH = "app.services.auth_service.GroupUserRepository"
 
-# サービスと同じ設定から取り、.env で上限を変えてもテストが実装とずれないようにする
-MAX_FAILURE_ATTEMPTS = get_password_reset_settings().max_failure_attempts
-LOCKOUT_MINUTES = get_password_reset_settings().lockout_minutes
+# NAW-1464: パスワード再設定もログインと同じ回数でロックする
+MAX_FAILURE_ATTEMPTS = LOGIN_FAILURE_THRESHOLD
 
 
 @pytest.fixture(autouse=True)
@@ -60,7 +58,7 @@ async def _record_failures(user: User, count: int, redis_client: FakeRedis) -> N
     """事前に失敗を count 回記録する。"""
     for _ in range(count):
         await password_mismatch_store.record_failure_and_check_lockout(
-            user.id, user.tenant_id, MAX_FAILURE_ATTEMPTS, LOCKOUT_MINUTES, redis_client
+            user.id, user.tenant_id, redis_client
         )
 
 

@@ -3,7 +3,6 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from app.core import password_mismatch_store
-from app.core.config import get_password_reset_settings
 from app.core.password_mismatch_store import (
     LOGIN_FAILURE_THRESHOLD,
     LOGIN_RATE_LIMIT_MINUTES,
@@ -12,8 +11,9 @@ from fakeredis.aioredis import FakeRedis
 from uuid import UUID
 
 TENANT_ID = "test-tenant"
-MAX_ATTEMPTS = 5
-LOCKOUT_MINUTES = 15
+# NAW-1464: パスワード再設定もログインと同じ回数・時間でロックする
+MAX_ATTEMPTS = LOGIN_FAILURE_THRESHOLD
+LOCKOUT_MINUTES = LOGIN_RATE_LIMIT_MINUTES
 LOCKOUT_SECONDS = LOCKOUT_MINUTES * 60
 LOGIN_RATE_LIMIT_SECONDS = LOGIN_RATE_LIMIT_MINUTES * 60
 TIME_PATH = "app.core.password_mismatch_store.time.time"
@@ -59,7 +59,7 @@ async def _record(
         ロックアウトになった場合は True。
     """
     return await password_mismatch_store.record_failure_and_check_lockout(
-        user_id, tenant_id, MAX_ATTEMPTS, LOCKOUT_MINUTES, redis_client
+        user_id, tenant_id, redis_client
     )
 
 
@@ -82,9 +82,7 @@ async def _is_locked(
     bool
         ロックアウト中なら True。
     """
-    return await password_mismatch_store.is_locked_out(
-        user_id, tenant_id, MAX_ATTEMPTS, LOCKOUT_MINUTES, redis_client
-    )
+    return await password_mismatch_store.is_locked_out(user_id, tenant_id, redis_client)
 
 
 class TestPasswordMismatchStore:
@@ -334,9 +332,7 @@ class TestLoginLockout:
     ) -> None:
         """記録は判定に必要な件数だけ残し、件数を捨ててもロックの判定が変わらないこと"""
         user_id = uuid4()
-        retained = max(
-            LOGIN_FAILURE_THRESHOLD, get_password_reset_settings().max_failure_attempts
-        )
+        retained = LOGIN_FAILURE_THRESHOLD
         for _ in range(retained + 3):
             await _record_login(user_id, fake_redis)
 
