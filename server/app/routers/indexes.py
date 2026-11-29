@@ -9,6 +9,7 @@ from app.core.sort import SortOrder, sort_query
 from app.models.user import User
 from app.schemas.feedback_learning_file import FeedbackLearningFileResponse
 from app.schemas.index import (
+    FeedbackLearningOperationStateResponse,
     IndexAdditionalLearningForm,
     IndexRequest,
     IndexResponse,
@@ -114,6 +115,7 @@ async def add_additional_learning(
     content: UploadFile = File(...),
     form: IndexAdditionalLearningForm = Depends(),
     include_file: bool = Query(False, alias="includeFile"),
+    operation_id: str | None = Query(None, alias="operationId"),
     x_tenant_id: str = Depends(get_verified_tenant_id),
     current_user: User = Depends(require_admin_or_group_admin),
     storage: FileStorage = Depends(get_file_storage),
@@ -122,8 +124,56 @@ async def add_additional_learning(
     """インデックスへ追加学習用のファイルを登録する。
 
     `includeFile=true` のときは、学習したファイルの情報を200で返す（移植元 NAW-1415）。
+    `operationId` を指定すると、同じ操作IDで一度だけ学習する（移植元 NAW-1419）。
     """
-    learned_file = await IndexService.additional_learning(
+    if operation_id is not None:
+        # 移植元は操作ガードを作らずに実行するため完了できない。操作 ID 付きの API と同じ処理に流す
+        learned_file = await IndexService.add_learning_operation(
+            operation_id,
+            index_id,
+            x_tenant_id,
+            current_user,
+            form.feedback_id,
+            form.room_id,
+            content,
+            storage,
+            session,
+        )
+    else:
+        learned_file = await IndexService.additional_learning(
+            index_id,
+            x_tenant_id,
+            current_user,
+            form.feedback_id,
+            form.room_id,
+            content,
+            storage,
+            session,
+        )
+    if include_file:
+        return JSONResponse(
+            FeedbackLearningFileResponse.from_file(learned_file).model_dump(mode="json")
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@admin_router.post(
+    "/{index_id}/additionalLearning/operations/{operation_id}",
+    response_model=FeedbackLearningFileResponse,
+)
+async def add_additional_learning_operation(
+    index_id: str,
+    operation_id: str,
+    content: UploadFile = File(...),
+    form: IndexAdditionalLearningForm = Depends(),
+    x_tenant_id: str = Depends(get_verified_tenant_id),
+    current_user: User = Depends(require_admin_or_group_admin),
+    storage: FileStorage = Depends(get_file_storage),
+    session: AsyncSession = Depends(get_session),
+) -> FeedbackLearningFileResponse:
+    """操作IDを指定して追加学習する。同じ操作IDの有効な結果があればそのファイルを返す。"""
+    learned_file = await IndexService.add_learning_operation(
+        operation_id,
         index_id,
         x_tenant_id,
         current_user,
@@ -133,8 +183,52 @@ async def add_additional_learning(
         storage,
         session,
     )
-    if include_file:
-        return JSONResponse(
-            FeedbackLearningFileResponse.from_file(learned_file).model_dump(mode="json")
-        )
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return FeedbackLearningFileResponse.from_file(learned_file)
+
+
+@admin_router.get(
+    "/{index_id}/additionalLearning/operations/{operation_id}",
+    response_model=FeedbackLearningOperationStateResponse,
+)
+async def get_additional_learning_operation(
+    index_id: str,
+    operation_id: str,
+    feedback_id: str | None = Query(None, alias="feedbackId"),
+    room_id: str | None = Query(None, alias="roomId"),
+    x_tenant_id: str = Depends(get_verified_tenant_id),
+    current_user: User = Depends(require_admin_or_group_admin),
+    session: AsyncSession = Depends(get_session),
+) -> FeedbackLearningOperationStateResponse:
+    """テナント、学習先、対象に一致する追加学習の操作状態を返す。"""
+    state = await IndexService.find_learning_operation_state(
+        operation_id, index_id, x_tenant_id, current_user, feedback_id, room_id, session
+    )
+    return FeedbackLearningOperationStateResponse(state=state)
+
+
+@admin_router.post(
+    "/{index_id}/additionalLearning/operations/{operation_id}/close",
+    response_model=FeedbackLearningOperationStateResponse,
+)
+async def close_additional_learning_operation(
+    index_id: str,
+    operation_id: str,
+    feedback_id: str | None = Query(None, alias="feedbackId"),
+    room_id: str | None = Query(None, alias="roomId"),
+    x_tenant_id: str = Depends(get_verified_tenant_id),
+    current_user: User = Depends(require_admin_or_group_admin),
+    storage: FileStorage = Depends(get_file_storage),
+    session: AsyncSession = Depends(get_session),
+) -> FeedbackLearningOperationStateResponse:
+    """終了した追加学習の後片付けをして、同じ操作IDの再実行を止める。"""
+    state = await IndexService.close_learning_operation(
+        operation_id,
+        index_id,
+        x_tenant_id,
+        current_user,
+        feedback_id,
+        room_id,
+        storage,
+        session,
+    )
+    return FeedbackLearningOperationStateResponse(state=state)

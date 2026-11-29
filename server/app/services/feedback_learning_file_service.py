@@ -1,174 +1,28 @@
-from dataclasses import dataclass
-
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import file_deletion, index_visibility
+from app.core import feedback_learning_target, file_deletion
 from app.core.file_storage import FileStorage
 from app.models.file import File, FileStatus
 from app.models.index import IndexType
 from app.models.local_feedback_learning_file import LocalFeedbackLearningFile
 from app.models.user import User
 from app.repositories.file_repository import FileRepository
-from app.repositories.index_repository import IndexRepository
 from app.repositories.local_feedback_learning_file_repository import (
     LocalFeedbackLearningFileRepository,
 )
-from app.repositories.message_feedback_repository import MessageFeedbackRepository
-from app.repositories.room_repository import RoomRepository
 from app.schemas.feedback_learning_file import (
     FeedbackLearningFileResponse,
     LocalFeedbackLearningFileRequest,
 )
 
-SUBJECT_REQUIRED_MESSAGE = "feedbackIdまたはroomIdのどちらか一方を指定してください。"
-SUBJECT_NOT_FOUND_MESSAGE = "対象が存在しません。"
-HIDDEN_FOLDER_MESSAGE = "対象データを操作できない学習先フォルダに含んでいます。"
-FOLDER_NOT_FOUND_MESSAGE = "学習先フォルダが存在しません。"
 LEARNING_FILE_NOT_FOUND_MESSAGE = "対象の学習ファイルが存在しません。"
 LEARNING_FILE_CONFLICT_MESSAGE = "学習ファイルが別のフィードバックに紐づいています。"
 
 
-@dataclass(frozen=True)
-class _Subject:
-    """学習の対象（フィードバックかルームの一方）。"""
-
-    feedback_id: str | None
-    room_id: str | None
-
-    def matches(self, feedback_id: str | None, room_id: str | None) -> bool:
-        """指定の対象と一致するかを返す。
-
-        Parameters
-        ----------
-        feedback_id : str | None
-            比べるフィードバックID。
-        room_id : str | None
-            比べるルームID。
-
-        Returns
-        -------
-        bool
-            フィードバックIDとルームIDがどちらも一致すれば True。
-        """
-        return self.feedback_id == feedback_id and self.room_id == room_id
-
-
 class FeedbackLearningFileService:
     """フィードバック学習ファイルの照会と反映（移植元 `FeedbackLearningFileService` 相当）。"""
-
-    @staticmethod
-    async def _require_subject(
-        feedback_id: str | None,
-        room_id: str | None,
-        tenant_id: str,
-        session: AsyncSession,
-    ) -> _Subject:
-        """対象をちょうど一方だけ受け取り、テナント内に存在することを確かめる。
-
-        Parameters
-        ----------
-        feedback_id : str | None
-            フィードバックID。
-        room_id : str | None
-            ルームID。
-        tenant_id : str
-            テナントID。
-        session : AsyncSession
-            非同期DBセッション。
-
-        Returns
-        -------
-        _Subject
-            確かめた対象。
-
-        Raises
-        ------
-        HTTPException
-            指定が無い・両方ある場合400、テナント内に無い場合404。
-        """
-        has_feedback = bool(feedback_id and feedback_id.strip())
-        has_room = bool(room_id and room_id.strip())
-        if has_feedback == has_room:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=SUBJECT_REQUIRED_MESSAGE
-            )
-        if has_feedback:
-            assert feedback_id is not None
-            feedback = await MessageFeedbackRepository.find_by_id_and_tenant_id(
-                feedback_id, tenant_id, session
-            )
-            if feedback is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=SUBJECT_NOT_FOUND_MESSAGE,
-                )
-            return _Subject(feedback_id=feedback.id, room_id=None)
-        assert room_id is not None
-        room = await RoomRepository.find_by_id_and_tenant_id(
-            room_id, tenant_id, session
-        )
-        if room is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail=SUBJECT_NOT_FOUND_MESSAGE
-            )
-        return _Subject(feedback_id=None, room_id=room.id)
-
-    @staticmethod
-    async def _assert_visible_folder(
-        index_id: str,
-        tenant_id: str,
-        current_user: User,
-        expected_type: IndexType,
-        forbid_if_hidden: bool,
-        session: AsyncSession,
-    ) -> None:
-        """学習先フォルダが利用者から見え、種類が期待どおりかを確かめる。
-
-        Parameters
-        ----------
-        index_id : str
-            学習先フォルダID。
-        tenant_id : str
-            テナントID。
-        current_user : User
-            認証済みユーザー。
-        expected_type : IndexType
-            期待するフォルダの種類。
-        forbid_if_hidden : bool
-            True なら、無い・見えないフォルダを403にする（一覧で、見えないフォルダの存在を
-            404 と区別して伝えるため。移植元と同じ）。False なら404にする。
-        session : AsyncSession
-            非同期DBセッション。
-
-        Raises
-        ------
-        HTTPException
-            見えない場合403または404、種類が違う場合404。
-        """
-        index = await IndexRepository.find_by_id_and_tenant_id(
-            index_id, tenant_id, session
-        )
-        try:
-            if index is None:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=FOLDER_NOT_FOUND_MESSAGE,
-                )
-            await index_visibility.ensure_visible(
-                index, tenant_id, current_user, session
-            )
-        except HTTPException as error:
-            if forbid_if_hidden and error.status_code == status.HTTP_404_NOT_FOUND:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN, detail=HIDDEN_FOLDER_MESSAGE
-                ) from error
-            raise
-        if index.type != expected_type:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND, detail=FOLDER_NOT_FOUND_MESSAGE
-            )
 
     @staticmethod
     async def find_cloud_files(
@@ -206,7 +60,7 @@ class FeedbackLearningFileService:
         HTTPException
             対象の指定が不正なら400、見えないフォルダを含むなら403、対象が無ければ404。
         """
-        subject = await FeedbackLearningFileService._require_subject(
+        subject = await feedback_learning_target.require_subject(
             feedback_id, room_id, tenant_id, session
         )
         cloud_files = await FileRepository.find_feedback_learning_files(
@@ -218,11 +72,11 @@ class FeedbackLearningFileService:
             )
         )
         for index_id in {file.index_id for file in cloud_files}:
-            await FeedbackLearningFileService._assert_visible_folder(
+            await feedback_learning_target.assert_visible_folder(
                 index_id, tenant_id, current_user, IndexType.SAAS_GLOBAL, True, session
             )
         for index_id in set(local_index_ids):
-            await FeedbackLearningFileService._assert_visible_folder(
+            await feedback_learning_target.assert_visible_folder(
                 index_id, tenant_id, current_user, IndexType.LOCAL, True, session
             )
         return [FeedbackLearningFileResponse.from_file(file) for file in cloud_files]
@@ -266,10 +120,10 @@ class FeedbackLearningFileService:
         HTTPException
             対象の指定が不正なら400。対象・フォルダ・ファイルが無いか一致しなければ404。
         """
-        subject = await FeedbackLearningFileService._require_subject(
+        subject = await feedback_learning_target.require_subject(
             feedback_id, room_id, tenant_id, session
         )
-        await FeedbackLearningFileService._assert_visible_folder(
+        await feedback_learning_target.assert_visible_folder(
             index_id, tenant_id, current_user, IndexType.SAAS_GLOBAL, False, session
         )
         file: File | None = await FileRepository.find_by_id_and_tenant_id(
@@ -290,12 +144,12 @@ class FeedbackLearningFileService:
             )
 
     @staticmethod
-    def _file_matches(subject: _Subject, file: File) -> bool:
+    def _file_matches(subject: feedback_learning_target.Subject, file: File) -> bool:
         """クラウド学習ファイルが対象に紐づくかを返す。
 
         Parameters
         ----------
-        subject : _Subject
+        subject : feedback_learning_target.Subject
             対象。
         file : File
             学習ファイル。
@@ -344,10 +198,10 @@ class FeedbackLearningFileService:
             対象の指定が不正なら400、対象・フォルダが無ければ404、
             別の対象に紐づいていれば409。
         """
-        subject = await FeedbackLearningFileService._require_subject(
+        subject = await feedback_learning_target.require_subject(
             request.feedback_id, request.room_id, tenant_id, session
         )
-        await FeedbackLearningFileService._assert_visible_folder(
+        await feedback_learning_target.assert_visible_folder(
             index_id, tenant_id, current_user, IndexType.LOCAL, False, session
         )
         try:
@@ -365,7 +219,7 @@ class FeedbackLearningFileService:
     async def _upsert_local_file(
         index_id: str,
         file_id: str,
-        subject: _Subject,
+        subject: feedback_learning_target.Subject,
         request: LocalFeedbackLearningFileRequest,
         tenant_id: str,
         session: AsyncSession,
@@ -378,7 +232,7 @@ class FeedbackLearningFileService:
             ローカルの学習先フォルダID。
         file_id : str
             ローカル用サーバーのファイルID。
-        subject : _Subject
+        subject : feedback_learning_target.Subject
             確かめた対象。
         request : LocalFeedbackLearningFileRequest
             追加学習日時を含むリクエスト。
@@ -453,12 +307,12 @@ class FeedbackLearningFileService:
             フォルダが無ければ404。対象を指定した場合、その指定が不正なら400、
             対象が無いか記録と一致しなければ404。
         """
-        await FeedbackLearningFileService._assert_visible_folder(
+        await feedback_learning_target.assert_visible_folder(
             index_id, tenant_id, current_user, IndexType.LOCAL, False, session
         )
-        subject = _Subject(feedback_id=None, room_id=None)
+        subject = feedback_learning_target.Subject(feedback_id=None, room_id=None)
         if feedback_id is not None or room_id is not None:
-            subject = await FeedbackLearningFileService._require_subject(
+            subject = await feedback_learning_target.require_subject(
                 feedback_id, room_id, tenant_id, session
             )
         try:
@@ -476,7 +330,7 @@ class FeedbackLearningFileService:
     async def _mark_deleted(
         index_id: str,
         file_id: str,
-        subject: _Subject,
+        subject: feedback_learning_target.Subject,
         tenant_id: str,
         session: AsyncSession,
     ) -> None:
@@ -488,7 +342,7 @@ class FeedbackLearningFileService:
             ローカルの学習先フォルダID。
         file_id : str
             ローカル用サーバーのファイルID。
-        subject : _Subject
+        subject : feedback_learning_target.Subject
             照合する対象。どちらも None なら照合しない。
         tenant_id : str
             テナントID。

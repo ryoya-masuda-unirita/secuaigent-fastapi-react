@@ -73,6 +73,7 @@ async def session(engine: AsyncEngine) -> AsyncIterator[AsyncSession]:
         await sess.rollback()
         tables = [
             "system_prompt_templates",
+            "feedback_learning_operation_guards",
             "local_feedback_learning_files",
             "files",
             "library_tag_mappings",
