@@ -4,12 +4,16 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { persistTenantId, setApiErrorHandler, type ApiErrorContext } from '@/lib/api-client';
 import { API_PATHS } from '@/lib/constants/api-paths';
 import { mockPath } from '@/mocks/utils';
+import { FIXTURE_TENANT_ADMIN, setAuthUser } from '@/test/render-app';
 import { server } from '@/test/setup';
 import type { TrainingDataApiItem, TrainingDataFileFilter } from '@/types/training-data.types';
 import {
   addLocalFiles,
   deleteLocalFiles,
   listLocalFiles,
+  listPendingDeletionIds,
+  LocalLearningDeletionReflectionError,
+  reflectDeletedLearningFile,
   syncLocalFolder,
   updateLocalFile,
 } from './local-training-api';
@@ -217,39 +221,162 @@ describe('updateLocalFile', () => {
 });
 
 describe('deleteLocalFiles', () => {
-  test('sends one DELETE per file with the service name and the physical delete flag', async () => {
-    /** 件数分の DELETE を、削除のサービス名と物理削除を JSON で付けて送る */
+  let reflected: string[];
+
+  beforeEach(() => {
+    reflected = [];
+    setAuthUser(FIXTURE_TENANT_ADMIN);
+    server.use(
+      http.delete(
+        mockPath(API_PATHS.ADMIN.FEEDBACK_LEARNING_FILES.LOCAL(':indexId', ':fileId')),
+        ({ params }) => {
+          reflected.push(String(params.fileId));
+          return new HttpResponse(null, { status: 204 });
+        },
+      ),
+    );
+  });
+
+  afterEach(() => setAuthUser(null));
+
+  test('sends one DELETE per file to the deletion endpoint and records it in the cloud list', async () => {
+    /** 件数分の DELETE を削除の受け口へ、削除のサービス名と物理削除を付けて送り、クラウドの一覧へ記録する */
     await deleteLocalFiles(FOLDER, ['f1', 'f2', 'f3']);
 
     expect(requests.map((r) => r.method)).toEqual(['DELETE', 'DELETE', 'DELETE']);
     expect(requests.map((r) => r.url).sort()).toEqual(
-      ['f1', 'f2', 'f3'].map((id) => `${FILES_URL}/${id}`),
+      ['f1', 'f2', 'f3'].map((id) => `${FILES_URL}/${id}/deletion`),
     );
     expect(requests[0].body).toEqual({ deletionServiceName: 'svc-delete', physicalDelete: true });
+    expect(reflected.sort()).toEqual(['f1', 'f2', 'f3']);
+    expect(listPendingDeletionIds(FOLDER)).toEqual([]);
   });
 
   test('still sends the other deletions when one of them fails', async () => {
     /** 1 件が失敗しても、ほかの削除は送られる（呼び出し側が成否を問わず一覧を読み直す） */
-    server.use(http.delete(`${FILES_URL}/f2`, () => HttpResponse.json({}, { status: 500 })));
+    server.use(
+      http.delete(`${FILES_URL}/f2/deletion`, () => HttpResponse.json({}, { status: 500 })),
+    );
 
     await expect(deleteLocalFiles(FOLDER, ['f1', 'f2', 'f3'])).rejects.toThrow();
     await vi.waitFor(() =>
-      expect(requests.map((r) => r.url).sort()).toEqual([`${FILES_URL}/f1`, `${FILES_URL}/f3`]),
+      expect(requests.map((r) => r.url).sort()).toEqual([
+        `${FILES_URL}/f1/deletion`,
+        `${FILES_URL}/f3/deletion`,
+      ]),
     );
+    // 結果が分からない f2 は記録を残し、次の操作で照会できるようにする
+    expect(listPendingDeletionIds(FOLDER)).toEqual(['f2']);
+  });
+
+  test('clears the record when the local server definitely rejected the deletion', async () => {
+    /** 送る前に断られたと分かる失敗（404 など）は記録を残さない */
+    server.use(
+      http.delete(`${FILES_URL}/f1/deletion`, () => HttpResponse.json({}, { status: 404 })),
+    );
+
+    await expect(deleteLocalFiles(FOLDER, ['f1'])).rejects.toThrow();
+
+    expect(listPendingDeletionIds(FOLDER)).toEqual([]);
+  });
+
+  test('keeps the record and only retries the reflection when recording in the cloud fails', async () => {
+    /** ローカルで削除済みでクラウドへの記録だけ失敗したら、記録を残し、再試行では削除を送り直さず一覧へ反映する */
+    server.use(
+      http.delete(
+        mockPath(API_PATHS.ADMIN.FEEDBACK_LEARNING_FILES.LOCAL(':indexId', ':fileId')),
+        () => HttpResponse.json({}, { status: 500 }),
+        { once: true },
+      ),
+    );
+
+    await expect(deleteLocalFiles(FOLDER, ['f1'])).rejects.toBeInstanceOf(
+      LocalLearningDeletionReflectionError,
+    );
+    expect(listPendingDeletionIds(FOLDER)).toEqual(['f1']);
+
+    requests = [];
+    await reflectDeletedLearningFile(FOLDER, 'f1');
+
+    expect(requests).toEqual([]);
+    expect(reflected).toEqual(['f1']);
+    expect(listPendingDeletionIds(FOLDER)).toEqual([]);
+  });
+
+  test('asks the local server for the result before resending an unknown deletion', async () => {
+    /** 結果が分からない削除は、次の削除で削除結果を照会し、削除済みなら送り直さず一覧へ反映する */
+    server.use(
+      http.delete(`${FILES_URL}/f1/deletion`, () => HttpResponse.json({}, { status: 500 }), {
+        once: true,
+      }),
+    );
+    await expect(deleteLocalFiles(FOLDER, ['f1'])).rejects.toThrow();
+
+    server.use(
+      http.get(`${FILES_URL}/f1/deletion-status`, ({ request }) => {
+        requests.push({ method: 'GET', url: request.url, headers: request.headers });
+        return HttpResponse.json(true);
+      }),
+    );
+    requests = [];
+    await deleteLocalFiles(FOLDER, ['f1']);
+
+    expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
+      `GET ${FILES_URL}/f1/deletion-status`,
+    ]);
+    expect(reflected).toEqual(['f1']);
+    expect(listPendingDeletionIds(FOLDER)).toEqual([]);
+  });
+
+  test('resends the deletion when the local server reports it was not deleted', async () => {
+    /** 照会で未削除と分かれば、削除を送り直してから一覧へ反映する */
+    server.use(
+      http.delete(`${FILES_URL}/f1/deletion`, () => HttpResponse.json({}, { status: 500 }), {
+        once: true,
+      }),
+    );
+    await expect(deleteLocalFiles(FOLDER, ['f1'])).rejects.toThrow();
+
+    server.use(http.get(`${FILES_URL}/f1/deletion-status`, () => HttpResponse.json(false)));
+    requests = [];
+    await deleteLocalFiles(FOLDER, ['f1']);
+
+    expect(requests.map((r) => `${r.method} ${r.url}`)).toEqual([
+      `DELETE ${FILES_URL}/f1/deletion`,
+    ]);
+    expect(reflected).toEqual(['f1']);
+  });
+
+  test('lists pending deletions only for the signed-in user', async () => {
+    /** 一覧への記録が残っているファイルは、ログイン中のユーザーの分だけを返す */
+    server.use(
+      http.delete(`${FILES_URL}/f1/deletion`, () => HttpResponse.json({}, { status: 500 })),
+    );
+    await expect(deleteLocalFiles(FOLDER, ['f1'])).rejects.toThrow();
+
+    setAuthUser({ ...FIXTURE_TENANT_ADMIN, id: 'other-user' });
+    expect(listPendingDeletionIds(FOLDER)).toEqual([]);
   });
 });
 
 describe('deleteLocalFiles waits for every result', () => {
+  beforeEach(() => setAuthUser(FIXTURE_TENANT_ADMIN));
+  afterEach(() => setAuthUser(null));
+
   test('rejects only after the slower deletions have finished when an earlier one fails', async () => {
     /** 先に 1 件が失敗しても、残りの削除が終わってから失敗を返す（一覧の読み直しが古い状態を拾わない） */
     let slowFinished = false;
     server.use(
-      http.delete(`${FILES_URL}/f1`, () => HttpResponse.json({}, { status: 500 })),
-      http.delete(`${FILES_URL}/f2`, async () => {
+      http.delete(`${FILES_URL}/f1/deletion`, () => HttpResponse.json({}, { status: 500 })),
+      http.delete(`${FILES_URL}/f2/deletion`, async () => {
         await delay(100);
         slowFinished = true;
         return HttpResponse.json({});
       }),
+      http.delete(
+        mockPath(API_PATHS.ADMIN.FEEDBACK_LEARNING_FILES.LOCAL(':indexId', ':fileId')),
+        () => new HttpResponse(null, { status: 204 }),
+      ),
     );
 
     await expect(deleteLocalFiles(FOLDER, ['f1', 'f2'])).rejects.toThrow();

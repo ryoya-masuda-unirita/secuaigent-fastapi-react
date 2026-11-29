@@ -10,6 +10,8 @@ import {
   downloadTrainingFile,
   useAddTrainingFiles,
   useDeleteTrainingFiles,
+  usePendingDeletionIds,
+  useRetryDeletionReflections,
   useRenameTrainingFile,
   useTrainingDataFiles,
   useUpdateTrainingFile,
@@ -110,6 +112,8 @@ export function TrainingDataFilesView({ data, onSync }: TrainingDataFilesViewPro
   const deleteFiles = useDeleteTrainingFiles(indexId, data);
   const updateFile = useUpdateTrainingFile(indexId, data);
   const renameFile = useRenameTrainingFile(indexId, data);
+  const retryDeletionReflections = useRetryDeletionReflections(indexId, data);
+  const pendingDeletionIds = usePendingDeletionIds(data);
 
   // 更新者の欄は、クラウドは API が返す名前、ローカルは一覧を取るときにログイン ID から引いた名前
   const files = useMemo(
@@ -123,7 +127,11 @@ export function TrainingDataFilesView({ data, onSync }: TrainingDataFilesViewPro
   // 移植元でも日本語の固定文字列（辞書にキーがない）
   const countDisplay = total === 0 ? '0件' : `${from}-${to}件 / ${total}件`;
   const isFilesLoading =
-    filesQuery.isFetching || addFiles.isPending || deleteFiles.isPending || updateFile.isPending;
+    filesQuery.isFetching ||
+    addFiles.isPending ||
+    deleteFiles.isPending ||
+    updateFile.isPending ||
+    retryDeletionReflections.isPending;
 
   const [selectedFiles, setSelectedFiles] = useState<TrainingDataFile[]>([]);
   const [isRenamingMode, setIsRenamingMode] = useState(false);
@@ -497,6 +505,17 @@ export function TrainingDataFilesView({ data, onSync }: TrainingDataFilesViewPro
             </p>
           </div>
           <p className="text-body-small">{t('LEARNING_DATA.LOCAL_INFO_TEXT')}</p>
+          {pendingDeletionIds.length > 0 && (
+            <Button
+              className="self-start"
+              variant="outline"
+              dataTestid="training-data-retry-deletion-reflection"
+              disabled={isFilesLoading}
+              onClick={() => retryDeletionReflections.mutate()}
+            >
+              {t('LEARNING_DATA.FEEDBACK_LEARNING_RETRY_DELETE_REFLECTION')}
+            </Button>
+          )}
         </div>
       )}
 

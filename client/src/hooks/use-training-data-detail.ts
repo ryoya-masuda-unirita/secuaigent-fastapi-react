@@ -21,6 +21,8 @@ import { normalizeAdminUsersListBody } from '@/components/features/admin/users/a
 import {
   addLocalFiles,
   deleteLocalFiles,
+  listPendingDeletionIds,
+  reflectDeletedLearningFile,
   listLocalFiles,
   syncLocalFolder,
   updateLocalFile,
@@ -326,6 +328,32 @@ export function useDeleteTrainingFiles(id: string, folder?: TrainingDataApiItem)
     },
     // 一部だけ失敗しても、削除できた分を一覧から消すため成否を問わず読み直す
     onSettled: () => refetchFiles(queryClient, id),
+  });
+}
+
+/** 移植元 `TrainingDataStore.pendingDeletionIds`。一覧への削除の記録が残っているファイル（ローカル接続のみ） */
+export function usePendingDeletionIds(folder?: TrainingDataApiItem): string[] {
+  // 記録はブラウザーに置くため、描画のたびに読み直す（削除・再試行のあとは状態が変わって描画し直される）
+  return isLocalFolder(folder) ? listPendingDeletionIds(folder) : [];
+}
+
+/**
+ * 移植元 `TrainingDataStore.retryDeletionReflections`。残っている削除の記録を、削除結果を照会してから一覧へ反映し直す。
+ * 1 件が失敗しても残りは続け、成否を問わず一覧とフィードバックを読み直す
+ */
+export function useRetryDeletionReflections(id: string, folder?: TrainingDataApiItem) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      if (!isLocalFolder(folder)) return;
+      await Promise.allSettled(
+        listPendingDeletionIds(folder).map((fileId) => reflectDeletedLearningFile(folder, fileId)),
+      );
+    },
+    onSettled: async () => {
+      await refetchFiles(queryClient, id);
+      void queryClient.invalidateQueries({ queryKey: ['feedback'] });
+    },
   });
 }
 

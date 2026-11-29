@@ -178,6 +178,8 @@ export const API_PATHS = {
       `api/admin/indexes/${indexId}/feedback-learning-files`,
     FEEDBACK_LEARNING_FILE_DELETION: (indexId: string, fileId: string) =>
       `api/admin/indexes/${indexId}/feedback-learning-files/${fileId}/deletion`,
+    FILE_DELETION: (indexId: string, fileId: string) =>
+      `api/admin/indexes/${indexId}/files/${fileId}/deletion`,
     FILE_DELETION_STATUS: (indexId: string, fileId: string) =>
       `api/admin/indexes/${indexId}/files/${fileId}/deletion-status`,
   },
