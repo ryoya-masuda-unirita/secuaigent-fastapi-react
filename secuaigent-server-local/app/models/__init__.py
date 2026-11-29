@@ -5,12 +5,14 @@ from app.models.message_content import (
     MessageContentFile,
     MessageContentStatus,
 )
+from app.models.operation_guard import LocalOperationGuard
 
 __all__ = [
     "File",
     "FilePart",
     "FileStatus",
     "LibraryContent",
+    "LocalOperationGuard",
     "MessageContent",
     "MessageContentFile",
     "MessageContentStatus",

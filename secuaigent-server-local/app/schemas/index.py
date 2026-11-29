@@ -16,6 +16,16 @@ class DeleteIndexFileRequest(BaseModel):
     physicalDelete: bool | None = None
 
 
+class DeleteFeedbackLearningFileRequest(BaseModel):
+    """移植元 DeleteFeedbackLearningFileRequest（JSON ボディ）。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    deletionServiceName: str | None = None
+    feedbackId: str | None = None
+    roomId: str | None = None
+
+
 class SyncIndexFilesRequest(BaseModel):
     """移植元 SyncIndexFilesRequest（JSON ボディ）。"""
 
@@ -82,6 +92,32 @@ def file_to_dict(file: File, parts: list[FilePart]) -> dict[str, Any]:
         "updatedAt": format_instant(file.updated_at),
         "fileParts": [file_part_to_dict(p) for p in parts],
     }
+
+
+def feedback_learning_file_to_dict(file: File) -> dict[str, Any]:
+    """学習ファイルを、移植元 FeedbackLearningFileResponseDTO の形にする。
+
+    ``operationId`` は移植元の ``@JsonInclude(NON_NULL)`` と同じく、ないときは出さない。
+
+    Parameters
+    ----------
+    file : File
+        学習ファイル。
+
+    Returns
+    -------
+    dict[str, Any]
+        ``id``・``indexId``・``createdAt``・``status``（・``operationId``）。
+    """
+    body: dict[str, Any] = {
+        "id": file.id,
+        "indexId": file.index_id,
+        "createdAt": format_instant(file.created_at),
+        "status": FileStatus(file.status).name,
+    }
+    if file.learning_operation_id is not None:
+        body["operationId"] = file.learning_operation_id
+    return body
 
 
 UNSORTED: dict[str, bool] = {"empty": True, "sorted": False, "unsorted": True}
