@@ -85,63 +85,30 @@ export const START_OUTPUTS: readonly IoItem[] = [
   },
 ];
 
-/** カードとパネルに出す、種類ごとの入力・出力。 */
-export const NODE_IO: Record<NodeType, { inputs: readonly IoItem[]; outputs: readonly IoItem[] }> =
-  {
-    start: { inputs: [], outputs: START_OUTPUTS },
-    llm: {
-      inputs: [
-        {
-          name: '文章',
-          kind: '文章',
-          description: '線でつながった前のノードの出力（または「入力にする文章」で選んだもの）',
-        },
-        {
-          name: '資料',
-          kind: '資料',
-          description: '線の前に検索があれば、その資料を引用して答える',
-        },
-      ],
-      outputs: [{ name: '答え', kind: '文章', description: '生成AI の答え。線で次のノードに渡る' }],
+/** パネルの「出力」に出す、種類ごとの出力。 */
+export const NODE_OUTPUTS: Record<NodeType, readonly IoItem[]> = {
+  start: START_OUTPUTS,
+  llm: [{ name: '答え', kind: '文章', description: '生成AI の答え。線で次のノードに渡る' }],
+  retrieval: [
+    { name: '資料', kind: '資料', description: '見つかった文書。後ろの生成AI が引用して答える' },
+    { name: '文章', kind: '文章', description: '受け取った文章をそのまま次に渡す' },
+  ],
+  branch: [
+    { name: 'はい', kind: '文章', description: '条件に合ったとき、受け取った文章をそのまま渡す' },
+    {
+      name: 'いいえ',
+      kind: '文章',
+      description: '条件に合わないとき、受け取った文章をそのまま渡す',
     },
-    retrieval: {
-      inputs: [{ name: '文章', kind: '文章', description: 'この文章で検索する' }],
-      outputs: [
-        {
-          name: '資料',
-          kind: '資料',
-          description: '見つかった文書。後ろの生成AI が引用して答える',
-        },
-        { name: '文章', kind: '文章', description: '受け取った文章をそのまま次に渡す' },
-      ],
+  ],
+  end: [
+    {
+      name: '回答',
+      kind: '回答の JSON',
+      description: 'SecuAiGent に返す回答（answer・references など。生成AI の答えなら引用元つき）',
     },
-    branch: {
-      inputs: [{ name: '文章', kind: '文章', description: 'この文章を条件で調べる' }],
-      outputs: [
-        {
-          name: 'はい',
-          kind: '文章',
-          description: '条件に合ったとき、受け取った文章をそのまま渡す',
-        },
-        {
-          name: 'いいえ',
-          kind: '文章',
-          description: '条件に合わないとき、受け取った文章をそのまま渡す',
-        },
-      ],
-    },
-    end: {
-      inputs: [{ name: '文章', kind: '文章', description: '回答にする文章（または決まった文）' }],
-      outputs: [
-        {
-          name: '回答',
-          kind: '回答の JSON',
-          description:
-            'SecuAiGent に返す回答（answer・references など。生成AI の答えなら引用元つき）',
-        },
-      ],
-    },
-  };
+  ],
+};
 
 /** パレットから足せるノード（開始は 1 つで固定）。 */
 export const PALETTE_TYPES: readonly NodeType[] = ['llm', 'retrieval', 'branch', 'end'];
@@ -620,12 +587,14 @@ export function planConnection(
   }
   const sameExit = (edge: Edge) =>
     edge.source === source.id && (edge.sourceHandle ?? null) === handle;
-  const replaced = edges.filter((edge) => sameExit(edge) || edge.target === target.id);
-  const kept = edges.filter((edge) => !replaced.includes(edge));
+  const removed = edges.filter((edge) => sameExit(edge) || edge.target === target.id);
+  const kept = edges.filter((edge) => !removed.includes(edge));
   if (reachableFrom(target.id, kept).has(source.id)) {
     return { ok: false, reason: '線が輪（ループ）になるため、引けません' };
   }
   const added = makeEdge(source.id, target.id, handle);
+  // 同じ線を引き直しただけなら、置き換えたとは言わない
+  const replaced = removed.filter((edge) => edge.id !== added.id);
   return { ok: true, edges: [...kept, added], added, replaced };
 }
 
@@ -721,11 +690,27 @@ export function applyVendor(
   return { ...next, ...vendor.fixed };
 }
 
-/** VENDOR の欄（と隠す値）として扱うプロパティの名前（詳細設定の一覧から外す）。 */
-export function vendorOwnedNames(groups: readonly (readonly VendorSpec[])[]): Set<string> {
+/** 書かれた VENDOR（名前でも ID でもよい。大文字小文字は問わない）に当たる候補。なければ undefined。 */
+export function findVendor(
+  vendors: readonly VendorSpec[],
+  value: string | undefined,
+): VendorSpec | undefined {
+  const key = (value ?? '').trim().toLowerCase();
+  if (!key) return undefined;
+  return vendors.find((v) => v.name.toLowerCase() === key || v.id === key);
+}
+
+/** 接続先の欄で扱うプロパティの名前（詳細設定の一覧から外す）。VENDOR が候補に当たる群だけを対象にする。 */
+export function vendorOwnedNames(
+  properties: Record<string, string>,
+  groups: readonly { vendorKey: string; vendors: readonly VendorSpec[] }[],
+): Set<string> {
   const names = new Set<string>();
-  for (const group of groups) {
-    for (const spec of group) {
+  for (const { vendorKey, vendors } of groups) {
+    // 候補にない VENDOR（VertexAI など）は、詳細設定で URL などを直せるよう、何も外さない
+    if (!findVendor(vendors, properties[vendorKey])) continue;
+    names.add(vendorKey);
+    for (const spec of vendors) {
       for (const field of spec.fields) names.add(field.name);
       for (const name of Object.keys(spec.fixed)) names.add(name);
     }

@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 import pytest
+from generative_ai_adapter.vendor import RUNNABLE_PROVIDERS
 
 from tests.conftest import make_settings, running_emulator
 from tests.studio_support import flow_data, graph_data, rag_check_flow_data
@@ -242,14 +243,14 @@ async def test_property_catalog_lists_vendors(admin: httpx.AsyncClient) -> None:
 
     vendors = body["vendors"]
     generative = {v["name"]: v for v in vendors["generativeAi"]}
-    assert list(generative) == [
-        "OpenAI",
-        "AzureOpenAI",
-        "Anthropic",
-        "GoogleAIStudio",
-        "Bedrock",
-        "Echo",
-    ]
+    assert list(generative) == ["OpenAI", "AzureOpenAI", "Bedrock", "Echo"]
+    # 候補は、アダプターが実行できるものだけ（検証は通るが実行で失敗するものを出さない）
+    assert set(generative) <= set(RUNNABLE_PROVIDERS)
+    assert generative["Bedrock"]["id"] == "97"
+    assert {v["name"]: v["id"] for v in vendors["vectorDb"]} == {
+        "PostgreSQL(PGVector)": "1",
+        "Azure AI Search": "0",
+    }
     bedrock = {f["name"]: f for f in generative["Bedrock"]["fields"]}
     assert bedrock["API_KEY"]["default"] == "${BEDROCK_API_KEY}"
     assert bedrock["API_KEY"]["secret"] is True
@@ -301,7 +302,8 @@ def test_env_var_names_returns_names_without_values() -> None:
     """環境変数は、接続に使いそうな名前と、値があるかだけを返すこと（値は返さない）"""
     environ = {
         "BEDROCK_API_KEY": "secret-value",
-        "EMPTY_TOKEN": "",
+        "EMPTY_PASSWORD": "",
+        "AWS_SESSION_TOKEN": "session",
         "WAHA_STUDIO_DATABASE_URL": "postgresql://user:pass@db/app",
         "GPG_KEY": "base-image-key",
         "PATH": "/usr/bin",
@@ -311,7 +313,7 @@ def test_env_var_names_returns_names_without_values() -> None:
 
     assert names == [
         {"name": "BEDROCK_API_KEY", "set": True},
-        {"name": "EMPTY_TOKEN", "set": False},
+        {"name": "EMPTY_PASSWORD", "set": False},
     ]
     assert "secret-value" not in str(names)
 

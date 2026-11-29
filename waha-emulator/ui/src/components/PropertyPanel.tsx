@@ -9,7 +9,7 @@ import {
 } from '../api/types';
 import {
   NODE_DESCRIPTIONS,
-  NODE_IO,
+  NODE_OUTPUTS,
   NODE_LABELS,
   OPERATOR_LABELS,
   START_UNDELETABLE_REASON,
@@ -285,7 +285,7 @@ export function PropertyPanel({
 
   const { nodeType, config } = node.data;
   const { Icon, color } = NODE_STYLES[nodeType];
-  const io = NODE_IO[nodeType];
+  const outputs = NODE_OUTPUTS[nodeType];
   const change = (patch: Partial<NodeConfig>) => onConfigChange(node.id, patch);
   const setSource = (value: string) => change({ source: value === FROM_LINE ? null : value });
   const retrievals = upstreamRetrievalNodes(nodes, edges, node.id);
@@ -369,7 +369,7 @@ export function PropertyPanel({
               </p>
             </Section>
             <Section title="出力">
-              <IoList items={io.outputs} label="出力の一覧" />
+              <IoList items={outputs} label="出力の一覧" />
             </Section>
           </>
         )}
@@ -440,7 +440,7 @@ export function PropertyPanel({
               </p>
             </Section>
             <Section title="出力">
-              <IoList items={io.outputs} label="出力の一覧" />
+              <IoList items={outputs} label="出力の一覧" />
             </Section>
             <Section title="接続先" hint="どの生成AI に送るか">
               {vendors ? (
@@ -464,7 +464,9 @@ export function PropertyPanel({
                 candidates={catalog?.generativeAi ?? []}
                 hidden={
                   vendors
-                    ? new Set([...vendorOwnedNames([vendors.generativeAi]), 'VENDOR'])
+                    ? vendorOwnedNames(properties, [
+                        { vendorKey: 'VENDOR', vendors: vendors.generativeAi },
+                      ])
                     : NOTHING_HIDDEN
                 }
                 envVars={envVars}
@@ -490,7 +492,7 @@ export function PropertyPanel({
               </p>
             </Section>
             <Section title="出力">
-              <IoList items={io.outputs} label="出力の一覧" />
+              <IoList items={outputs} label="出力の一覧" />
             </Section>
             <Section title="接続先" hint="文章をベクトルにする埋め込みと、資料を探すベクトル DB">
               {vendors ? (
@@ -526,10 +528,9 @@ export function PropertyPanel({
                 candidates={catalog?.retrieval ?? []}
                 hidden={
                   vendors
-                    ? new Set([
-                        ...vendorOwnedNames([vendors.embedding, vendors.vectorDb]),
-                        'VENDOR',
-                        'VDB_VENDOR',
+                    ? vendorOwnedNames(properties, [
+                        { vendorKey: 'VENDOR', vendors: vendors.embedding },
+                        { vendorKey: 'VDB_VENDOR', vendors: vendors.vectorDb },
                       ])
                     : NOTHING_HIDDEN
                 }
@@ -583,7 +584,7 @@ export function PropertyPanel({
               <p className="text-xs text-muted">大文字小文字は区別しません。</p>
             </Section>
             <Section title="出力">
-              <IoList items={io.outputs} label="出力の一覧" />
+              <IoList items={outputs} label="出力の一覧" />
             </Section>
           </>
         )}
@@ -618,7 +619,7 @@ export function PropertyPanel({
               )}
             </Section>
             <Section title="出力">
-              <IoList items={io.outputs} label="出力の一覧" />
+              <IoList items={outputs} label="出力の一覧" />
             </Section>
           </>
         )}

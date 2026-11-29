@@ -50,6 +50,17 @@ const DROP_OFFSET = { x: 16, y: 40 };
 const INSERT_OFFSET_Y = 90;
 const MINIMAP_COLOR = (node: FlowNode) => NODE_STYLES[node.data.nodeType]?.color ?? '#94a3b8';
 
+/**
+ * 足すノードのメニューに出す種類。線の途中（線のある出口を含む）には、終了を出さない
+ * （終了から線は出せないため、差し込むと後ろのノードが切り離される）。
+ */
+function addableTypes(origin: AddOrigin | null, usedExits: ReadonlySet<string>): NodeType[] {
+  const intoLine =
+    origin?.kind === 'edge' ||
+    (origin?.kind === 'exit' && usedExits.has(exitKey(origin.source, origin.sourceHandle)));
+  return PALETTE_TYPES.filter((type) => !(intoLine && type === 'end'));
+}
+
 type Menu =
   | { kind: 'add'; origin: AddOrigin | null; x: number; y: number }
   | { kind: 'node'; nodeId: string; x: number; y: number }
@@ -307,7 +318,7 @@ export function Canvas({
                 ? '後ろにつないで足す'
                 : 'ここに足す'}
           </div>
-          {PALETTE_TYPES.map((type) => {
+          {addableTypes(menu.origin, usedExits).map((type) => {
             const { Icon, color } = NODE_STYLES[type];
             return (
               <MenuItem

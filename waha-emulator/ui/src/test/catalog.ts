@@ -4,6 +4,7 @@ import type { PropertyCatalog, VendorSpec } from '../api/types';
 export const GENERATIVE_VENDORS: VendorSpec[] = [
   {
     name: 'Bedrock',
+    id: '97',
     label: 'AWS Bedrock（Claude）',
     fields: [
       {
@@ -32,6 +33,7 @@ export const GENERATIVE_VENDORS: VendorSpec[] = [
   },
   {
     name: 'Echo',
+    id: '99',
     label: 'Echo（確認用）',
     fields: [],
     fixed: { URL: 'http://echo.invalid', API_KEY: 'echo', MODEL_NAME: 'echo' },
@@ -51,6 +53,7 @@ export const CATALOG: PropertyCatalog = {
     vectorDb: [
       {
         name: 'PostgreSQL(PGVector)',
+        id: '1',
         label: 'PostgreSQL（pgvector）',
         fields: [
           {

@@ -154,6 +154,31 @@ describe('PropertyPanel', () => {
     expect(advanced.queryByLabelText('URLの値')).not.toBeInTheDocument();
   });
 
+  it('生成AI: 候補にない VENDOR は、詳細設定で URL などを直せる', () => {
+    setup('answer', {
+      mutate: (n) => (n.data.config.properties = { VENDOR: 'VertexAI', URL: 'https://v' }),
+    });
+
+    const advanced = within(screen.getByRole('region', { name: '詳細設定' }));
+    expect(advanced.getByLabelText('URLの値')).toHaveValue('https://v');
+    expect(advanced.getByLabelText('VENDORの値')).toHaveValue('VertexAI');
+  });
+
+  it('生成AI: ID で書いた VENDOR も、候補の欄で編集できる', () => {
+    setup('answer', {
+      mutate: (n) =>
+        (n.data.config.properties = {
+          VENDOR: '97',
+          URL: 'https://b',
+          API_KEY: '${X}',
+          MODEL_NAME: 'm',
+        }),
+    });
+
+    expect(screen.getByLabelText('VENDOR')).toHaveValue('Bedrock');
+    expect(screen.getByLabelText('URL')).toHaveValue('https://b');
+  });
+
   it('生成AI: 伏せた API キーは「設定済み」と出す', () => {
     setup('answer', {
       mutate: (n) =>

@@ -125,8 +125,9 @@ export function TopBar({
             className="min-w-0 rounded-lg border border-transparent bg-transparent px-2 py-1 text-[15px] font-semibold text-fg hover:border-line focus:border-primary focus:bg-surface focus:outline-none"
           />
           <SaveState dirty={dirty} isNew={isNew} busy={busy} />
-          <div className="ml-2 hidden min-w-0 items-center gap-1.5 text-xs text-muted lg:flex">
-            <span className="shrink-0">サービス ID</span>
+          <div className="ml-2 flex min-w-0 items-center gap-1.5 text-xs text-muted">
+            {/* 狭い幅では見出しだけ隠し、サービス ID の確認・追加・削除はいつもできるようにする */}
+            <span className="hidden shrink-0 xl:inline">サービス ID</span>
             {serviceIds.map((id) => (
               <span
                 key={id}

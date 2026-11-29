@@ -10,6 +10,7 @@ import {
   canAddNode,
   convertLegacy,
   envReferenceName,
+  findVendor,
   insertOnEdge,
   nodeIdsInMessage,
   planConnection,
@@ -24,6 +25,7 @@ import {
   sourceOptions,
   toFlow,
   upstreamRetrievalNodes,
+  vendorOwnedNames,
   type FlowNode,
   hasPlainAnswerNode,
 } from './model';
@@ -227,6 +229,12 @@ describe('planConnection', () => {
     expect(plan.ok && plan.replaced.map((e) => e.id)).toEqual(['start->a']);
   });
 
+  it('同じ線を引き直しただけなら、置き換えたことにしない', () => {
+    const plan = planConnection(nodes, [edge('start', 'a')], { source: 'start', target: 'a' });
+    expect(plan.ok && ids(plan.edges)).toEqual(['start->a']);
+    expect(plan.ok && plan.replaced).toEqual([]);
+  });
+
   it('線がある入口へ別のノードから引くと、古い線を置き換える（合流は作らない）', () => {
     const plan = planConnection(nodes, [edge('start', 'a')], { source: 'b', target: 'a' });
     expect(plan.ok && ids(plan.edges)).toEqual(['b->a']);
@@ -332,6 +340,7 @@ describe('applyVendor', () => {
   const group: VendorSpec[] = [
     {
       name: 'Bedrock',
+      id: '97',
       label: 'Bedrock',
       fields: [
         {
@@ -360,6 +369,7 @@ describe('applyVendor', () => {
     },
     {
       name: 'Echo',
+      id: '99',
       label: 'Echo',
       fields: [],
       fixed: { URL: 'http://echo.invalid', API_KEY: 'echo', MODEL_NAME: 'echo' },
@@ -390,6 +400,23 @@ describe('applyVendor', () => {
       API_KEY: 'echo',
       MODEL_NAME: 'echo',
     });
+  });
+
+  it('VENDOR は名前（大文字小文字を問わない）でも ID でも候補に当たる', () => {
+    expect(findVendor(group, 'bedrock')?.name).toBe('Bedrock');
+    expect(findVendor(group, '97')?.name).toBe('Bedrock');
+    expect(findVendor(group, 'VertexAI')).toBeUndefined();
+  });
+
+  it('接続先で扱う名前は、VENDOR が候補に当たるときだけ詳細設定から外す', () => {
+    const groups = [{ vendorKey: 'VENDOR', vendors: group }];
+    expect([...vendorOwnedNames({ VENDOR: '97' }, groups)].sort()).toEqual([
+      'API_KEY',
+      'MODEL_NAME',
+      'URL',
+      'VENDOR',
+    ]);
+    expect(vendorOwnedNames({ VENDOR: 'VertexAI', URL: 'x' }, groups).size).toBe(0);
   });
 
   it('環境変数の参照だけの値から、名前を取り出す', () => {

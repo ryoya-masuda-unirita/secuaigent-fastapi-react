@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { MASK, type EnvVar, type VendorField, type VendorSpec } from '../api/types';
-import { applyVendor, envReferenceName } from '../editor/model';
+import { applyVendor, envReferenceName, findVendor } from '../editor/model';
 import { CheckIcon, KeyIcon } from './icons';
 import { FIELD_INPUT, FIELD_LABEL as LABEL } from './nodeStyle';
 
@@ -177,8 +177,8 @@ export function ConnectionEditor({
   onChange,
 }: Props) {
   const current = properties[vendorKey] ?? '';
-  // 名前でも ID でも書けるため、大文字小文字を無視して合わせる
-  const vendor = vendors.find((v) => v.name.toLowerCase() === current.toLowerCase());
+  // 名前でも ID でも書けるため、どちらでも候補に合わせる
+  const vendor = findVendor(vendors, current);
   const set = (name: string, value: string) => onChange({ ...properties, [name]: value });
 
   return (

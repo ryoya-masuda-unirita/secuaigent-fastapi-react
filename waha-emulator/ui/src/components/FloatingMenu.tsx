@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 
 /** メニューを画面の端からはみ出さないように置くときの、余白。 */
 const EDGE_MARGIN = 8;
@@ -31,14 +31,20 @@ export function FloatingMenu({ x, y, label, onClose, children }: Props) {
     };
   }, [onClose]);
 
+  // 画面の下端で開いても、項目が画面の外に出ないよう、描いたあとの高さで上にずらす
+  const [height, setHeight] = useState(0);
+  useLayoutEffect(() => {
+    setHeight(ref.current?.offsetHeight ?? 0);
+  }, []);
   const left = Math.min(x, window.innerWidth - MENU_WIDTH - EDGE_MARGIN);
+  const top = Math.min(y, window.innerHeight - height - EDGE_MARGIN);
   return (
     <div
       ref={ref}
       role="menu"
       aria-label={label}
       className="fixed z-50 w-60 overflow-hidden rounded-xl border border-line bg-surface p-1 shadow-xl"
-      style={{ left: Math.max(EDGE_MARGIN, left), top: Math.max(EDGE_MARGIN, y) }}
+      style={{ left: Math.max(EDGE_MARGIN, left), top: Math.max(EDGE_MARGIN, top) }}
     >
       {children}
     </div>

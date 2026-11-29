@@ -150,6 +150,8 @@ function Editor() {
           </div>
           {editor.selectedNode && (
             <PropertyPanel
+              // ノードを替えたら作り直す（API キーの入れ方など、欄の中の状態を前のノードから引き継がない）
+              key={editor.selectedNode.id}
               node={editor.selectedNode}
               nodes={editor.nodes}
               edges={editor.edges}

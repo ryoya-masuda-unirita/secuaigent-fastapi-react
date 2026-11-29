@@ -5,6 +5,8 @@ from collections.abc import Mapping
 from typing import Any
 
 from generative_ai_adapter.constants import PropertyIds
+from generative_ai_core.property_ids import EMBEDDING_VENDOR_NAMES, VDB_VENDOR_NAMES
+from generative_ai_core.provider.model import CoreProviderId
 from retrieval_adapter.constants import RetrievalPropertyIds
 
 from waha_emulator.studio.service import is_secret_name
@@ -15,10 +17,9 @@ from waha_emulator.workflow_config import (
 
 # 画面の「環境変数から選ぶ」に出す名前の末尾。接続の設定に使いそうなものだけに絞る
 # （エミュレーターの内部の設定（WAHA_* の URL など）や、ベースイメージの GPG_KEY まで並べないため）
+# _TOKEN・_SECRET は、接続に使わない認証情報（AWS_SESSION_TOKEN など）まで並ぶため入れない
 ENV_VAR_SUFFIXES = (
     "_API_KEY",
-    "_TOKEN",
-    "_SECRET",
     "_PASSWORD",
     "_ENDPOINT",
     "_DEPLOYMENT",
@@ -67,6 +68,8 @@ def _vendor(
     label: str,
     fields: list[dict[str, Any]],
     fixed: Mapping[str, str] | None = None,
+    *,
+    vendor_id: str,
 ) -> dict[str, Any]:
     """VENDOR の候補 1 つを作る。
 
@@ -80,13 +83,55 @@ def _vendor(
         この VENDOR で出す欄。
     fixed : Mapping[str, str] | None
         欄を出さずに入れる値。
+    vendor_id : str
+        VENDOR の ID（定義に `1` のような ID で書かれたものを、画面が名前と同じに扱うため）。
 
     Returns
     -------
     dict[str, Any]
-        `{"name", "label", "fields", "fixed"}`。
+        `{"name", "id", "label", "fields", "fixed"}`。
     """
-    return {"name": name, "label": label, "fields": fields, "fixed": dict(fixed or {})}
+    return {
+        "name": name,
+        "id": vendor_id,
+        "label": label,
+        "fields": fields,
+        "fixed": dict(fixed or {}),
+    }
+
+
+def _provider_id(name: str) -> str:
+    """生成AI のプロバイダ名から、ベンダー ID（文字列）を引く。
+
+    Parameters
+    ----------
+    name : str
+        プロバイダの正式名。
+
+    Returns
+    -------
+    str
+        ベンダー ID。
+    """
+    return str(CoreProviderId.parse(name).vendor_id)
+
+
+def _table_id(table: Mapping[str, str], name: str) -> str:
+    """ID → 名前の表から、名前の ID を引く。
+
+    Parameters
+    ----------
+    table : Mapping[str, str]
+        ID → 名前の表（埋め込み・ベクトル DB の VENDOR）。
+    name : str
+        名前。
+
+    Returns
+    -------
+    str
+        ID。
+    """
+    return next(key for key, value in table.items() if value == name)
 
 
 def _llm_fields(url: str, model: str, key_env: str) -> list[dict[str, Any]]:
@@ -118,16 +163,20 @@ def _llm_fields(url: str, model: str, key_env: str) -> list[dict[str, Any]]:
 def _generative_vendors() -> list[dict[str, Any]]:
     """生成AI ノードの VENDOR の候補を返す。
 
+    アダプターが実行できるプロバイダ（`generative_ai_adapter.vendor.RUNNABLE_PROVIDERS`）だけにする。
+    Anthropic・GoogleAIStudio は保存時の検証は通るが、実行で「未対応」になるため出さない。
+
     Returns
     -------
     list[dict[str, Any]]
-        OpenAI・AzureOpenAI・Anthropic・GoogleAIStudio・Bedrock・Echo。
+        OpenAI・AzureOpenAI・Bedrock・Echo。
     """
     return [
         _vendor(
             "OpenAI",
             "OpenAI",
             _llm_fields("https://api.openai.com/v1", "gpt-4.1-mini", "OPENAI_API_KEY"),
+            vendor_id=_provider_id("OpenAI"),
         ),
         _vendor(
             "AzureOpenAI",
@@ -137,22 +186,7 @@ def _generative_vendors() -> list[dict[str, Any]]:
                 "${AZURE_OPENAI_DEPLOYMENT}",
                 "AZURE_OPENAI_API_KEY",
             ),
-        ),
-        _vendor(
-            "Anthropic",
-            "Anthropic",
-            _llm_fields(
-                "https://api.anthropic.com", "claude-haiku-4-5", "ANTHROPIC_API_KEY"
-            ),
-        ),
-        _vendor(
-            "GoogleAIStudio",
-            "Google AI Studio（Gemini）",
-            _llm_fields(
-                "https://generativelanguage.googleapis.com",
-                "gemini-2.5-flash",
-                "GOOGLE_API_KEY",
-            ),
+            vendor_id=_provider_id("AzureOpenAI"),
         ),
         _vendor(
             "Bedrock",
@@ -162,8 +196,15 @@ def _generative_vendors() -> list[dict[str, Any]]:
                 "anthropic.claude-haiku-4-5",
                 "BEDROCK_API_KEY",
             ),
+            vendor_id=_provider_id("Bedrock"),
         ),
-        _vendor("Echo", "Echo（確認用。質問をそのまま返す）", [], _ECHO_FIXED),
+        _vendor(
+            "Echo",
+            "Echo（確認用。質問をそのまま返す）",
+            [],
+            _ECHO_FIXED,
+            vendor_id=_provider_id("Echo"),
+        ),
     ]
 
 
@@ -182,6 +223,7 @@ def _embedding_vendors() -> list[dict[str, Any]]:
             _llm_fields(
                 "https://api.openai.com/v1", "text-embedding-3-small", "OPENAI_API_KEY"
             ),
+            vendor_id=_table_id(EMBEDDING_VENDOR_NAMES, "OpenAI"),
         ),
         _vendor(
             "AzureOpenAI",
@@ -191,6 +233,7 @@ def _embedding_vendors() -> list[dict[str, Any]]:
                 "${AZURE_OPENAI_EMBEDDING_DEPLOYMENT}",
                 "AZURE_OPENAI_API_KEY",
             ),
+            vendor_id=_table_id(EMBEDDING_VENDOR_NAMES, "AzureOpenAI"),
         ),
         _vendor(
             "SecuAiGent",
@@ -199,8 +242,15 @@ def _embedding_vendors() -> list[dict[str, Any]]:
                 *_llm_fields("https://...", "", "SECUAIGENT_API_KEY"),
                 _field("TENANT_ID", "テナント ID"),
             ],
+            vendor_id=_table_id(EMBEDDING_VENDOR_NAMES, "SecuAiGent"),
         ),
-        _vendor("Echo", "Echo（確認用。キー不要）", [], _ECHO_FIXED),
+        _vendor(
+            "Echo",
+            "Echo（確認用。キー不要）",
+            [],
+            _ECHO_FIXED,
+            vendor_id=_table_id(EMBEDDING_VENDOR_NAMES, "Echo"),
+        ),
     ]
 
 
@@ -223,6 +273,7 @@ def _vector_db_vendors() -> list[dict[str, Any]]:
                 _field("VDB_DATABASE_NAME", "データベース名"),
                 _field("VDB_TABLE_NAME", "テーブル名", default="vectors"),
             ],
+            vendor_id=_table_id(VDB_VENDOR_NAMES, "PostgreSQL(PGVector)"),
         ),
         _vendor(
             "Azure AI Search",
@@ -234,6 +285,7 @@ def _vector_db_vendors() -> list[dict[str, Any]]:
                 _field("VDB_API_KEY", "API キー", default="${AZURE_SEARCH_API_KEY}"),
                 _field("VDB_INDEX_NAME", "インデックス名"),
             ],
+            vendor_id=_table_id(VDB_VENDOR_NAMES, "Azure AI Search"),
         ),
     ]
 

@@ -106,6 +106,8 @@ export interface VendorField {
 /** VENDOR の候補（出す欄と、欄を出さずに入れる値）。 */
 export interface VendorSpec {
   name: string;
+  /** VENDOR の ID（定義には `1` のような ID でも書ける）。 */
+  id: string;
   label: string;
   fields: VendorField[];
   fixed: Record<string, string>;
