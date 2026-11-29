@@ -5,17 +5,23 @@ import type { MessageContentApiItem } from '@/types/chat/message-api.type';
  * 追加学習に送るファイルの本文。移植元 `additional-learning-content.ts` の文言を変えない
  * （学習データとして保存される日本語で、画面の言語切り替えには従わない）。
  */
-export function buildAccuracyAdditionalLearningContent(item: FeedbackItem): File {
+export function buildAccuracyAdditionalLearningContent(
+  item: FeedbackItem,
+  /** 回答元から取った原文。渡したときは一覧の概要ではなくこちらを学習する */
+  source?: Pick<MessageContentApiItem, 'question' | 'answer'>,
+): File {
+  const question = source ? source.question : item.questionSummary;
+  const answer = source ? source.answer : item.answerSummary;
   const markdown = [
     '# 追加学習',
     '',
     `- フィードバックID: ${item.id}`,
     '',
     '## 質問',
-    item.questionSummary || '-',
+    question || '-',
     '',
     '## 回答',
-    item.answerSummary || '-',
+    answer || '-',
     '',
   ].join('\n');
 

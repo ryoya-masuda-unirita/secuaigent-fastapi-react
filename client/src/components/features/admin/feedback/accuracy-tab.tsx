@@ -7,6 +7,7 @@ import { Pagination } from '@/components/shared/pagination';
 import { Select } from '@/components/shared/select';
 import { SelectWithSearch } from '@/components/shared/select-with-search';
 import { TableList, TableListItem } from '@/components/shared/table-list';
+import { useToastStore } from '@/components/shared/toast-store';
 import type { SelectOption } from '@/components/shared/types';
 import {
   useAddAdditionalLearning,
@@ -25,7 +26,20 @@ import {
   toFilterParam,
   toPlainTableCellText,
 } from './feedback-format';
+import {
+  CloudSourceError,
+  cloudSourceErrorKey,
+  fetchAccuracyCloudContent,
+  type AccuracyLearningSource,
+} from './feedback-learning-source';
 import { FolderModal } from './folder-modal';
+
+function toAccuracySource(item: FeedbackItem): AccuracyLearningSource {
+  return {
+    messageId: item.messageId,
+    hasServerContent: item.hasServerContent === true,
+  };
+}
 
 const SORT_FIELD_OPTIONS: SortOption[] = [
   { value: 'updatedAt', label: 'FEEDBACK.SORT_BY_UPDATED' },
@@ -59,6 +73,7 @@ export function AccuracyTab() {
   const assistantsQuery = useFeedbackAssistants();
   const foldersQuery = useLearningFolders();
   const addMutation = useAddAdditionalLearning();
+  const toast = useToastStore();
 
   const accuracyQuery = useFeedbackMessages({
     assistantId: toFilterParam(selectedAssistant),
@@ -82,6 +97,9 @@ export function AccuracyTab() {
       accuracy: fb.rating === 'GOOD' ? 'accurate' : 'inaccurate',
       assistantName: resolveAssistantName(fb.message?.assistantName, unknownAssistantLabel),
       indexId: fb.indexId,
+      messageId: fb.messageId,
+      hasServerContent:
+        fb.message?.content?.question != null || fb.message?.content?.answer != null,
       learningFolder: folders.find((folder) => folder.id === fb.indexId)?.name ?? '-',
       questionSummary: toPlainTableCellText(fb.message?.content?.question ?? ''),
       answerSummary: toPlainTableCellText(fb.message?.content?.answer ?? ''),
@@ -130,15 +148,23 @@ export function AccuracyTab() {
 
   const submitLearning = async (folderId: string) => {
     if (!learningItem) return;
+    const item = learningItem;
     try {
       await addMutation.mutateAsync({
         indexId: folderId,
         target: { feedbackId: learningItem.id },
-        content: buildAccuracyAdditionalLearningContent(learningItem),
+        buildContent: async (destination) => {
+          if (destination === 'LOCAL') return buildAccuracyAdditionalLearningContent(item);
+          // クラウドへは、確定時に取り直した管理サーバーの原文だけを送る（NAW-1462）
+          const content = await fetchAccuracyCloudContent(toAccuracySource(item));
+          return buildAccuracyAdditionalLearningContent(item, content);
+        },
       });
       setLearningItem(null);
-    } catch {
-      // 失敗の通知は api-client の共通エラートーストが出す。ダイアログは開いたままにする（移植元と同じ）
+    } catch (error) {
+      // 送れない理由はここで出す。通信の失敗は api-client の共通エラートーストが出す。
+      // ダイアログは開いたままにする（移植元と同じ）
+      if (error instanceof CloudSourceError) toast.error(t(cloudSourceErrorKey(error)));
     }
   };
 
@@ -347,6 +373,8 @@ export function AccuracyTab() {
           isAdding={addMutation.isPending}
           onConfirm={(folderId) => void submitLearning(folderId)}
           onClose={() => setLearningItem(null)}
+          sourceKey={`accuracy:${learningItem.id}`}
+          checkCloudSource={() => fetchAccuracyCloudContent(toAccuracySource(learningItem))}
         />
       )}
     </>

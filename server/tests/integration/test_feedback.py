@@ -920,6 +920,56 @@ class TestFeedbackRouter:
                 }
             }
 
+        async def test_lists_all_rows_when_assistant_has_no_local_server(
+            self,
+            client: AsyncClient,
+            admin_headers: dict[str, str],
+            session: AsyncSession,
+            feedback_dataset: dict[str, Any],
+        ) -> None:
+            """接続先のないアシスタントの本文なし評価があっても、他の評価行を含む一覧全体を返すこと（NAW-1462）"""
+            assistant = feedback_dataset["feedback_assistant"]
+            user = feedback_dataset["responded_user"]
+            room = Room(
+                tenant_id=assistant.tenant_id,
+                user_id=user.id,
+                name="no-endpoint",
+                default_assistant_id=assistant.id,
+            )
+            session.add(room)
+            await session.commit()
+            await session.refresh(room)
+            message = Message(
+                tenant_id=assistant.tenant_id,
+                room_id=room.id,
+                assistant_id=assistant.id,
+            )
+            session.add(message)
+            await session.commit()
+            await session.refresh(message)
+            session.add(
+                MessageFeedback(
+                    tenant_id=assistant.tenant_id,
+                    user_id=user.id,
+                    message_id=message.id,
+                    rating=MessageRating.GOOD,
+                )
+            )
+            await session.commit()
+
+            async with client as c:
+                response = await c.get(
+                    "/api/admin/feedbackMessage?assistantId=" + assistant.id,
+                    headers=admin_headers,
+                )
+
+            assert response.status_code == 200
+            body = response.json()
+            message_ids = {item["messageId"] for item in body["feedbacks"]["content"]}
+            assert message.id in message_ids
+            assert len(message_ids) >= 2
+            assert assistant.id not in body["assistantIdToServerMap"]
+
         async def test_returns_null_content_when_message_content_is_missing(
             self,
             client: AsyncClient,

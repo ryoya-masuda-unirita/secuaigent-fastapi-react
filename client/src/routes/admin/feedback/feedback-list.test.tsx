@@ -9,8 +9,8 @@ import { server } from '@/test/setup';
 import { FIXTURE_TENANT_ADMIN, renderApp, setAuthUser } from '@/test/render-app';
 
 const FIXTURE_FOLDERS = [
-  { id: 'folder-1', name: 'フォルダA' },
-  { id: 'folder-2', name: 'フォルダB' },
+  { id: 'folder-1', name: 'フォルダA', type: 'SAAS_GLOBAL' },
+  { id: 'folder-2', name: 'フォルダB', type: 'SAAS_GLOBAL' },
 ];
 
 const PAGE_META = { totalElements: 12, number: 0, size: 5, totalPages: 3 };
@@ -109,12 +109,17 @@ const FIXTURE_USERS = {
 };
 
 /** 直近の追加学習で FormData に追加した項目（content はファイル名） */
-const pending: { fields: Record<string, string>; file: File | null } = { fields: {}, file: null };
+const pending: { fields: Record<string, string>; file: File | null } = {
+  fields: {},
+  file: null,
+};
 
 interface RequestLog {
   accuracy: URLSearchParams[];
   satisfaction: URLSearchParams[];
   users: URLSearchParams[];
+  /** POST /api/messages/contents に送ったメッセージ ID */
+  contentRequests: string[][];
   learning: {
     indexId: string;
     fields: Record<string, string>;
@@ -127,10 +132,17 @@ interface RequestLog {
 /** 一覧・選択肢・追加学習の API を差し替え、受けたリクエストを記録する */
 interface MockOptions {
   learningFails?: boolean;
+  /** 回答精度の一覧（既定は FIXTURE_ACCURACY） */
+  accuracy?: typeof FIXTURE_ACCURACY;
   /** ルームのメッセージ一覧（GET /api/messages?roomId=）。既定は質問と回答が 1 組のルーム */
   messages?: { id: string; parentId: string | null }[];
   /** メッセージの本文（POST /api/messages/contents）。既定は messages の各メッセージの Q・A */
-  contents?: { messageId: string; status: string; question: string; answer: string }[];
+  contents?: {
+    messageId: string;
+    status: string;
+    question: string;
+    answer: string;
+  }[];
 }
 
 /** jsdom の File は text() を持たないため、FileReader で読む */
@@ -158,6 +170,7 @@ function mockApis(options: MockOptions = {}): RequestLog {
     satisfaction: [],
     users: [],
     learning: [],
+    contentRequests: [],
   };
   // jsdom の Blob は fetch に渡すと本文が空になるため、サーバー側では読まず、送る前の FormData への追加を記録する
   const originalAppend = FormData.prototype.append;
@@ -178,7 +191,7 @@ function mockApis(options: MockOptions = {}): RequestLog {
   server.use(
     http.get(mockPath(API_PATHS.ADMIN.FEEDBACK_MESSAGES.LIST), ({ request }) => {
       log.accuracy.push(new URL(request.url).searchParams);
-      return HttpResponse.json(FIXTURE_ACCURACY);
+      return HttpResponse.json(options.accuracy ?? FIXTURE_ACCURACY);
     }),
     http.get(mockPath(API_PATHS.ADMIN.FEEDBACK_ROOMS.LIST), ({ request }) => {
       log.satisfaction.push(new URL(request.url).searchParams);
@@ -230,11 +243,21 @@ function mockApis(options: MockOptions = {}): RequestLog {
         })),
       }),
     ),
-    http.post(mockPath(API_PATHS.MESSAGES.CONTENTS), () =>
-      HttpResponse.json(
-        contents.map((c) => ({ id: `c-${c.messageId}`, context: null, isRated: false, ...c })),
-      ),
-    ),
+    // 実 API と同じく、要求したメッセージ ID の本文だけを返す
+    http.post(mockPath(API_PATHS.MESSAGES.CONTENTS), async ({ request }) => {
+      const { messageIds } = (await request.json()) as { messageIds: string[] };
+      log.contentRequests.push(messageIds);
+      return HttpResponse.json(
+        contents
+          .filter((c) => messageIds.includes(c.messageId))
+          .map((c) => ({
+            id: `c-${c.messageId}`,
+            context: null,
+            isRated: false,
+            ...c,
+          })),
+      );
+    }),
     http.post(mockPath(API_PATHS.INDEXES.ADDITIONAL_LEARNING(':indexId')), async ({ params }) => {
       if (options.learningFails) return HttpResponse.json({ message: 'ng' }, { status: 500 });
       const { content, ...fields } = pending.fields;
@@ -412,6 +435,59 @@ describe('AdminFeedbackListPage', () => {
       expect(await screen.findByTestId('dialog-confirm-button')).toBeDisabled();
     });
 
+    test('クラウドの学習先へは、管理サーバーから取り直した原文を送ること（NAW-1462）', async () => {
+      const log = mockApis();
+      await renderTab('accuracy', '営業アシスタント');
+
+      await userEvent.click(screen.getByTestId('feedback-menu-fb1'));
+      await userEvent.click(await screen.findByText('FEEDBACK.SPECIFY_FOLDER'));
+      const confirm = await screen.findByTestId('dialog-confirm-button');
+      await waitFor(() => expect(confirm).toBeEnabled());
+      await userEvent.click(confirm);
+
+      await waitFor(() => expect(log.learning).toHaveLength(1));
+      expect(log.learning[0].text).toContain('Q-m1');
+      expect(log.learning[0].text).toContain('A-m1');
+      // 候補の確認と確定時の再確認で、選んだ行の ID だけを照会する
+      expect(log.contentRequests).toEqual([['m1'], ['m1']]);
+    });
+
+    test('一覧に本文の無い評価（セキュア）は、本文を照会せずクラウドの学習先を出さないこと（NAW-1462 BF-02）', async () => {
+      const secureRow = {
+        ...FIXTURE_ACCURACY.feedbacks.content[0],
+        message: {
+          ...FIXTURE_ACCURACY.feedbacks.content[0].message,
+          content: { question: null, answer: null },
+        },
+      };
+      const log = mockApis({
+        accuracy: {
+          ...FIXTURE_ACCURACY,
+          feedbacks: { ...FIXTURE_ACCURACY.feedbacks, content: [secureRow] },
+        } as unknown as typeof FIXTURE_ACCURACY,
+      });
+      await renderTab('accuracy', '営業アシスタント');
+
+      await userEvent.click(screen.getByTestId('feedback-menu-fb1'));
+      await userEvent.click(await screen.findByText('FEEDBACK.SPECIFY_FOLDER'));
+
+      expect(await screen.findByTestId('dialog-confirm-button')).toBeDisabled();
+      expect(log.contentRequests).toHaveLength(0);
+      expect(log.learning).toHaveLength(0);
+    });
+
+    test('管理サーバーに同じ ID の原文が無い評価は、クラウドの学習先を出さないこと（NAW-1462 BF-02）', async () => {
+      const log = mockApis({ contents: [] });
+      await renderTab('accuracy', '営業アシスタント');
+
+      await userEvent.click(screen.getByTestId('feedback-menu-fb1'));
+      await userEvent.click(await screen.findByText('FEEDBACK.SPECIFY_FOLDER'));
+
+      await waitFor(() => expect(log.contentRequests).toEqual([['m1']]));
+      expect(screen.getByTestId('dialog-confirm-button')).toBeDisabled();
+      expect(log.learning).toHaveLength(0);
+    });
+
     test('追加学習に失敗したらダイアログを開いたままにすること', async () => {
       const log = mockApis({ learningFails: true });
       await renderTab('accuracy', '営業アシスタント');
@@ -523,34 +599,73 @@ describe('AdminFeedbackListPage', () => {
       expect(text).not.toContain('Q-m2');
     });
 
-    test('やり取りが 0 件のルームは、送らずにトーストを出し、ダイアログを開いたままにすること', async () => {
+    test('やり取りが 0 件のルームは、クラウドの学習先を選べず送らないこと（NAW-1462）', async () => {
       const log = mockApis({ messages: [] });
       await renderTab('satisfaction', '見積相談');
 
       await submitLearning();
 
-      await waitFor(() =>
-        expect(useToastStore.getState().toasts.map((toast) => toast.message)).toEqual([
-          'FEEDBACK.ADD_LEARNING_ROOM_EMPTY',
-        ]),
-      );
+      expect(screen.getByTestId('dialog-confirm-button')).toBeDisabled();
       expect(log.learning).toHaveLength(0);
-      expect(screen.getByTestId('dialog-confirm-button')).toBeInTheDocument();
     });
 
-    test('本文が ERROR のやり取りがあるルームは、送らずにトーストを出すこと', async () => {
+    test('本文が ERROR のやり取りがあるルームは、クラウドの学習先を選べず送らないこと（NAW-1462）', async () => {
       const log = mockApis({
-        contents: [{ messageId: 'm1', status: 'ERROR', question: 'Q', answer: 'エラーの文' }],
+        contents: [
+          {
+            messageId: 'm1',
+            status: 'ERROR',
+            question: 'Q',
+            answer: 'エラーの文',
+          },
+        ],
       });
       await renderTab('satisfaction', '見積相談');
 
       await submitLearning();
 
-      await waitFor(() =>
-        expect(useToastStore.getState().toasts.map((toast) => toast.message)).toEqual([
-          'FEEDBACK.ADD_LEARNING_CONTENT_MISSING',
-        ]),
-      );
+      await waitFor(() => expect(log.contentRequests).toHaveLength(1));
+      expect(screen.getByTestId('dialog-confirm-button')).toBeDisabled();
+      expect(log.learning).toHaveLength(0);
+    });
+
+    test('学習しない過去の版にだけ本文の無い回答があるルームは、クラウドへ送れること（NAW-1462 BF-03）', async () => {
+      const log = mockApis({
+        messages: [
+          { id: 'm1', parentId: null },
+          { id: 'm1b', parentId: null },
+        ],
+        contents: [
+          {
+            messageId: 'm1b',
+            status: 'OK',
+            question: 'Q-m1b',
+            answer: 'A-m1b',
+          },
+        ],
+      });
+      await renderTab('satisfaction', '見積相談');
+
+      await submitLearning();
+
+      await waitFor(() => expect(log.learning).toHaveLength(1));
+      expect(log.learning[0].text).toContain('Q-m1b');
+    });
+
+    test('表示中の版に管理サーバーの本文が無い回答（セキュア）があるルームは、クラウドへ送らないこと（NAW-1462 BF-03）', async () => {
+      const log = mockApis({
+        messages: [
+          { id: 'm1', parentId: null },
+          { id: 'm2', parentId: 'm1' },
+        ],
+        contents: [{ messageId: 'm1', status: 'OK', question: 'Q-m1', answer: 'A-m1' }],
+      });
+      await renderTab('satisfaction', '見積相談');
+
+      await submitLearning();
+
+      await waitFor(() => expect(log.contentRequests).toHaveLength(1));
+      expect(screen.getByTestId('dialog-confirm-button')).toBeDisabled();
       expect(log.learning).toHaveLength(0);
     });
   });
