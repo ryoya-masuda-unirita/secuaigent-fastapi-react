@@ -416,8 +416,12 @@ class MessageService:
         ------
         HTTPException
             アシスタントIDが不正な場合は400、所属Groupで使えないアシスタントの場合は403、
-            roomId指定時にルームが存在しない場合は404、所有者でない場合は403。
+            roomId指定時にルームが存在しない場合は404、所有者でない場合は403、
+            当月のクレジット利用量が上限に達している場合は429。
         """
+        # 移植元 MessageService.createMessage と同じく、アシスタントやルームの検証より先に
+        # 上限を判定し、上限到達中はルームもメッセージも作らない
+        await enforce_within_quota(tenant_id, session)
         assistant = await AssistantRepository.find_by_id_and_tenant_id(
             req.assistantId, tenant_id, session
         )

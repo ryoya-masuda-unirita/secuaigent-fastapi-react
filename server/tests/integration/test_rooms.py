@@ -1,19 +1,69 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
+from app.core.credit_quota import CREDIT_QUOTA_EXCEEDED_MESSAGE
 from app.core.security import create_access_token
 from app.main import app
 from app.models.assistant import Assistant, AssistantType, GroupAssistant
 from app.models.group import Group, GroupUser
+from app.models.plan import Plan
 from app.models.room import Room, RoomPin, RoomRating
 from app.models.share import Share, ShareRoom
+from app.models.subscription import Subscription, SubscriptionStatus
 from app.models.tenant import Tenant
+from app.models.token_usage import TokenUsage
 from app.models.user import User, UserRole
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col
+
+# 上限到達テストで使うプランの月間クレジット上限
+QUOTA_PLAN_CREDITS = 100
+
+
+async def _exceed_credit_quota(session: AsyncSession, tenant_id: str) -> None:
+    """テナントの当月クレジット利用量を上限に到達させる。
+
+    `enforce_within_quota`が429を返す状態を、モックせずDBのデータで作る。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        非同期DBセッション。
+    tenant_id : str
+        上限に到達させるテナントID。
+    """
+    plan = Plan(
+        id=f"plan-quota-{tenant_id}",
+        name="Standard",
+        max_users=10,
+        max_credits_per_month=QUOTA_PLAN_CREDITS,
+    )
+    session.add(plan)
+    await session.flush()
+    session.add(
+        Subscription(
+            tenant_id=tenant_id,
+            plan_id=plan.id,
+            status=SubscriptionStatus.ACTIVE,
+            start_date=datetime.now(timezone.utc).date(),
+            end_date=None,
+        )
+    )
+    session.add(
+        TokenUsage(
+            tenant_id=tenant_id,
+            model="gpt-4",
+            input_tokens=100,
+            output_tokens=100,
+            input_credits=QUOTA_PLAN_CREDITS,
+            created_at=datetime.now(timezone.utc),
+        )
+    )
+    await session.commit()
 
 
 @pytest.fixture
@@ -896,6 +946,32 @@ class TestCreateRoom:
             )
 
         assert response.status_code == 400
+
+    async def test_create_room_returns_429_when_quota_exceeded(
+        self,
+        client: AsyncClient,
+        session: AsyncSession,
+        room_owner_headers: dict[str, str],
+        rooms_tenant: Tenant,
+        room_assistant: Assistant,
+    ) -> None:
+        """当月のクレジット上限に達したテナントではルームを作らず429になること"""
+        await _exceed_credit_quota(session, rooms_tenant.id)
+        async with client as c:
+            response = await c.post(
+                "/api/rooms",
+                json={"name": "Created Room", "assistantId": room_assistant.id},
+                headers=room_owner_headers,
+            )
+
+        assert response.status_code == 429
+        assert response.json()["message"] == CREDIT_QUOTA_EXCEEDED_MESSAGE
+        room_count = await session.scalar(
+            select(func.count())
+            .select_from(Room)
+            .where(col(Room.tenant_id) == rooms_tenant.id)
+        )
+        assert room_count == 0
 
     async def test_create_room_returns_401_without_authentication(
         self, client: AsyncClient, rooms_tenant: Tenant, room_assistant: Assistant
