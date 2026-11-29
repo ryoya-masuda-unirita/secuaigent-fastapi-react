@@ -3,10 +3,21 @@ import { cx } from './class-names';
 
 type SwitchSize = 'sm' | 'md' | 'lg';
 
-const SWITCH_SIZES: Record<SwitchSize, { track: string; thumb: string; translate: string; iconLine: string }> = {
-  sm: { track: 'w-10 h-5', thumb: 'w-4 h-4', translate: 'translate-x-5', iconLine: 'w-2 h-0.5' },
-  md: { track: 'w-14 h-7', thumb: 'w-6 h-6', translate: 'translate-x-7', iconLine: 'w-3 h-0.5' },
-  lg: { track: 'w-19.5 h-9', thumb: 'w-6 h-6', translate: 'translate-x-10', iconLine: 'w-3.5 h-0.5' },
+// inset（つまみの余白）は「トラックの高さ − つまみの高さ」の半分にする。
+// 全サイズで同じ値にすると、背の低い sm・md でつまみがトラックからはみ出す（NAW-1479）
+const SWITCH_SIZES: Record<
+  SwitchSize,
+  { track: string; thumb: string; inset: string; translate: string; iconLine: string }
+> = {
+  sm: { track: 'w-10 h-5', thumb: 'w-4 h-4', inset: 'top-0.5 left-0.5', translate: 'translate-x-5', iconLine: 'w-2 h-0.5' },
+  md: { track: 'w-14 h-7', thumb: 'w-6 h-6', inset: 'top-0.5 left-0.5', translate: 'translate-x-7', iconLine: 'w-3 h-0.5' },
+  lg: {
+    track: 'w-19.5 h-9',
+    thumb: 'w-6 h-6',
+    inset: 'top-1.5 left-1.5',
+    translate: 'translate-x-10',
+    iconLine: 'w-3.5 h-0.5',
+  },
 };
 
 interface SwitchProps {
@@ -68,8 +79,9 @@ export function Switch({
         >
           <div
             className={cx(
-              'absolute flex items-center justify-center top-1.5 left-1.5 rounded-full bg-white shadow-md transition-transform duration-300 ease-in-out',
+              'absolute flex items-center justify-center rounded-full bg-white shadow-md transition-transform duration-300 ease-in-out',
               sizes.thumb,
+              sizes.inset,
               checked ? sizes.translate : 'translate-x-0',
             )}
           >
