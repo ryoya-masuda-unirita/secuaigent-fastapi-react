@@ -5,6 +5,7 @@ import sqlalchemy as sa
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
+from sqlalchemy.sql import Subquery
 
 from app.core.search import escape_like_pattern
 from app.core.sort import SortOrder, build_order_by
@@ -24,12 +25,94 @@ class FileRepository:
     """ファイルのDBアクセス。"""
 
     @staticmethod
-    async def find_room_ids_by_index_id(
-        tenant_id: str, index_id: str, session: AsyncSession
-    ) -> list[str]:
-        """学習先フォルダ（インデックス）に紐づくファイルを持つルームIDを重複なしで取得する。
+    def latest_learning_folders_subquery(tenant_id: str, by_room: bool) -> Subquery:
+        """対象ごとに、最新の有効な学習ファイルの学習先フォルダを1件ずつ返す副問い合わせを作る。
 
-        移植元 `FileRepository.findRoomIdsByIndexId` と同じく、`room_id` が NULL のファイルは除く。
+        移植元 `FileRepository.LATEST_LEARNING_FOLDER` と同じく、削除・無効化したファイルは
+        候補から外し、作成日時が新しい順（同時刻ならIDの大きい順）の先頭を採る。移植元の
+        `DISTINCT ON` は PostgreSQL 専用のため、SQLite でも動くようウィンドウ関数で選ぶ。
+
+        Parameters
+        ----------
+        tenant_id : str
+            テナントID。
+        by_room : bool
+            True ならルーム（`room_id`）、False ならフィードバック（`feedback_id`）ごとに選ぶ。
+
+        Returns
+        -------
+        Subquery
+            `subject_id`（ルームIDまたはフィードバックID）と `index_id` の列を持つ副問い合わせ。
+        """
+        subject = File.room_id if by_room else File.feedback_id
+        ranked = (
+            select(
+                subject.label("subject_id"),
+                File.index_id.label("index_id"),
+                func.row_number()
+                .over(
+                    partition_by=subject,
+                    order_by=(File.created_at.desc(), File.id.desc()),
+                )
+                .label("rank"),
+            )
+            .where(
+                File.tenant_id == tenant_id,
+                File.status == FileStatus.ENABLE,
+                subject.is_not(None),
+            )
+            .subquery("ranked_learning_files")
+        )
+        return (
+            select(ranked.c.subject_id, ranked.c.index_id)
+            .where(ranked.c.rank == 1)
+            .subquery("latest_learning_folders")
+        )
+
+    @staticmethod
+    async def find_latest_learning_folders(
+        tenant_id: str,
+        subject_ids: Sequence[str],
+        by_room: bool,
+        session: AsyncSession,
+    ) -> dict[str, str]:
+        """対象ごとの最新の有効な学習先フォルダを1クエリで取得する。
+
+        移植元 `FileRepository.findLatestLearningFolders` に対応する。
+
+        Parameters
+        ----------
+        tenant_id : str
+            テナントID。
+        subject_ids : Sequence[str]
+            対象（ルームまたはフィードバック）のID一覧。
+        by_room : bool
+            True ならルーム、False ならフィードバックを対象にする。
+        session : AsyncSession
+            非同期DBセッション。
+
+        Returns
+        -------
+        dict[str, str]
+            対象ID -> 学習先フォルダID。有効な学習ファイルが無い対象は含まれない。
+        """
+        if not subject_ids:
+            return {}
+        latest = FileRepository.latest_learning_folders_subquery(tenant_id, by_room)
+        stmt = select(latest.c.subject_id, latest.c.index_id).where(
+            latest.c.subject_id.in_(subject_ids)
+        )
+        result = await session.execute(stmt)
+        return {subject_id: index_id for subject_id, index_id in result.all()}
+
+    @staticmethod
+    async def find_subjects_with_latest_learning_folder(
+        tenant_id: str, index_id: str, by_room: bool, session: AsyncSession
+    ) -> list[str]:
+        """最新の有効な学習先が指定のフォルダである対象のIDを取得する。
+
+        移植元 `FileRepository.findSubjectsWithLatestLearningFolder` に対応する。
+        過去にそのフォルダで学習していても、いまの学習先が別なら含めない。
 
         Parameters
         ----------
@@ -37,61 +120,20 @@ class FileRepository:
             テナントID。
         index_id : str
             学習先フォルダ（インデックス）のID。
+        by_room : bool
+            True ならルーム、False ならフィードバックを対象にする。
         session : AsyncSession
             非同期DBセッション。
 
         Returns
         -------
         list[str]
-            ルームID一覧。該当がなければ空リスト。
+            対象ID一覧。該当がなければ空リスト。
         """
-        stmt = (
-            select(File.room_id)
-            .where(
-                File.tenant_id == tenant_id,
-                File.index_id == index_id,
-                File.room_id.is_not(None),
-            )
-            .distinct()
-        )
+        latest = FileRepository.latest_learning_folders_subquery(tenant_id, by_room)
+        stmt = select(latest.c.subject_id).where(latest.c.index_id == index_id)
         result = await session.execute(stmt)
         return list(result.scalars().all())
-
-    @staticmethod
-    async def find_latest_index_ids_by_room_ids(
-        tenant_id: str, room_ids: Sequence[str], session: AsyncSession
-    ) -> dict[str, str]:
-        """ルームごとに、紐づくファイルのうち最新のもののインデックスIDを1クエリで取得する。
-
-        移植元は `DISTINCT ON (room_id) ... ORDER BY room_id, created_at DESC` で取る。
-        SQLite でも動くよう、並べ替えた結果の先頭だけをPython側で採用する。
-
-        Parameters
-        ----------
-        tenant_id : str
-            テナントID。
-        room_ids : Sequence[str]
-            対象のルームID一覧。
-        session : AsyncSession
-            非同期DBセッション。
-
-        Returns
-        -------
-        dict[str, str]
-            ルームID -> インデックスID。ファイルが無いルームは含まれない。
-        """
-        if not room_ids:
-            return {}
-        stmt = (
-            select(File.room_id, File.index_id)
-            .where(File.tenant_id == tenant_id, File.room_id.in_(room_ids))
-            .order_by(File.room_id, File.created_at.desc())
-        )
-        result = await session.execute(stmt)
-        latest: dict[str, str] = {}
-        for room_id, index_id in result.all():
-            latest.setdefault(room_id, index_id)
-        return latest
 
     @staticmethod
     async def find_by_id_and_tenant_id(

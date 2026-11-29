@@ -452,6 +452,42 @@ async def feedback_dataset(
     )
     await session.commit()
 
+    # 一覧の学習先は有効な学習ファイルから決まる（NAW-1416）ため、学習先を持つ
+    # フィードバックには同じ学習先の有効な学習ファイルを用意する
+    learned = (
+        (
+            await session.execute(
+                select(MessageFeedback).where(
+                    MessageFeedback.index_id.is_not(None)  # type: ignore[union-attr]
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for feedback in learned:
+        session.add(
+            Index(
+                id=feedback.index_id,
+                tenant_id=feedback_tenant.id,
+                type=IndexType.SAAS_GLOBAL,
+                name=feedback.index_id,
+            )
+        )
+    await session.commit()
+    for feedback in learned:
+        session.add(
+            File(
+                tenant_id=feedback_tenant.id,
+                name="feedback.txt",
+                status=FileStatus.ENABLE,
+                user_id=feedback.user_id,
+                index_id=feedback.index_id,
+                feedback_id=feedback.id,
+            )
+        )
+    await session.commit()
+
     return {
         "tenant_admin_user": tenant_admin_user,
         "group_admin_user": group_admin_user,
@@ -862,7 +898,7 @@ class TestFeedbackRouter:
             admin_headers: dict[str, str],
             feedback_dataset: dict[str, Any],
         ) -> None:
-            """folderId 絞り込みが message_feedbacks.index_id に対して効くこと"""
+            """folderId 絞り込みが、有効な学習ファイルの学習先に対して効くこと"""
             async with client as c:
                 response = await c.get(
                     "/api/admin/feedbackMessage?folderId=folder-001",
@@ -874,6 +910,166 @@ class TestFeedbackRouter:
             assert len(items) == 1
             assert items[0]["indexId"] == "folder-001"
             assert items[0]["message"]["content"]["question"] == "Heavy question"
+
+        async def _heavy_feedback(self, session: AsyncSession) -> MessageFeedback:
+            """学習先 folder-001 を持つフィードバックを返す。
+
+            Parameters
+            ----------
+            session : AsyncSession
+                テスト用の DB セッション。
+
+            Returns
+            -------
+            MessageFeedback
+                学習先 folder-001 のフィードバック。
+            """
+            return (
+                (
+                    await session.execute(
+                        select(MessageFeedback).where(
+                            MessageFeedback.index_id == "folder-001"  # type: ignore[arg-type]
+                        )
+                    )
+                )
+                .scalars()
+                .one()
+            )
+
+        async def _add_learning_file(
+            self,
+            session: AsyncSession,
+            feedback: MessageFeedback,
+            name: str,
+            status: FileStatus,
+            created_at: datetime,
+        ) -> str:
+            """学習先フォルダを作り、そのフォルダの学習ファイルをフィードバックに紐づける。
+
+            Parameters
+            ----------
+            session : AsyncSession
+                テスト用の DB セッション。
+            feedback : MessageFeedback
+                学習ファイルを紐づけるフィードバック。
+            name : str
+                学習先フォルダ名。
+            status : FileStatus
+                学習ファイルの状態。
+            created_at : datetime
+                学習ファイルの作成日時。
+
+            Returns
+            -------
+            str
+                作った学習先フォルダの ID。
+            """
+            index = Index(
+                tenant_id=feedback.tenant_id, type=IndexType.SAAS_GLOBAL, name=name
+            )
+            session.add(index)
+            await session.commit()
+            session.add(
+                File(
+                    tenant_id=feedback.tenant_id,
+                    name=f"{name}.txt",
+                    status=status,
+                    user_id=feedback.user_id,
+                    index_id=index.id,
+                    feedback_id=feedback.id,
+                    created_at=created_at,
+                )
+            )
+            await session.commit()
+            return index.id
+
+        async def test_returns_latest_enabled_learning_folder(
+            self,
+            client: AsyncClient,
+            session: AsyncSession,
+            admin_headers: dict[str, str],
+            feedback_dataset: dict[str, Any],
+        ) -> None:
+            """indexId は最新の有効な学習ファイルの学習先になり、無効・削除済みのファイルは使わないこと"""
+            feedback = await self._heavy_feedback(session)
+            now = datetime.now(timezone.utc)
+            enabled_id = await self._add_learning_file(
+                session, feedback, "enabled", FileStatus.ENABLE, now + timedelta(days=1)
+            )
+            for name, status in (
+                ("disabled", FileStatus.DISABLE),
+                ("deleted", FileStatus.DELETED),
+            ):
+                await self._add_learning_file(
+                    session, feedback, name, status, now + timedelta(days=2)
+                )
+
+            async with client as c:
+                response = await c.get(
+                    "/api/admin/feedbackMessage", headers=admin_headers
+                )
+
+            items = {i["id"]: i for i in response.json()["feedbacks"]["content"]}
+            assert items[feedback.id]["indexId"] == enabled_id
+
+        async def test_feedback_without_learning_file_has_no_folder(
+            self,
+            client: AsyncClient,
+            session: AsyncSession,
+            admin_headers: dict[str, str],
+            feedback_dataset: dict[str, Any],
+        ) -> None:
+            """学習先の値だけ持ち、有効な学習ファイルがないフィードバックは学習先なしになること"""
+            feedback = await self._heavy_feedback(session)
+            files = (
+                (
+                    await session.execute(
+                        select(File).where(File.feedback_id == feedback.id)  # type: ignore[arg-type]
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for file in files:
+                file.status = FileStatus.DELETED
+            await session.commit()
+
+            async with client as c:
+                response = await c.get(
+                    "/api/admin/feedbackMessage", headers=admin_headers
+                )
+
+            items = {i["id"]: i for i in response.json()["feedbacks"]["content"]}
+            assert items[feedback.id]["indexId"] is None
+
+        async def test_folder_filter_ignores_disabled_learning_file(
+            self,
+            client: AsyncClient,
+            session: AsyncSession,
+            admin_headers: dict[str, str],
+            feedback_dataset: dict[str, Any],
+        ) -> None:
+            """過去の学習先（いまは無効）で絞り込んでも、そのフィードバックは返らないこと"""
+            feedback = await self._heavy_feedback(session)
+            now = datetime.now(timezone.utc)
+            old_id = await self._add_learning_file(
+                session, feedback, "old", FileStatus.DISABLE, now + timedelta(days=1)
+            )
+
+            async with client as c:
+                old = await c.get(
+                    f"/api/admin/feedbackMessage?folderId={old_id}",
+                    headers=admin_headers,
+                )
+                current = await c.get(
+                    "/api/admin/feedbackMessage?folderId=folder-001",
+                    headers=admin_headers,
+                )
+
+            assert old.json()["feedbacks"]["totalElements"] == 0
+            assert [i["id"] for i in current.json()["feedbacks"]["content"]] == [
+                feedback.id
+            ]
 
         async def test_sorts_by_accuracy_ascending(
             self,
@@ -1183,6 +1379,90 @@ class TestFeedbackRouter:
             ]
             assert feedbacks["totalElements"] == 1
             assert feedbacks["content"][0]["indexId"] == index_ids["A"]
+
+        async def test_room_index_id_skips_deleted_files(
+            self,
+            client: AsyncClient,
+            session: AsyncSession,
+            feedback_tenant: Tenant,
+            admin_headers: dict[str, str],
+            feedback_dataset: dict[str, Any],
+        ) -> None:
+            """ルームの最新ファイルが削除済みなら、有効なファイルの学習先、なければ学習先なしになること"""
+            rooms = await self._get_rated_rooms(session)
+            index_ids = await self._add_folder_files(
+                session,
+                feedback_tenant.id,
+                {
+                    "active": [rooms["Responded Good"]],
+                    "removed": [rooms["Responded Good"], rooms["Responded Excellent"]],
+                },
+            )
+            await self._mark_folder_files(
+                session, index_ids["removed"], FileStatus.DELETED
+            )
+
+            async with client as c:
+                response = await c.get("/api/admin/feedbackRoom", headers=admin_headers)
+
+            items = {
+                item["room"]["name"]: item
+                for item in response.json()["feedbacks"]["content"]
+            }
+            assert items["Responded Good"]["indexId"] == index_ids["active"]
+            assert items["Responded Excellent"]["indexId"] is None
+
+        async def test_room_folder_filter_ignores_deleted_files(
+            self,
+            client: AsyncClient,
+            session: AsyncSession,
+            feedback_tenant: Tenant,
+            admin_headers: dict[str, str],
+            feedback_dataset: dict[str, Any],
+        ) -> None:
+            """削除済みファイルだけのフォルダで絞り込むと、ルームが返らないこと"""
+            rooms = await self._get_rated_rooms(session)
+            index_ids = await self._add_folder_files(
+                session, feedback_tenant.id, {"removed": [rooms["Responded Good"]]}
+            )
+            await self._mark_folder_files(
+                session, index_ids["removed"], FileStatus.DELETED
+            )
+
+            async with client as c:
+                response = await c.get(
+                    f"/api/admin/feedbackRoom?folderId={index_ids['removed']}",
+                    headers=admin_headers,
+                )
+
+            assert response.json()["feedbacks"]["totalElements"] == 0
+
+        async def _mark_folder_files(
+            self, session: AsyncSession, index_id: str, status: FileStatus
+        ) -> None:
+            """フォルダのファイルの状態をまとめて変える。
+
+            Parameters
+            ----------
+            session : AsyncSession
+                テスト用の DB セッション。
+            index_id : str
+                対象の学習先フォルダ ID。
+            status : FileStatus
+                変更後の状態。
+            """
+            files = (
+                (
+                    await session.execute(
+                        select(File).where(File.index_id == index_id)  # type: ignore[arg-type]
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for file in files:
+                file.status = status
+            await session.commit()
 
         async def test_folder_id_without_files_returns_no_rooms(
             self,

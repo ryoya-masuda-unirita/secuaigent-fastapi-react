@@ -24,6 +24,7 @@ from app.repositories.room_repository import RoomRepository
 
 _TENANT_ID = "tenant-enum-sort-cast-test"
 _ORDER_BY = "ORDER BY "
+_COUNT_PREFIX = "SELECT count("
 
 
 async def _order_by_sql(
@@ -49,11 +50,17 @@ async def _order_by_sql(
     finally:
         event.remove(session.sync_session, "do_orm_execute", _capture)
 
-    # 件数取得の文は並べ替えを含まないため、並べ替え付きの文（一覧本体）だけが残る
+    # 件数取得の文を除くと一覧本体だけが残る。件数取得の文もウィンドウ関数
+    # （学習先の判定）の ORDER BY を含みうるため、ORDER BY の有無だけでは区別しない
     compiled = [str(stmt.compile(dialect=postgresql.dialect())) for stmt in statements]
-    ordered = [sql for sql in compiled if _ORDER_BY in sql]
+    ordered = [
+        sql
+        for sql in compiled
+        if _ORDER_BY in sql and not sql.startswith(_COUNT_PREFIX)
+    ]
     assert len(ordered) == 1
-    return ordered[0].split(_ORDER_BY, 1)[1]
+    # 一覧本体の並べ替え句は文の最後にある（前にある ORDER BY は副問い合わせのもの）
+    return ordered[0].rsplit(_ORDER_BY, 1)[1]
 
 
 class TestAssistantFindPage:
