@@ -18,7 +18,29 @@ interface ChatMessageListProps {
   onEditSubmit?: (data: { messageId: string; newText: string }) => void;
 }
 
-/** 移植元 `<app-chat-message-list>`。メッセージの一覧。更新のたびに末尾までスクロールする */
+/**
+ * 最下部へスクロールするかを決めるキーを作る。
+ *
+ * Parameters
+ * ----------
+ * messages : Message[]
+ *     表示中のメッセージ一覧
+ * isLoading : boolean
+ *     履歴の読み込み中か
+ *
+ * Returns
+ * -------
+ * string
+ *     件数・末尾の ID・状態・回答と推論の長さ・読み込み中かをつないだ文字列
+ */
+function buildScrollKey(messages: Message[], isLoading: boolean): string {
+  const last = messages[messages.length - 1] as Message | undefined;
+  const reasoningLength =
+    last?.reasoning?.sections.reduce((sum, s) => sum + s.summary.length + s.detail.length, 0) ?? 0;
+  return [messages.length, last?.id, last?.status, last?.answer.length, reasoningLength, isLoading].join('|');
+}
+
+/** 移植元 `<app-chat-message-list>`。メッセージの一覧。末尾が変わったときだけ末尾までスクロールする */
 export function ChatMessageList({
   messages,
   isLoading = false,
@@ -34,6 +56,9 @@ export function ChatMessageList({
   const versionInfoByMessageId = useVersionInfoByMessageId();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
+  // 評価などで配列だけが作り直されたときに最下部へ飛ばないよう、末尾の変化（追加・回答と推論の伸び・状態・読み込み中か）だけを見る（NAW-1459）
+  const scrollKey = buildScrollKey(messages, isLoading);
+
   useEffect(() => {
     // 描画が終わってから末尾へ移す（移植元は setTimeout 0）
     const timer = setTimeout(() => {
@@ -41,7 +66,7 @@ export function ChatMessageList({
       if (el) el.scrollTop = el.scrollHeight;
     }, 0);
     return () => clearTimeout(timer);
-  }, [messages, isLoading]);
+  }, [scrollKey]);
 
   if (messages.length === 0 && !isLoading) {
     return <ChatMessageLogo isNewChat={isNewChat} assistantDescription={assistantDescription} />;
