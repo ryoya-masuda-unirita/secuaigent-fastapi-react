@@ -109,6 +109,8 @@ interface RequestLog {
   localRequests: { method: string; path: string; authKey: string | null }[];
   /** クラウドの API へ届いたファイルの操作 */
   cloudFileRequests: string[];
+  /** ローカル用サーバーへ届いたファイルの更新で送られた分割長（送られなければ null） */
+  localSplitLengths: (string | null)[];
 }
 
 interface MockOptions {
@@ -138,6 +140,7 @@ function mockApis(options: MockOptions = {}): RequestLog {
     synced: [],
     localRequests: [],
     cloudFileRequests: [],
+    localSplitLengths: [],
   };
   const index = options.index ?? FIXTURE_CLOUD_INDEX;
   const files = options.files ?? FIXTURE_FILES;
@@ -154,6 +157,13 @@ function mockApis(options: MockOptions = {}): RequestLog {
         number: 0,
         size: 10,
       });
+    }),
+    http.patch(LOCAL_FILE_PATH, async ({ request }) => {
+      recordLocal(log, request);
+      // jsdom の File を含む multipart は formData() で読めないため、本文から分割長の項目だけ取り出す
+      const body = await request.text();
+      log.localSplitLengths.push(/name="splitLength"\r\n\r\n([^\r\n]*)/.exec(body)?.[1] ?? null);
+      return new HttpResponse(null, { status: 204 });
     }),
     http.delete(LOCAL_FILE_PATH, ({ request }) => {
       recordLocal(log, request);
@@ -520,6 +530,26 @@ describe('TrainingDataDetailPage', () => {
       expect(patch.hasFile).toBe(false);
     });
 
+    test('クラウドのファイル差し替えでは、変えていない分割長を送らないこと', async () => {
+      /** 分割長を必ず送るのはローカルの差し替えだけ（NAW-1478） */
+      const log = mockApis();
+      await renderPage();
+      const user = userEvent.setup({ applyAccept: false });
+
+      await openFileMenu(user, 0);
+      await user.click(await screen.findByTestId('training-data-file-edit-settings'));
+      await user.upload(
+        await screen.findByTestId('training-data-edit-file-input'),
+        new File(['b'], 'new.pdf', { type: 'application/pdf' }),
+      );
+      expect(screen.queryByTestId('training-data-edit-chunk-size-hint')).not.toBeInTheDocument();
+      await user.click(screen.getByTestId('training-data-edit-submit'));
+
+      await waitFor(() => expect(log.patchedFiles).toHaveLength(1));
+      expect(log.patchedFiles[0].hasFile).toBe(true);
+      expect(log.patchedFiles[0].params.has('splitLength')).toBe(false);
+    });
+
     test('選んだファイルを × で取り消すと、保存でファイルが送られず、書き換えた欄が戻ること', async () => {
       const log = mockApis();
       await renderPage();
@@ -789,6 +819,93 @@ describe('TrainingDataDetailPage', () => {
       await new Promise((resolve) => setTimeout(resolve, 500));
       expect(screen.queryAllByTestId('training-data-file-updated-by')).toHaveLength(0);
       expect(screen.queryByText('LEARNING_DATA.UPDATED_BY_DELETED')).not.toBeInTheDocument();
+    });
+
+    async function openEditWithReplacement(user: ReturnType<typeof userEvent.setup>) {
+      await openFileMenu(user, 0);
+      await user.click(await screen.findByTestId('training-data-file-edit-settings'));
+      await user.upload(
+        await screen.findByTestId('training-data-edit-file-input'),
+        new File(['差し替え後'], 'replacement.pdf', { type: 'application/pdf' }),
+      );
+    }
+
+    async function chooseChunkOption(user: ReturnType<typeof userEvent.setup>, label: string) {
+      const dialog = screen.getByTestId('training-data-edit-reference').closest('[role="dialog"]') as HTMLElement;
+      await user.click(within(dialog).getByRole('combobox'));
+      await user.click(await within(dialog).findByText(label));
+    }
+
+    async function enterChunkNumber(user: ReturnType<typeof userEvent.setup>, value: string) {
+      await chooseChunkOption(user, '数値を指定');
+      const input = screen.getByPlaceholderText('数値を入力');
+      await user.clear(input);
+      await user.type(input, value);
+      await user.click(screen.getByRole('button', { name: 'COMMON.CONFIRM_SELECTION' }));
+    }
+
+    test('ファイルを差し替えると、分割長を変えていなくてもフォームの分割長を送ること', async () => {
+      /** 一覧に分割長が無いローカルファイルの差し替えでは、フォームの既定値（中 = 1000）を送る（NAW-1478） */
+      const log = mockApis({ index: FIXTURE_LOCAL_INDEX });
+      await renderPage();
+      const user = userEvent.setup({ applyAccept: false });
+
+      await openEditWithReplacement(user);
+      expect(screen.getByTestId('training-data-edit-chunk-size-hint')).toBeInTheDocument();
+      await user.click(screen.getByTestId('training-data-edit-submit'));
+
+      await waitFor(() => expect(log.localSplitLengths).toEqual(['1000']));
+      expect(log.cloudFileRequests).toEqual([]);
+    });
+
+    test('ファイルを差し替えるときに分割長を変えると、変えた値を送ること', async () => {
+      /** 利用者が選んだ分割長（大 = 2000）を送る（NAW-1478） */
+      const log = mockApis({ index: FIXTURE_LOCAL_INDEX });
+      await renderPage();
+      const user = userEvent.setup({ applyAccept: false });
+
+      await openEditWithReplacement(user);
+      await chooseChunkOption(user, '大');
+      await user.click(screen.getByTestId('training-data-edit-submit'));
+
+      await waitFor(() => expect(log.localSplitLengths).toEqual(['2000']));
+    });
+
+    test('差し替えで分割長が範囲外なら保存せずにエラーを出し、直すと保存できること', async () => {
+      /** 99 は 100〜10,000 の範囲外のため送らず、入力欄で知らせる。100 に直すと送る（NAW-1478） */
+      const log = mockApis({ index: FIXTURE_LOCAL_INDEX });
+      await renderPage();
+      const user = userEvent.setup({ applyAccept: false });
+
+      await openEditWithReplacement(user);
+      await enterChunkNumber(user, '99');
+      await user.click(screen.getByTestId('training-data-edit-submit'));
+
+      expect(await screen.findByTestId('training-data-edit-chunk-size-error')).toHaveTextContent(
+        'LEARNING_DATA.EDIT_DATA_INVALID_SPLIT_LENGTH',
+      );
+      expect(log.localSplitLengths).toEqual([]);
+
+      await enterChunkNumber(user, '100');
+      expect(screen.queryByTestId('training-data-edit-chunk-size-error')).not.toBeInTheDocument();
+      await user.click(screen.getByTestId('training-data-edit-submit'));
+
+      await waitFor(() => expect(log.localSplitLengths).toEqual(['100']));
+    });
+
+    test('ファイルを差し替えずに名前だけ変えると、分割長を送らないこと', async () => {
+      /** 差し替えでなければ、これまでどおり変えていない分割長は送らない */
+      const log = mockApis({ index: FIXTURE_LOCAL_INDEX });
+      await renderPage();
+      const user = userEvent.setup({ applyAccept: false });
+
+      await openFileMenu(user, 0);
+      await user.click(await screen.findByTestId('training-data-file-edit-settings'));
+      expect(screen.queryByTestId('training-data-edit-chunk-size-hint')).not.toBeInTheDocument();
+      await user.type(screen.getByTestId('training-data-edit-display-name'), '改');
+      await user.click(screen.getByTestId('training-data-edit-submit'));
+
+      await waitFor(() => expect(log.localSplitLengths).toEqual([null]));
     });
 
     test('接続先が登録されていないときは、どこにも送らずエラーを表示すること', async () => {

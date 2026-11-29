@@ -1,3 +1,4 @@
+import { useToastStore } from '@/components/shared/toast-store';
 import { delay, http, HttpResponse } from 'msw';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { persistTenantId, setApiErrorHandler, type ApiErrorContext } from '@/lib/api-client';
@@ -178,11 +179,40 @@ describe('updateLocalFile', () => {
 
   test('sends the file and its name when the file is replaced', async () => {
     /** ファイルを差し替えるときは `file` と `name` を送る */
-    await updateLocalFile(FOLDER, 'f1', {}, 'user-1', new File(['x'], 'new.txt'));
+    await updateLocalFile(FOLDER, 'f1', { splitLength: 'medium' }, 'user-1', new File(['x'], 'new.txt'));
 
     const form = requests[0].form!;
     expect(form.has('file')).toBe(true);
     expect(form.get('name')).toBe('new.txt');
+  });
+
+  test('sends the split length as a number when the file is replaced', async () => {
+    /** 差し替えではプリセットの分割長を数値にして送る（NAW-1478） */
+    await updateLocalFile(FOLDER, 'f1', { splitLength: 'small' }, 'user-1', new File(['x'], 'new.txt'));
+
+    expect(requests[0].form!.get('splitLength')).toBe('500');
+  });
+
+  test.each([undefined, 'invalid', '99'])(
+    'rejects a replacement without a valid split length before sending (%s)',
+    async (splitLength) => {
+      /** 差し替えで分割長が無い・不正なら送らず、理由をトーストで出す（NAW-1478） */
+      useToastStore.getState().clear();
+      await expect(
+        updateLocalFile(FOLDER, 'f1', { splitLength }, 'user-1', new File(['x'], 'new.txt')),
+      ).rejects.toThrow('分割長');
+
+      expect(requests).toEqual([]);
+      // 汎用のエラーは重ねず、理由のトースト 1 件だけを出す
+      expect(useToastStore.getState().toasts.map((toast) => toast.type)).toEqual(['error']);
+    },
+  );
+
+  test('does not send the split length when only the names change', async () => {
+    /** ファイルが無い更新では分割長を送らない */
+    await updateLocalFile(FOLDER, 'f1', { displayName: '新' }, 'user-1');
+
+    expect(requests[0].form!.has('splitLength')).toBe(false);
   });
 });
 

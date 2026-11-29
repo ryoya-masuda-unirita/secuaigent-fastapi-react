@@ -785,6 +785,8 @@
     "EDIT_DATA_LINK_NAME_LABEL": "参照資料のリンク",
     "EDIT_DATA_LINK_NAME_PLACEHOLDER": "参照資料のリンクを入力",
     "EDIT_DATA_LINK_NAME_SUPPORT": "チャット時に参照資料のリンクとして使われます。",
+    "EDIT_DATA_SPLIT_LENGTH_HINT": "チャンクサイズを数値で指定する場合は、100〜10,000 の整数を入力してください。",
+    "EDIT_DATA_INVALID_SPLIT_LENGTH": "ファイルを差し替えるには、有効なチャンクサイズを選択してください。",
     "EDIT_DATA_CHUNK_SIZE_LABEL": "チャンク分割の細かさ",
     "EDIT_DATA_CHUNK_SIZE_SUPPORT": "ドキュメントの種類に応じて分割サイズを選択してください。通常は初期設定のままで問題ありません。",
     "EDIT_DATA_CHUNK_SIZE_PLACEHOLDER": "チャンク分割の細かさを選択",
