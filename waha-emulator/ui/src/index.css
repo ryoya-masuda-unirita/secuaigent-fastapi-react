@@ -1,6 +1,65 @@
 @import 'tailwindcss';
 @import '@xyflow/react/dist/style.css';
 
+/* ダークは <html class="dark">（src/theme.ts が切り替える） */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * 色は、client（React 本体）の primary（#29738f）に合わせ、ライト／ダークで変数を入れ替える。
+ * 画面では bg-surface・text-muted のように、意味の名前で使う。
+ */
+:root {
+  --app: #f4f6f8;
+  --surface: #ffffff;
+  --subtle: #f3f5f7;
+  --canvas: #f8f9fb;
+  --line: #e4e7eb;
+  --line-strong: #cdd3da;
+  --fg: #1a1f24;
+  --muted: #5f6b77;
+  --faint: #98a2ad;
+  --primary: #29738f;
+  --primary-hover: #1e5670;
+  --primary-soft: #e7f2f5;
+  --dot: #cfd5dc;
+  --edge: #b4bcc5;
+}
+
+.dark {
+  --app: #0d1014;
+  --surface: #161a20;
+  --subtle: #1d2229;
+  --canvas: #111419;
+  --line: #2a3038;
+  --line-strong: #3b434d;
+  --fg: #e7eaee;
+  --muted: #9aa4af;
+  --faint: #69737e;
+  --primary: #4aa3c4;
+  --primary-hover: #6bb9d6;
+  --primary-soft: #15303a;
+  --dot: #2b3139;
+  --edge: #4b5560;
+}
+
+@theme inline {
+  /* client と同じフォント（src/main.tsx で @fontsource を読み込む） */
+  --font-sans: 'Roboto', 'Noto Sans JP', system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --color-app: var(--app);
+  --color-surface: var(--surface);
+  --color-subtle: var(--subtle);
+  --color-canvas: var(--canvas);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+}
+
 html,
 body,
 #root {
@@ -9,7 +68,173 @@ body,
 
 body {
   margin: 0;
-  font-family: 'Hiragino Sans', 'Noto Sans JP', system-ui, sans-serif;
-  color: #1f2933;
-  background: #f4f5f7;
+  font-family: var(--font-sans);
+  color: var(--fg);
+  background: var(--app);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------- キャンバス（React Flow） ---------- */
+.react-flow {
+  --xy-background-color: var(--canvas);
+  --xy-edge-stroke: var(--edge);
+  --xy-edge-stroke-selected: var(--primary);
+  --xy-connectionline-stroke: var(--primary);
+  --xy-minimap-background-color: var(--surface);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--canvas) 70%, transparent);
+  --xy-controls-button-background-color: var(--surface);
+  --xy-controls-button-background-color-hover: var(--subtle);
+  --xy-controls-button-color: var(--muted);
+  --xy-controls-button-border-color: var(--line);
+}
+
+.wf-dots {
+  --xy-background-pattern-dots-color: var(--dot);
+}
+
+/* 線: 細いままでも見え、ホバー・選択で太く色付く */
+.wf-edge {
+  stroke-width: 2;
+  transition:
+    stroke 0.15s,
+    stroke-width 0.15s;
+}
+.wf-edge-active {
+  stroke: var(--primary) !important;
+  stroke-width: 3;
+}
+/* 流れる向き（前 → 後ろ）を、動く点線で示す */
+.wf-edge-flow {
+  stroke: var(--primary);
+  stroke-width: 2;
+  stroke-dasharray: 2 10;
+  stroke-linecap: round;
+  opacity: 0.55;
+  pointer-events: none;
+  animation: wf-flow 1.2s linear infinite;
+}
+@keyframes wf-flow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+/* 接続点: 大きく、ホバーで強調する */
+.react-flow__handle.wf-handle {
+  width: 14px;
+  height: 14px;
+  border: 2.5px solid var(--surface);
+  background: var(--line-strong);
+  box-shadow: 0 0 0 1px var(--line-strong);
+  transition:
+    transform 0.12s,
+    background 0.12s,
+    box-shadow 0.12s;
+}
+.react-flow__handle.wf-handle:hover,
+.react-flow__handle.wf-handle.connectingfrom,
+.react-flow__handle.wf-handle.connectingto {
+  background: var(--primary);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 25%, transparent);
+  transform: translate(-50%, -50%) scale(1.25);
+}
+.react-flow__handle-left.wf-handle {
+  left: -1px;
+}
+.react-flow__handle-right.wf-handle {
+  right: -1px;
+}
+.react-flow__handle-right.wf-handle:hover,
+.react-flow__handle-right.wf-handle.connectingfrom,
+.react-flow__handle-right.wf-handle.connectingto {
+  transform: translate(50%, -50%) scale(1.25);
+}
+
+/* ノードの状態 */
+.wf-node-error {
+  box-shadow:
+    0 0 0 4px rgb(239 68 68 / 0.18),
+    0 0 24px rgb(239 68 68 / 0.35);
+  animation: wf-glow 1.6s ease-in-out infinite;
+}
+@keyframes wf-glow {
+  50% {
+    box-shadow:
+      0 0 0 6px rgb(239 68 68 / 0.1),
+      0 0 32px rgb(239 68 68 / 0.2);
+  }
+}
+.wf-node-running {
+  animation: wf-pulse 1.2s ease-in-out infinite;
+}
+@keyframes wf-pulse {
+  50% {
+    box-shadow: 0 0 0 6px rgb(56 189 248 / 0.2);
+  }
+}
+
+/* 右下: ズームのボタンとミニマップを、目立たせずにまとめる */
+.react-flow__panel.wf-controls {
+  flex-direction: row;
+  margin-right: 188px;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+  border: 1px solid var(--line);
+}
+.react-flow__panel.wf-controls .react-flow__controls-button {
+  width: 30px;
+  height: 30px;
+  border-bottom: none;
+  border-right: 1px solid var(--line);
+}
+.react-flow__panel.wf-minimap {
+  width: 168px;
+  height: 108px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.08);
+}
+.react-flow__panel.wf-minimap svg {
+  width: 100%;
+  height: 100%;
+}
+
+/* 出てくるときの動き */
+.wf-pop {
+  animation: wf-pop 0.14s ease-out;
+}
+@keyframes wf-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+.wf-toast {
+  animation: wf-toast 0.2s ease-out;
+}
+@keyframes wf-toast {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.wf-drawer {
+  animation: wf-drawer 0.18s ease-out;
+}
+@keyframes wf-drawer {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+}
+.wf-sheet {
+  animation: wf-sheet 0.2s ease-out;
+}
+@keyframes wf-sheet {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
 }

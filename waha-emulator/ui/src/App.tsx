@@ -1,23 +1,38 @@
-import { useCallback, useEffect } from 'react';
+import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { Canvas } from './components/Canvas';
-import { Header } from './components/Header';
+import { Palette } from './components/Palette';
 import { PropertyPanel } from './components/PropertyPanel';
 import { RunPanel } from './components/RunPanel';
-import { WorkflowList } from './components/WorkflowList';
+import { Toasts } from './components/Toasts';
+import { TopBar } from './components/TopBar';
+import { Welcome } from './components/Welcome';
+import { NewWorkflowDialog, WorkflowPicker } from './components/WorkflowPicker';
+import type { NodeType } from './api/types';
 import { useEditor } from './editor/useEditor';
+import type { FlowNode } from './editor/model';
+import { useTheme } from './theme';
 
 const DISCARD_CONFIRMATION = '未保存の変更があります。破棄して移動しますか？';
+/** クリックでノードを足すとき、キャンバスの中ほどから、少しずつずらす（重ならないように）。 */
+const CLICK_ADD_STEP = 28;
+const FOCUS_ZOOM = 1;
+const FIT_PADDING = 0.25;
+/** パネルの描き直しを待ってから、全体表示する。 */
+const FIT_DELAY_MS = 60;
 
-export function App() {
+function Editor() {
   const editor = useEditor();
+  const { theme, toggle } = useTheme();
+  const flow = useReactFlow<FlowNode>();
+  const [runOpen, setRunOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [clickCount, setClickCount] = useState(0);
   const { dirty, openId } = editor;
 
   // 未保存の変更を、移動の前に確かめる
-  const confirmDiscard = useCallback(
-    () => !dirty || window.confirm(DISCARD_CONFIRMATION),
-    [dirty],
-  );
+  const confirmDiscard = useCallback(() => !dirty || window.confirm(DISCARD_CONFIRMATION), [dirty]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -38,82 +53,139 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editor]);
 
+  // 試し実行のパネルを開け閉めすると、キャンバスの高さが変わるため、全体が見えるように合わせ直す
+  useEffect(() => {
+    if (!openId) return;
+    const timer = window.setTimeout(
+      () => void flow.fitView({ padding: FIT_PADDING, maxZoom: FOCUS_ZOOM, duration: 200 }),
+      FIT_DELAY_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [runOpen, openId, flow]);
+
+  /** パレットのクリックで、見えているキャンバスの中ほどに足す。 */
+  const addFromPalette = (type: NodeType) => {
+    const pane = document.querySelector('[data-testid="canvas"]')?.getBoundingClientRect();
+    const offset = (clickCount % 6) * CLICK_ADD_STEP;
+    const center = pane
+      ? flow.screenToFlowPosition({
+          x: pane.left + pane.width / 2 + offset,
+          y: pane.top + pane.height / 2 + offset,
+        })
+      : { x: offset, y: offset };
+    setClickCount((value) => value + 1);
+    editor.addNodeAt(type, center);
+  };
+
+  /** ノードを選び、キャンバスで見えるところに移す（通知の「場所を表示」・試し実行の記録から）。 */
+  const showNode = (id: string) => {
+    editor.selectNode(id);
+    void flow.fitView({ nodes: [{ id }], maxZoom: FOCUS_ZOOM, duration: 300 });
+  };
+
+  const picker = (
+    <WorkflowPicker
+      workflows={editor.workflows}
+      openId={openId}
+      onSelect={(id) => confirmDiscard() && void editor.open(id)}
+      onDelete={(id) => void editor.remove(id)}
+      onCreate={() => confirmDiscard() && setCreating(true)}
+    />
+  );
+
   return (
-    <div className="grid h-full grid-cols-[16rem_1fr_20rem] grid-rows-[auto_1fr]">
-      <div className="col-span-3 border-b bg-slate-800 px-4 py-2 text-sm font-semibold text-white">
-        Waha! エミュレーター ワークフローエディター
-      </div>
-      <div className="row-start-2 min-h-0">
-        <WorkflowList
-          workflows={editor.workflows}
-          openId={openId}
-          onSelect={(id) => confirmDiscard() && void editor.open(id)}
-          onCreate={(id, name, ids, template) => confirmDiscard() && editor.createNew(id, name, ids, template)}
-          onDelete={(id) => void editor.remove(id)}
-        />
-      </div>
-      <main className="row-start-2 flex min-h-0 min-w-0 flex-col">
-        {openId ? (
-          <>
-            <Header
-              name={editor.name}
-              serviceIds={editor.serviceIds}
-              dirty={dirty}
-              busy={editor.busy}
-              message={editor.message}
-              onNameChange={editor.setName}
-              onServiceIdsChange={editor.setServiceIds}
-              onValidate={() => void editor.validate()}
-              onSave={() => void editor.save()}
-            />
-            <div className="min-h-0 flex-1">
+    <div className="flex h-full flex-col bg-app text-fg">
+      <TopBar
+        picker={picker}
+        opened={openId !== null}
+        name={editor.name}
+        serviceIds={editor.serviceIds}
+        dirty={dirty}
+        isNew={editor.isNew}
+        busy={editor.busy}
+        runOpen={runOpen}
+        theme={theme}
+        onNameChange={editor.setName}
+        onServiceIdsChange={editor.setServiceIds}
+        onValidate={() => void editor.validate()}
+        onSave={() => void editor.save()}
+        onToggleRun={() => setRunOpen((value) => !value)}
+        onToggleTheme={toggle}
+      />
+      {openId ? (
+        <div className="flex min-h-0 flex-1">
+          <Palette onAdd={addFromPalette} />
+          <div className="flex min-w-0 flex-1 flex-col">
+            <main className="min-h-0 flex-1">
               <Canvas
                 graphId={openId}
                 nodes={editor.nodes}
                 edges={editor.edges}
+                colorMode={theme}
+                showMinimap={!runOpen}
+                statuses={editor.statuses}
+                errorNodeIds={editor.errorNodeIds}
                 onNodesChange={editor.onNodesChange}
                 onEdgesChange={editor.onEdgesChange}
                 onConnect={editor.connect}
-                onAddNode={editor.addNodeOfType}
+                onDeleteNode={editor.deleteNode}
+                onDeleteEdge={editor.deleteEdge}
+                onAddNode={editor.addNodeAt}
+                onAddAfter={editor.addAfter}
+                onInsertNode={editor.insertNode}
               />
-            </div>
-            <RunPanel key={openId} graphId={openId} dirty={dirty} />
-          </>
-        ) : (
-          <div className="p-6 text-slate-500">
-            {editor.message && (
-              <p role="alert" className="mb-3 text-red-600">
-                {editor.message.text}
-              </p>
+            </main>
+            {runOpen && (
+              <RunPanel
+                key={openId}
+                dirty={dirty}
+                running={editor.running}
+                result={editor.runResult}
+                error={editor.runError}
+                onRun={(question) => void editor.run(question)}
+                onClose={() => setRunOpen(false)}
+                onSelectNode={showNode}
+              />
             )}
-            <h2 className="mb-2 text-base font-semibold text-slate-700">使い方</h2>
-            <ol className="list-decimal space-y-1 pl-5">
-              <li>左の「＋ 新規」で、ひな形（普通のチャット・RAG チャット・根拠チェック付き RAG）を選んで作る。すでにあるものは、一覧から選ぶ</li>
-              <li>
-                上の「＋ 生成AI」などでノードを足し、ノードの右の点から次のノードの左の点へ線を引く。
-                <b>線を引くと、前のノードの出力（質問・答え・資料）が、そのまま次のノードに渡ります</b>
-              </li>
-              <li>
-                ノードを選ぶと、右に「入力」「設定」「出力」が出る。生成AI は「指示」と「接続先」を決め、必要なら「元の質問も渡す」「会話履歴を渡す」「添付ファイルを渡す」にチェックする
-              </li>
-              <li>
-                「保存」を押す。SecuAiGent のアシスタントの<b>サービスID</b>に、このワークフローのサービス ID を入れると、チャットでこのワークフローが動く
-              </li>
-              <li>下の「試し実行」に質問を入れて送ると、ノードごとに受け取ったもの・渡したものと、回答を見られる</li>
-            </ol>
           </div>
-        )}
-      </main>
-      <div className="row-start-2 min-h-0">
-        <PropertyPanel
-          node={editor.selectedNode}
-          nodes={editor.nodes}
-          edges={editor.edges}
-          catalog={editor.catalog}
-          onLabelChange={editor.updateNodeLabel}
-          onConfigChange={editor.updateNodeConfig}
+          {editor.selectedNode && (
+            <PropertyPanel
+              node={editor.selectedNode}
+              nodes={editor.nodes}
+              edges={editor.edges}
+              catalog={editor.catalog}
+              onLabelChange={editor.updateNodeLabel}
+              onConfigChange={editor.updateNodeConfig}
+              onDelete={editor.deleteNode}
+              onClose={() => editor.selectNode(null)}
+            />
+          )}
+        </div>
+      ) : (
+        <main className="min-h-0 flex-1">
+          <Welcome
+            workflows={editor.workflows}
+            onSelect={(id) => void editor.open(id)}
+            onDelete={(id) => void editor.remove(id)}
+            onCreate={() => setCreating(true)}
+          />
+        </main>
+      )}
+      {creating && (
+        <NewWorkflowDialog
+          onCreate={(id, name, ids, template) => editor.createNew(id, name, ids, template)}
+          onClose={() => setCreating(false)}
         />
-      </div>
+      )}
+      <Toasts toasts={editor.toasts} onDismiss={editor.dismissToast} onShowNode={showNode} />
     </div>
+  );
+}
+
+export function App() {
+  return (
+    <ReactFlowProvider>
+      <Editor />
+    </ReactFlowProvider>
   );
 }

@@ -1,20 +1,24 @@
 import type { Edge } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 
-import type { GraphData, LegacyGraphData, NodeType } from '../api/types';
+import type { GraphData, LegacyGraphData, NodeType, VendorSpec } from '../api/types';
 import {
-  CONNECTION_PRESETS,
   RAG_CHECK_NG_TEXT,
+  addConnected,
   addNode,
+  applyVendor,
   canAddNode,
-  canConnect,
   convertLegacy,
+  envReferenceName,
+  insertOnEdge,
+  nodeIdsInMessage,
+  planConnection,
+  removeNodes,
   edgeLabel,
   fromFlow,
   isDirty,
   newGraph,
   normalize,
-  presetOf,
   previousNode,
   promptPreview,
   sourceOptions,
@@ -32,7 +36,7 @@ const edge = (source: string, target: string, sourceHandle?: string): Edge => ({
 });
 
 function node(id: string, type: NodeType): FlowNode {
-  return { ...addNode([], type), id };
+  return { ...addNode([], type, { x: 0, y: 0 }), id };
 }
 
 describe('toFlow / fromFlow', () => {
@@ -158,7 +162,12 @@ describe('convertLegacy', () => {
       nodes: [
         { id: 'start', type: 'start', position: { x: 0, y: 0 } },
         { id: 'ret', type: 'retrieval', position: { x: 1, y: 0 }, properties: { VDB_URL: 'u' } },
-        { id: 'gen', type: 'generative-ai', position: { x: 2, y: 0 }, properties: { VENDOR: 'Echo' } },
+        {
+          id: 'gen',
+          type: 'generative-ai',
+          position: { x: 2, y: 0 },
+          properties: { VENDOR: 'Echo' },
+        },
         { id: 'end', type: 'end', position: { x: 3, y: 0 } },
       ],
       edges: [
@@ -196,33 +205,196 @@ describe('canAddNode', () => {
   });
 });
 
-describe('canConnect', () => {
-  const nodes = [node('start', 'start'), node('a', 'llm'), node('b', 'llm'), node('br', 'branch'), node('end', 'end')];
+describe('planConnection', () => {
+  const nodes = [
+    node('start', 'start'),
+    node('a', 'llm'),
+    node('b', 'llm'),
+    node('br', 'branch'),
+    node('end', 'end'),
+  ];
+  const ids = (edges: Edge[]) => edges.map((e) => e.id).sort();
 
   it('まだ線のない出口から、線のない入口へは引ける', () => {
-    expect(canConnect(nodes, [], { source: 'start', target: 'a' }).ok).toBe(true);
+    const plan = planConnection(nodes, [], { source: 'start', target: 'a' });
+    expect(plan.ok && ids(plan.edges)).toEqual(['start->a']);
+    expect(plan.ok && plan.replaced).toEqual([]);
   });
 
-  it('入口に線があると、合流になるため引けない', () => {
-    const check = canConnect(nodes, [edge('start', 'a')], { source: 'b', target: 'a' });
-    expect(check).toEqual({ ok: false, reason: expect.stringContaining('合流') });
+  it('線がある出口から引き直すと、古い線を置き換える', () => {
+    const plan = planConnection(nodes, [edge('start', 'a')], { source: 'start', target: 'b' });
+    expect(plan.ok && ids(plan.edges)).toEqual(['start->b']);
+    expect(plan.ok && plan.replaced.map((e) => e.id)).toEqual(['start->a']);
+  });
+
+  it('線がある入口へ別のノードから引くと、古い線を置き換える（合流は作らない）', () => {
+    const plan = planConnection(nodes, [edge('start', 'a')], { source: 'b', target: 'a' });
+    expect(plan.ok && ids(plan.edges)).toEqual(['b->a']);
   });
 
   it('輪になる線は引けない', () => {
-    const check = canConnect(nodes, [edge('a', 'b')], { source: 'b', target: 'a' });
-    expect(check).toEqual({ ok: false, reason: expect.stringContaining('輪') });
+    const plan = planConnection(nodes, [edge('a', 'b')], { source: 'b', target: 'a' });
+    expect(plan).toEqual({ ok: false, reason: expect.stringContaining('輪') });
   });
 
-  it('条件分岐は、「はい」「いいえ」の出口から 1 本ずつ引ける', () => {
-    expect(canConnect(nodes, [], { source: 'br', target: 'a', sourceHandle: 'true' }).ok).toBe(true);
-    expect(canConnect(nodes, [], { source: 'br', target: 'a' }).ok).toBe(false);
-    const taken = [edge('br', 'a', 'true')];
-    expect(canConnect(nodes, taken, { source: 'br', target: 'b', sourceHandle: 'true' }).ok).toBe(false);
+  it('条件分岐は、「はい」「いいえ」の出口ごとに置き換える', () => {
+    const taken = [edge('br', 'a', 'true'), edge('br', 'end', 'false')];
+    const plan = planConnection(nodes, taken, { source: 'br', target: 'b', sourceHandle: 'true' });
+    expect(plan.ok && ids(plan.edges)).toEqual(['br:false->end', 'br:true->b']);
+    expect(planConnection(nodes, [], { source: 'br', target: 'a' }).ok).toBe(false);
   });
 
-  it('終了から出る線・開始へ入る線は引けない', () => {
-    expect(canConnect(nodes, [], { source: 'end', target: 'a' }).ok).toBe(false);
-    expect(canConnect(nodes, [], { source: 'a', target: 'start' }).ok).toBe(false);
+  it('自分自身・終了から出る線・開始へ入る線は、理由付きで引けない', () => {
+    expect(planConnection(nodes, [], { source: 'a', target: 'a' })).toEqual({
+      ok: false,
+      reason: expect.stringContaining('自分自身'),
+    });
+    expect(planConnection(nodes, [], { source: 'end', target: 'a' })).toEqual({
+      ok: false,
+      reason: expect.stringContaining('終了ノードから'),
+    });
+    expect(planConnection(nodes, [], { source: 'a', target: 'start' })).toEqual({
+      ok: false,
+      reason: expect.stringContaining('開始ノードへ'),
+    });
+  });
+});
+
+describe('removeNodes', () => {
+  const nodes = [node('start', 'start'), node('a', 'llm'), node('end', 'end')];
+  const edges = [edge('start', 'a'), edge('a', 'end')];
+
+  it('ノードを消すと、つながっていた線も消える', () => {
+    const result = removeNodes(nodes, edges, ['a']);
+    expect(result.nodes.map((n) => n.id)).toEqual(['start', 'end']);
+    expect(result.edges).toEqual([]);
+    expect(result.blocked).toBe(false);
+  });
+
+  it('開始ノードは消えず、blocked になる', () => {
+    const result = removeNodes(nodes, edges, ['start']);
+    expect(result.nodes).toHaveLength(3);
+    expect(result.blocked).toBe(true);
+  });
+});
+
+describe('insertOnEdge / addConnected', () => {
+  const nodes = [node('start', 'start'), node('end', 'end')];
+  const edges = [edge('start', 'end')];
+  const at = { x: 10, y: 20 };
+
+  it('線の途中に生成AI を差し込むと、A → N → B になる', () => {
+    const result = insertOnEdge(nodes, edges, 'start->end', 'llm', at);
+    expect(result.node.id).toBe('llm');
+    expect(result.node.position).toEqual(at);
+    expect(result.edges.map((e) => e.id).sort()).toEqual(['llm->end', 'start->llm']);
+  });
+
+  it('条件分岐を差し込むと、後ろへは「はい」の出口から出す', () => {
+    const result = insertOnEdge(nodes, edges, 'start->end', 'branch', at);
+    expect(result.edges.map((e) => e.id).sort()).toEqual(['branch:true->end', 'start->branch']);
+  });
+
+  it('終了を差し込むと、終了から線は出せないため、前からの線だけにする', () => {
+    const result = insertOnEdge(nodes, edges, 'start->end', 'end', at);
+    expect(result.edges.map((e) => e.id)).toEqual(['start->end-2']);
+  });
+
+  it('出口から足すと、線のない出口ならつなぎ、線があれば途中に差し込む', () => {
+    const free = addConnected(
+      [node('start', 'start')],
+      [],
+      { source: 'start', sourceHandle: null },
+      'llm',
+      at,
+    );
+    expect(free.edges.map((e) => e.id)).toEqual(['start->llm']);
+    const taken = addConnected(nodes, edges, { source: 'start', sourceHandle: null }, 'llm', at);
+    expect(taken.edges.map((e) => e.id).sort()).toEqual(['llm->end', 'start->llm']);
+  });
+});
+
+describe('nodeIdsInMessage', () => {
+  it('「ノード「…」」の ID か名前から、ノードを探す', () => {
+    const nodes = [
+      node('start', 'start'),
+      { ...node('answer', 'llm'), data: { ...node('answer', 'llm').data, label: '回答' } },
+    ];
+    expect(
+      nodeIdsInMessage(nodes, 'ノード「answer」: API_KEY: 環境変数 X が設定されていません'),
+    ).toEqual(['answer']);
+    expect(nodeIdsInMessage(nodes, 'FAILURE: ノード「回答」: 失敗')).toEqual(['answer']);
+    expect(nodeIdsInMessage(nodes, '保存しました')).toEqual([]);
+  });
+});
+
+describe('applyVendor', () => {
+  const group: VendorSpec[] = [
+    {
+      name: 'Bedrock',
+      label: 'Bedrock',
+      fields: [
+        {
+          name: 'URL',
+          label: 'URL',
+          default: 'https://bedrock.example',
+          placeholder: '',
+          secret: false,
+        },
+        {
+          name: 'API_KEY',
+          label: 'API キー',
+          default: '${BEDROCK_API_KEY}',
+          placeholder: '',
+          secret: true,
+        },
+        {
+          name: 'MODEL_NAME',
+          label: 'モデル名',
+          default: 'claude',
+          placeholder: '',
+          secret: false,
+        },
+      ],
+      fixed: {},
+    },
+    {
+      name: 'Echo',
+      label: 'Echo',
+      fields: [],
+      fixed: { URL: 'http://echo.invalid', API_KEY: 'echo', MODEL_NAME: 'echo' },
+    },
+  ];
+
+  it('VENDOR の既定値を入れ、ほかのプロパティは残す', () => {
+    const next = applyVendor(
+      { VENDOR: 'Echo', URL: 'http://echo.invalid', TEMPERATURE: '0.2' },
+      'VENDOR',
+      group[0],
+      group,
+    );
+    expect(next).toEqual({
+      VENDOR: 'Bedrock',
+      URL: 'https://bedrock.example',
+      API_KEY: '${BEDROCK_API_KEY}',
+      MODEL_NAME: 'claude',
+      TEMPERATURE: '0.2',
+    });
+  });
+
+  it('Echo は欄を出さず、ダミーの値を入れる', () => {
+    const next = applyVendor({ VENDOR: 'Bedrock', API_KEY: '${X}' }, 'VENDOR', group[1], group);
+    expect(next).toEqual({
+      VENDOR: 'Echo',
+      URL: 'http://echo.invalid',
+      API_KEY: 'echo',
+      MODEL_NAME: 'echo',
+    });
+  });
+
+  it('環境変数の参照だけの値から、名前を取り出す', () => {
+    expect(envReferenceName('${BEDROCK_API_KEY}')).toBe('BEDROCK_API_KEY');
+    expect(envReferenceName('sk-${X}')).toBeNull();
   });
 });
 
@@ -230,11 +402,11 @@ describe('入力元と資料', () => {
   const { nodes, edges } = toFlow(newGraph('wf', 'x', ['svc'], 'rag-check'));
 
   it('入力元に選べるのは、前にある開始と生成AI だけ', () => {
-    expect(sourceOptions(nodes, edges, 'end-ok').map((n) => n.id).sort()).toEqual([
-      'answer',
-      'judge',
-      'start',
-    ]);
+    expect(
+      sourceOptions(nodes, edges, 'end-ok')
+        .map((n) => n.id)
+        .sort(),
+    ).toEqual(['answer', 'judge', 'start']);
     expect(sourceOptions(nodes, edges, 'search').map((n) => n.id)).toEqual(['start']);
   });
 
@@ -253,7 +425,11 @@ describe('edgeLabel', () => {
   it('線に、流れるもの（質問・答え・資料・はい／いいえ）を出す', () => {
     const { nodes, edges } = toFlow(newGraph('wf', 'x', ['svc'], 'rag-check'));
     const label = (source: string, handle?: string) =>
-      edgeLabel(nodes, edges, edges.find((e) => e.source === source && (e.sourceHandle ?? undefined) === handle) as Edge);
+      edgeLabel(
+        nodes,
+        edges,
+        edges.find((e) => e.source === source && (e.sourceHandle ?? undefined) === handle) as Edge,
+      );
 
     expect(label('start')).toBe('質問');
     expect(label('search')).toBe('質問＋資料');
@@ -281,13 +457,5 @@ describe('promptPreview', () => {
     expect(promptPreview('直して', '回答の答え', true)).toBe(
       '直して\n\n【元の質問】\n（開始ノードの質問）\n\n【前のノードの出力】\n（回答の答え）',
     );
-  });
-});
-
-describe('presetOf', () => {
-  it('ひな形と同じ接続なら、その ID を返し、違えば null', () => {
-    const bedrock = CONNECTION_PRESETS.find((p) => p.id === 'bedrock');
-    expect(presetOf({ ...(bedrock?.properties ?? {}) })).toBe('bedrock');
-    expect(presetOf({ VENDOR: 'Bedrock' })).toBeNull();
   });
 });

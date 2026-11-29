@@ -1,67 +1,214 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
+import type { MouseEvent } from 'react';
 
-import type { NodeType } from '../api/types';
-import { NODE_DESCRIPTIONS, NODE_IO, NODE_LABELS, type FlowNode } from '../editor/model';
+import type { NodeConfig, NodeType } from '../api/types';
+import { exitKey, useCanvas, type NodeStatus } from '../editor/context';
+import {
+  HANDLE_LABELS,
+  NODE_DESCRIPTIONS,
+  NODE_LABELS,
+  NODE_SUMMARIES,
+  OPERATOR_LABELS,
+  START_UNDELETABLE_REASON,
+  type FlowNode,
+} from '../editor/model';
+import { AlertIcon, CheckIcon, CloseIcon, LockIcon, PlusIcon, SpinnerIcon } from './icons';
+import { NODE_STYLES, tint } from './nodeStyle';
 
-/** 種類ごとのアイコンと色（入力・処理・分岐・出力を見分ける）。 */
-const STYLES: Record<NodeType, { icon: string; accent: string }> = {
-  start: { icon: '▶', accent: 'border-emerald-500 bg-emerald-50' },
-  llm: { icon: '✦', accent: 'border-amber-500 bg-amber-50' },
-  retrieval: { icon: '🔎', accent: 'border-orange-500 bg-orange-50' },
-  branch: { icon: '⑂', accent: 'border-sky-500 bg-sky-50' },
-  end: { icon: '■', accent: 'border-violet-500 bg-violet-50' },
+const STATUS_LABELS: Record<NodeStatus, string> = {
+  running: '実行中',
+  success: '成功',
+  error: '失敗',
 };
 
-function names(items: readonly { name: string }[]): string {
-  return items.map((item) => item.name).join('・');
+/** カードの下に出す、設定のひとこと（何に設定されているかを、開かずに分かるようにする）。 */
+function detailOf(type: NodeType, config: NodeConfig): string | null {
+  switch (type) {
+    case 'llm': {
+      const vendor = config.properties?.VENDOR;
+      const model = config.properties?.MODEL_NAME;
+      if (!vendor) return '接続先が未設定';
+      return vendor === 'Echo' ? 'Echo（確認用）' : [vendor, model].filter(Boolean).join(' · ');
+    }
+    case 'retrieval':
+      return config.properties?.VDB_VENDOR ?? 'ベクトル DB が未設定';
+    case 'branch': {
+      const operator = config.operator ?? 'contains';
+      return operator === 'empty'
+        ? '文章が空か'
+        : `「${config.value ?? ''}」を${OPERATOR_LABELS[operator]}か`;
+    }
+    case 'end':
+      return config.fixedText != null ? '決まった文で答える' : null;
+    default:
+      return null;
+  }
+}
+
+function StatusBadge({ status }: { status: NodeStatus }) {
+  const style = {
+    running: 'bg-sky-500/15 text-sky-600 dark:text-sky-300',
+    success: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300',
+    error: 'bg-red-500/15 text-red-600 dark:text-red-300',
+  }[status];
+  return (
+    <span
+      className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${style}`}
+    >
+      {status === 'running' && <SpinnerIcon size={11} className="animate-spin" />}
+      {status === 'success' && <CheckIcon size={11} />}
+      {status === 'error' && <AlertIcon size={11} />}
+      {STATUS_LABELS[status]}
+    </span>
+  );
+}
+
+/** 出口の点と、その横の「＋」（押すと、つないだ次のノードを足せる）。 */
+function Exit({
+  nodeId,
+  handle,
+  top,
+  label,
+}: {
+  nodeId: string;
+  handle: string | null;
+  top: string;
+  label?: string;
+}) {
+  const { openAddMenu, usedExits } = useCanvas();
+  // 線がある出口は、線の途中の ＋ から足す（出口の ＋ が線と重ならないように）
+  const free = !usedExits.has(exitKey(nodeId, handle));
+  const open = (event: MouseEvent) => {
+    event.stopPropagation();
+    openAddMenu(
+      { kind: 'exit', source: nodeId, sourceHandle: handle },
+      { x: event.clientX, y: event.clientY },
+    );
+  };
+  return (
+    <>
+      <Handle
+        id={handle ?? undefined}
+        type="source"
+        position={Position.Right}
+        style={{ top }}
+        className="wf-handle"
+        aria-label={label ? `出口「${label}」` : '出口'}
+      />
+      {label && (
+        <span
+          className="pointer-events-none absolute right-3 -translate-y-1/2 text-[11px] font-medium text-muted"
+          style={{ top }}
+        >
+          {label}
+        </span>
+      )}
+      {free && (
+        <button
+          type="button"
+          onClick={open}
+          aria-label={label ? `「${label}」の後ろにノードを足す` : '後ろにノードを足す'}
+          title="後ろにノードを足す"
+          className="nodrag nopan absolute -right-9 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-full border border-line-strong bg-surface text-muted opacity-0 shadow-sm transition group-hover:opacity-100 hover:border-primary hover:text-primary focus-visible:opacity-100"
+          style={{ top }}
+        >
+          <PlusIcon size={12} />
+        </button>
+      )}
+    </>
+  );
 }
 
 export function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>) {
-  const style = STYLES[data.nodeType];
-  const io = NODE_IO[data.nodeType];
-  const ring = selected ? 'ring-2 ring-blue-500' : '';
+  const { deleteNode, statuses, errorNodeIds } = useCanvas();
+  const { Icon, color } = NODE_STYLES[data.nodeType];
+  const status = statuses[id];
+  const isError = status === 'error' || errorNodeIds.has(id);
+  const isStart = data.nodeType === 'start';
+  const detail = detailOf(data.nodeType, data.config);
+
+  const frame = isError
+    ? 'border-red-500 wf-node-error'
+    : status === 'running'
+      ? 'border-sky-400 wf-node-running'
+      : status === 'success'
+        ? 'border-emerald-500'
+        : selected
+          ? 'border-primary'
+          : 'border-line hover:border-line-strong';
+
   return (
     <div
-      className={`relative w-52 rounded-md border-2 px-3 py-2 shadow-sm ${style.accent} ${ring}`}
+      className={`group relative w-56 rounded-2xl border-2 bg-surface shadow-[0_1px_3px_rgba(0,0,0,0.06),0_4px_16px_rgba(0,0,0,0.04)] transition-colors ${frame} ${selected ? 'ring-4 ring-primary/15' : ''}`}
       data-testid={`node-${data.nodeType}`}
       data-node-id={id}
+      data-status={status ?? (isError ? 'error' : undefined)}
       title={NODE_DESCRIPTIONS[data.nodeType]}
     >
-      {data.nodeType !== 'start' && <Handle type="target" position={Position.Left} />}
-      <div className="flex items-center gap-2">
-        <span aria-hidden="true" className="text-lg">
-          {style.icon}
+      {!isStart && (
+        <Handle type="target" position={Position.Left} className="wf-handle" aria-label="入口" />
+      )}
+      <div className="flex items-start gap-3 px-4 pt-3.5 pb-3">
+        <span
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+          style={{ background: tint(color), color }}
+        >
+          <Icon size={18} />
         </span>
-        <div className="min-w-0">
-          <div className="truncate text-sm font-semibold">{data.label}</div>
-          <div className="text-xs text-slate-500">{NODE_LABELS[data.nodeType]}</div>
-        </div>
-      </div>
-      <dl className="mt-1 space-y-0.5 border-t border-slate-300/60 pt-1 text-[11px] leading-tight text-slate-600">
-        {io.inputs.length > 0 && (
-          <div className="flex gap-1">
-            <dt className="shrink-0 font-semibold">入力</dt>
-            <dd>{names(io.inputs)}</dd>
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2">
+            <span className="truncate text-sm font-semibold text-fg">{data.label}</span>
           </div>
-        )}
-        <div className="flex gap-1">
-          <dt className="shrink-0 font-semibold">出力</dt>
-          <dd>{names(io.outputs)}</dd>
+          <div className="line-clamp-2 text-xs leading-snug text-muted">
+            {NODE_SUMMARIES[data.nodeType]}
+          </div>
         </div>
-      </dl>
+        {status && <StatusBadge status={status} />}
+      </div>
+      {(detail || data.nodeType === 'branch') && (
+        <div className="border-t border-line px-4 py-2 text-xs text-muted">
+          <span
+            className="mr-1.5 inline-block rounded-md px-1.5 py-0.5 text-[10px] font-semibold"
+            style={{ background: tint(color, '14'), color }}
+          >
+            {NODE_LABELS[data.nodeType]}
+          </span>
+          <span className="align-middle">{detail}</span>
+          {data.nodeType === 'branch' && <div className="h-7" />}
+        </div>
+      )}
+
       {data.nodeType === 'branch' ? (
         <>
-          <Handle id="true" type="source" position={Position.Right} style={{ top: '30%' }} />
-          <span className="absolute -right-8 top-[18%] text-[10px] font-semibold text-emerald-700">
-            はい
-          </span>
-          <Handle id="false" type="source" position={Position.Right} style={{ top: '70%' }} />
-          <span className="absolute -right-10 top-[58%] text-[10px] font-semibold text-rose-700">
-            いいえ
-          </span>
+          <Exit nodeId={id} handle="true" top="calc(100% - 38px)" label={HANDLE_LABELS.true} />
+          <Exit nodeId={id} handle="false" top="calc(100% - 16px)" label={HANDLE_LABELS.false} />
         </>
       ) : (
-        data.nodeType !== 'end' && <Handle type="source" position={Position.Right} />
+        data.nodeType !== 'end' && <Exit nodeId={id} handle={null} top="50%" />
+      )}
+
+      {isStart ? (
+        <span
+          className="absolute -top-2.5 -right-2.5 flex h-6 w-6 items-center justify-center rounded-full border border-line bg-surface text-faint opacity-0 shadow-sm transition group-hover:opacity-100"
+          title={START_UNDELETABLE_REASON}
+          aria-label={START_UNDELETABLE_REASON}
+          role="img"
+        >
+          <LockIcon size={12} />
+        </span>
+      ) : (
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            deleteNode(id);
+          }}
+          aria-label={`ノード「${data.label}」を削除`}
+          title="ノードを削除"
+          className="nodrag nopan absolute -top-2.5 -right-2.5 flex h-6 w-6 items-center justify-center rounded-full border border-line bg-surface text-muted opacity-0 shadow-sm transition group-hover:opacity-100 hover:border-red-400 hover:bg-red-50 hover:text-red-600 focus-visible:opacity-100 dark:hover:bg-red-500/15"
+        >
+          <CloseIcon size={12} />
+        </button>
       )}
     </div>
   );
