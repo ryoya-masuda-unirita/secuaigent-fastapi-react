@@ -292,7 +292,7 @@ class Fixture:
         self.session.expire_all()
         model = LocalFeedbackLearningFile
         result = await self.session.execute(
-            select(model).where(model.index_id == index_id, model.id == file_id)
+            select(model).where(model.index_id == index_id, model.id == file_id)  # type: ignore[arg-type]
         )
         return list(result.scalars().all())
 
