@@ -49,7 +49,7 @@ export interface GroupApiResponse {
   size: number;
 }
 
-export type GroupSortField = 'updatedAt' | 'name';
+export type GroupSortField = 'updatedAt';
 export type GroupSortOrder = 'asc' | 'desc';
 
 export interface GroupListFilter {
@@ -103,7 +103,7 @@ export type GroupUserRole = 'admin' | 'user';
 
 // ─── Group Assistants ───────────────────────────────────────────────────────
 
-export type GroupAssistantSortField = 'addedAt' | 'name' | 'server' | 'category';
+export type GroupAssistantSortField = 'addedAt' | 'name' | 'server';
 
 export interface GroupAssistantListFilter {
   /** `SECURE` | `SAAS_CHAT` | `SAAS_RAG` */
@@ -148,7 +148,7 @@ export interface GroupTemplateListFilter {
   sortOrder?: GroupSortOrder;
 }
 
-export type GroupMemberUserSortField = 'updatedAt' | 'name' | 'role';
+export type GroupMemberUserSortField = 'updatedAt' | 'role';
 
 export interface GroupMemberUserFilter {
   query?: string;

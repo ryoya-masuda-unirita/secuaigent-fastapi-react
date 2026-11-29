@@ -386,11 +386,11 @@ describe('AdminFeedbackListPage', () => {
       await userEvent.click(fieldOptions[1]);
 
       await waitFor(() =>
-        expect(log.accuracy.some((p) => p.get('sortField') === 'name')).toBe(true),
+        expect(log.accuracy.some((p) => p.get('sortField') === 'accuracy')).toBe(true),
       );
     });
 
-    test('並べ替えの項目に、追加学習順と学習先フォルダ名順を出さないこと', async () => {
+    test('並べ替えの項目に、追加学習順・学習先フォルダ名順・アシスタント表示名順を出さないこと', async () => {
       mockApis();
       await renderTab('accuracy', '営業アシスタント');
 
@@ -399,7 +399,6 @@ describe('AdminFeedbackListPage', () => {
 
       expect(fieldOptions.map((option) => option.textContent)).toEqual([
         'FEEDBACK.SORT_BY_UPDATED',
-        'FEEDBACK.SORT_BY_ASSISTANT',
         'FEEDBACK.SORT_BY_ACCURACY',
       ]);
     });
@@ -527,7 +526,7 @@ describe('AdminFeedbackListPage', () => {
       expect(params.has('rating')).toBe(false);
     });
 
-    test('並べ替えの項目に、追加学習順と学習先フォルダ名順を出さないこと', async () => {
+    test('並べ替えの項目に、追加学習順・学習先フォルダ名順・チャット名順・アシスタント表示名順を出さないこと', async () => {
       mockApis();
       await renderTab('satisfaction', '見積相談');
 
@@ -536,8 +535,6 @@ describe('AdminFeedbackListPage', () => {
 
       expect(fieldOptions.map((option) => option.textContent)).toEqual([
         'FEEDBACK.SORT_BY_UPDATED',
-        'FEEDBACK.SORT_BY_CHAT',
-        'FEEDBACK.SORT_BY_ASSISTANT',
         'FEEDBACK.SORT_BY_LEVEL',
       ]);
     });
@@ -671,6 +668,24 @@ describe('AdminFeedbackListPage', () => {
   });
 
   describe('回答数一覧タブ', () => {
+    test('並べ替えの項目にユーザー表示名順を出さないこと', async () => {
+      mockApis();
+      await renderTab('count', '管理画面側の名前');
+
+      await userEvent.click(screen.getByTestId('feedback-sort-trigger'));
+      const fieldOptions = await screen.findAllByTestId('feedback-sort-field-option');
+
+      expect(fieldOptions.map((option) => option.textContent)).toEqual([
+        'FEEDBACK.SORT_BY_UPDATED',
+        'FEEDBACK.SORT_BY_ACCURACY_COUNT',
+        'FEEDBACK.SORT_BY_SAT1',
+        'FEEDBACK.SORT_BY_SAT2',
+        'FEEDBACK.SORT_BY_SAT3',
+        'FEEDBACK.SORT_BY_SAT4',
+        'FEEDBACK.SORT_BY_SAT5',
+      ]);
+    });
+
     test('ユーザーごとの回答数が表示され、表示名はユーザー管理の値を使うこと', async () => {
       mockApis();
       await renderTab('count', '管理画面側の名前');

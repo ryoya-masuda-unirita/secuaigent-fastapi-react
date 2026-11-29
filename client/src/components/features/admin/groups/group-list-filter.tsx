@@ -35,7 +35,6 @@ export function GroupListFilter({
   const sortFieldOptions = useMemo<SortOption[]>(
     () => [
       { value: 'updatedAt', label: 'GROUPS.SORT_BY_UPDATED' },
-      { value: 'name', label: 'GROUPS.SORT_BY_NAME' },
     ],
     [],
   );

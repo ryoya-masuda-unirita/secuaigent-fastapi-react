@@ -64,7 +64,7 @@ describe('ユーザー管理一覧', () => {
       expect(screen.queryByText('secret-key')).not.toBeInTheDocument();
     });
 
-    test('既定は名前の昇順で、includeUsage 付きで取得すること', async () => {
+    test('既定は更新日時の降順で、includeUsage 付きで取得すること', async () => {
       const requested: URL[] = [];
       server.use(
         http.get(listPath, ({ request }) => {
@@ -76,7 +76,7 @@ describe('ユーザー管理一覧', () => {
 
       await screen.findByText('ADMIN.USER_MANAGEMENT.NO_DATA');
       const params = requested[0].searchParams;
-      expect(params.get('sort')).toBe('name,asc');
+      expect(params.get('sort')).toBe('updatedAt,desc');
       expect(params.get('includeUsage')).toBe('true');
       expect(params.get('page')).toBe('0');
       expect(params.get('searchText')).toBe('');
@@ -149,12 +149,25 @@ describe('ユーザー管理一覧', () => {
       const user = await renderList();
 
       await user.click(screen.getByTestId('user-sort-trigger'));
-      await user.click((await screen.findAllByTestId('user-sort-field-option'))[2]);
-      await waitFor(() => expect(lastRequest(requested).get('sort')).toBe('role,asc'));
+      await user.click((await screen.findAllByTestId('user-sort-field-option'))[1]);
+      await waitFor(() => expect(lastRequest(requested).get('sort')).toBe('role,desc'));
 
       await user.click(screen.getByTestId('user-sort-trigger'));
-      await user.click((await screen.findAllByTestId('user-sort-order-option'))[1]);
-      await waitFor(() => expect(lastRequest(requested).get('sort')).toBe('role,desc'));
+      await user.click((await screen.findAllByTestId('user-sort-order-option'))[0]);
+      await waitFor(() => expect(lastRequest(requested).get('sort')).toBe('role,asc'));
+    });
+
+    test('並べ替えの項目にユーザー表示名順がなく、更新日時・権限・利用クレジットを選べること', async () => {
+      const user = await renderList();
+
+      await user.click(screen.getByTestId('user-sort-trigger'));
+      const options = await screen.findAllByTestId('user-sort-field-option');
+
+      expect(options.map((option) => option.textContent)).toEqual([
+        'ADMIN.USER_MANAGEMENT.SORT_UPDATED_AT',
+        'ADMIN.USER_MANAGEMENT.SORT_ROLE',
+        'ADMIN.USER_MANAGEMENT.SORT_USED_CREDITS',
+      ]);
     });
 
     test('次のページへ進むと page を 1 にして取り直し、件数を表示すること', async () => {

@@ -17,7 +17,6 @@ import type { TrainingDataSortField, TrainingDataSortOrder } from '@/types/train
 /** 移植元 `TRAINING_DATA_SORT_OPTIONS`。並べ替えの方向は FormSortInput の既定（昇順・降順）を使う */
 const SORT_FIELD_OPTIONS: SortOption[] = [
   { value: 'updatedAt', label: 'LEARNING_DATA.SORT_UPDATED_AT' },
-  { value: 'name', label: 'LEARNING_DATA.SORT_FOLDER_NAME' },
   { value: 'type', label: 'LEARNING_DATA.SORT_SERVER' },
 ];
 

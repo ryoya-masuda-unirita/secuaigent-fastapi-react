@@ -54,7 +54,6 @@ export function TemplateListFilter({
   const sortFieldOptions = useMemo<SortOption[]>(
     () => [
       { value: 'updatedAt', label: 'TEMPLATES.SORT_BY_UPDATED' },
-      { value: 'name', label: 'TEMPLATES.SORT_BY_NAME' },
     ],
     [],
   );

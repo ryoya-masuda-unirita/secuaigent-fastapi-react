@@ -3,11 +3,7 @@ import { apiClient } from '@/lib/api-client';
 import { API_PATHS } from '@/lib/constants/api-paths';
 import { userDisplayName } from '@/components/features/admin/tenant/user-display-name';
 import { toDateTimeRange } from '@/components/shared/period-filter-utils';
-import type {
-  ChatHistoryApiResponse,
-  ChatHistoryFilter,
-  ChatHistorySortField,
-} from '@/types/chat-history.types';
+import type { ChatHistoryApiResponse, ChatHistoryFilter } from '@/types/chat-history.types';
 import { fetchAllUsers } from './fetch-all-users';
 
 // 移植元 ChatHistoryApiService（list・listUsers）
@@ -18,10 +14,6 @@ const CHAT_HISTORY_QUERY_KEY = 'admin-chat-history';
 export interface ChatHistoryUserOption {
   userId: string;
   userName: string;
-}
-
-function toOrderBy(sortField: ChatHistorySortField): string {
-  return sortField === 'roomName' ? 'name' : sortField;
 }
 
 function toListParams(filter: ChatHistoryFilter) {
@@ -36,7 +28,7 @@ function toListParams(filter: ChatHistoryFilter) {
     createdAtFrom: period.from,
     createdAtTo: period.to,
     name: filter.query,
-    orderBy: toOrderBy(sortField),
+    orderBy: sortField,
     reverse: sortOrder === 'desc',
   };
 }

@@ -4,8 +4,8 @@ import type { UserFilter } from '@/types/admin/user.types';
 export const INITIAL_USER_LIST_FILTER: UserFilter = {
   pageSize: 10,
   pageIndex: 1,
-  sortField: 'name',
-  sortOrder: 'asc',
+  sortField: 'updatedAt',
+  sortOrder: 'desc',
 };
 
 /** 追加・編集ダイアログの表示名・ユーザーIDの最大文字数（移植元 Validators.maxLength(100)） */

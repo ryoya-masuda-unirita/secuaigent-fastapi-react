@@ -78,7 +78,7 @@ export function GroupMembersPage() {
   const paginatedData = MEMBERS.slice(start, start + DEFAULT_PAGE_SIZE);
 
   const columns: TableColumn<GroupMember>[] = [
-    { field: 'name', header: 'ユーザー', sortable: true, width: '30%' },
+    { field: 'name', header: 'ユーザー', sortable: false, width: '30%' },
     {
       field: 'role',
       header: '権限',

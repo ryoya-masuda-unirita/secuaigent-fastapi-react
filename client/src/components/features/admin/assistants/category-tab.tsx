@@ -22,7 +22,6 @@ const DIALOG_WIDTH = '800px';
 
 const SORT_FIELD_OPTIONS: SortOption[] = [
   { value: 'updatedAt', label: 'ADMIN.ASSISTANT.SORT_UPDATED_AT' },
-  { value: 'name', label: 'ADMIN.ASSISTANT.SORT_CATEGORY_NAME' },
 ];
 
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -46,10 +45,11 @@ function applyFilter(
   all: AssistantCategoryApiItem[],
   filter: AssistantCategoryFilter,
 ): AssistantCategoryApiItem[] {
-  const { sortField, sortOrder, pageIndex, pageSize } = filter;
+  // 並べ替えの項目は更新日時だけ（名前は照合順序で読みの順にならないため外した。NAW-1484）
+  const { sortOrder, pageIndex, pageSize } = filter;
   const sorted = [...all].sort((a, b) => {
-    const aValue = sortField === 'name' ? a.name : a.updatedAt;
-    const bValue = sortField === 'name' ? b.name : b.updatedAt;
+    const aValue = a.updatedAt;
+    const bValue = b.updatedAt;
     if (aValue === bValue) return 0;
     const comparison = aValue > bValue ? 1 : -1;
     return sortOrder === 'asc' ? comparison : -comparison;

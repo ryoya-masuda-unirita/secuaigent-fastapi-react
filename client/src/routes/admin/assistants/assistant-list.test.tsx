@@ -433,14 +433,14 @@ describe('AdminAssistantListPage', () => {
       expect(screen.getByText('1-3件 / 3件')).toBeInTheDocument();
     });
 
-    test('カテゴリ名順に並べ替えられること', async () => {
+    test('更新日時の昇順を選ぶと古い順に並べ替えられること', async () => {
       mockApis();
       await renderCategories();
-      useAssistantListStore.getState().updateCategoryFilter({ sortField: 'name', sortOrder: 'asc' });
+      useAssistantListStore.getState().updateCategoryFilter({ sortField: 'updatedAt', sortOrder: 'asc' });
 
       await waitFor(() => {
         const titles = screen.getAllByText(/^(営業|開発|総務)$/).map((element) => element.textContent);
-        expect(titles).toEqual(['営業', '総務', '開発']);
+        expect(titles).toEqual(['総務', '営業', '開発']);
       });
     });
 

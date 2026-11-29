@@ -39,8 +39,6 @@ import { fetchRoomContents, RoomLearningError } from './room-learning-contents';
 
 const SORT_FIELD_OPTIONS: SortOption[] = [
   { value: 'updatedAt', label: 'FEEDBACK.SORT_BY_UPDATED' },
-  { value: 'chat', label: 'FEEDBACK.SORT_BY_CHAT' },
-  { value: 'name', label: 'FEEDBACK.SORT_BY_ASSISTANT' },
   { value: 'level', label: 'FEEDBACK.SORT_BY_LEVEL' },
 ];
 

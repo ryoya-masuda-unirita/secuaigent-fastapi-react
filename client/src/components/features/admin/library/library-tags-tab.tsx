@@ -22,7 +22,6 @@ const DIALOG_WIDTH = '800px';
 const SKELETON_ROWS = [1, 2, 3, 4, 5];
 const SORT_OPTIONS: SortOption[] = [
   { value: 'updatedAt', label: 'ADMIN.LIBRARY.TAGS.SORT_UPDATED_AT' },
-  { value: 'name', label: 'ADMIN.LIBRARY.TAGS.SORT_NAME' },
 ];
 
 /** タグの編集ダイアログの状態。null は閉じている。`tag` がなければ新規作成 */
