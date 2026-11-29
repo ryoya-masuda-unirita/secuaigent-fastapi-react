@@ -338,7 +338,13 @@ def test_service_load_skips_invalid_and_duplicates(
     with caplog.at_level(logging.WARNING):
         service.load()
 
-    assert [w["id"] for w in service.list_workflows()] == ["a-ok"]
+    listed = service.list_workflows()
+    assert [w["id"] for w in listed if "unsupported" not in w] == ["a-ok"]
+    assert [w["id"] for w in listed if "unsupported" in w] == [
+        "b-broken",
+        "c-mismatch",
+        "d-dup",
+    ]
     assert "b-broken" in caplog.text
     assert "c-mismatch" in caplog.text
     assert "d-dup" in caplog.text
@@ -471,13 +477,53 @@ def test_service_rejects_duplicate_service_id_across_versions(tmp_path: Path) ->
 
 
 def test_service_rejects_unsupported_version(tmp_path: Path) -> None:
-    """版 1・2 以外の version は、未対応として弾くこと"""
+    """版 1・3 以外の version は、未対応として弾くこと"""
     service, _ = _service(tmp_path)
     data = flow_data("polish")
-    data["version"] = 3
+    data["version"] = 4
 
     with pytest.raises(GraphError, match="version"):
         service.create(data)
+
+
+def test_service_rejects_retired_version_2(tmp_path: Path) -> None:
+    """版 2 は、作り直すよう案内して弾くこと"""
+    service, _ = _service(tmp_path)
+    data = flow_data("polish")
+    data["version"] = 2
+
+    with pytest.raises(GraphError, match="版 2"):
+        service.create(data)
+
+
+def test_service_lists_saved_version_2_as_unsupported_and_can_delete_it(
+    tmp_path: Path,
+) -> None:
+    """保存済みの版 2 は、起動時に読み込まず、理由つきで一覧に出し、削除だけできること"""
+    store = GraphStore(tmp_path)
+    old = flow_data("my-flow")
+    old["version"] = 2
+    store.write("my-flow", old)
+    service, _ = _service(tmp_path)
+    service.load()
+
+    listed = service.list_workflows()
+    assert listed == [
+        {
+            "id": "my-flow",
+            "name": "推敲 my-flow",
+            "serviceIds": [],
+            "unsupported": listed[0]["unsupported"],
+        }
+    ]
+    assert "版 2" in listed[0]["unsupported"]
+    with pytest.raises(StudioNotFoundError):
+        service.get("my-flow")
+
+    service.delete("my-flow")
+
+    assert service.list_workflows() == []
+    assert not store.exists("my-flow")
 
 
 def test_service_masks_flow_secrets_in_config_properties(tmp_path: Path) -> None:

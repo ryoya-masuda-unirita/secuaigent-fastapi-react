@@ -12,8 +12,11 @@ from typing import Any
 
 from waha_emulator.sessions import SLOT_QUESTION, SlotFile
 from waha_emulator.studio.db_store import ServiceIdConflictError
+from waha_emulator.studio.engine import FlowWorkflow, RunTrace
 from waha_emulator.studio.flow import (
     FLOW_VERSION,
+    RETIRED_FLOW_VERSION,
+    RETIRED_VERSION_MESSAGE,
     FlowDefinition,
     compile_flow,
     parse_flow,
@@ -45,9 +48,9 @@ ENV_REFERENCE_ONLY = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 ECHO_VENDOR = "echo"
 ECHO_DUMMY_SECRET_NAME = "API_KEY"
 
-# 版 1（鎖）と版 2（自由なつなぎ方）のどちらの定義か。id・name・service_ids を持つ
+# 版 1（鎖）と版 3（線に沿って値が流れる）のどちらの定義か。id・name・service_ids を持つ
 Definition = GraphDefinition | FlowDefinition
-# 版 1 は、アダプターを動かす定義 1 つ。版 2 は、生成AI ノードの ID → 定義
+# 版 1 は、アダプターを動かす定義 1 つ。版 3 は、生成AI・検索ノードの ID → 定義
 Plan = WorkflowDefinition | Mapping[str, WorkflowDefinition]
 WorkflowFactory = Callable[[Definition, Plan], Workflow]
 
@@ -113,7 +116,7 @@ def _is_secret_value(name: str, value: Any) -> bool:
     return ENV_REFERENCE_ONLY.fullmatch(str(value)) is None
 
 
-# ノードの中の、プロパティ（接続の設定）の場所。版 1 はノード直下、版 2 は config の中
+# ノードの中の、プロパティ（接続の設定）の場所。版 1 はノード直下、版 3 は config の中
 PROPERTY_PATHS: tuple[tuple[str, ...], ...] = (
     ("properties",),
     ("config", "properties"),
@@ -259,6 +262,48 @@ def restore_masked_values(data: Any, stored: Mapping[str, Any]) -> Any:
     return restored
 
 
+def _raw_name(data: Any, graph_id: str) -> str:
+    """読み込めなかった定義の名前を、一覧に出すために取り出す。
+
+    Parameters
+    ----------
+    data : Any
+        保存してある定義（JSON の値）。
+    graph_id : str
+        ワークフローの ID（名前がないときに使う）。
+
+    Returns
+    -------
+    str
+        名前。
+    """
+    name = data.get("name") if isinstance(data, dict) else None
+    return name if isinstance(name, str) and name.strip() else graph_id
+
+
+async def _run_with_trace(workflow: Workflow, request: WorkflowRequest) -> RunTrace:
+    """ワークフローを動かし、ノードごとの記録を返す（版 1 は記録なし）。
+
+    Parameters
+    ----------
+    workflow : Workflow
+        動かすワークフロー。
+    request : WorkflowRequest
+        入力。
+
+    Returns
+    -------
+    RunTrace
+        出力（失敗したら理由）と記録。
+    """
+    if isinstance(workflow, FlowWorkflow):
+        return await workflow.run_traced(request)
+    try:
+        return RunTrace(await workflow.run(request), None, [])
+    except WorkflowError as e:
+        return RunTrace(None, str(e), [])
+
+
 class StudioService:
     """保存したワークフローを管理し、サービス ID で呼べるようにする。
 
@@ -292,6 +337,9 @@ class StudioService:
         self._lock = threading.Lock()
         self._raw: dict[str, dict[str, Any]] = {}
         self._graphs: dict[str, Definition] = {}
+        # 保存場所にあるが、読み込めなかった（版 2 など）ワークフロー。ID → (名前, 理由)。
+        # 一覧に理由つきで出し、削除だけできるようにする
+        self._skipped: dict[str, tuple[str, str]] = {}
 
     def load(self) -> None:
         """保存されたワークフローを読み、登録する。
@@ -310,6 +358,7 @@ class StudioService:
                     workflow = self._factory(graph, definition)
                 except (GraphError, StudioConflictError) as e:
                     logger.warning("Workflow skipped: id=%s, error=%s", graph_id, e)
+                    self._skipped[graph_id] = (_raw_name(data, graph_id), str(e))
                     continue
                 self._activate(graph, workflow, data)
 
@@ -319,13 +368,19 @@ class StudioService:
         Returns
         -------
         list[dict[str, Any]]
-            ID・名前・サービス ID（ID の順）。
+            ID・名前・サービス ID（ID の順）。読み込めなかったものは、理由を
+            `unsupported` に入れて含める（サービス ID は空）。
         """
         with self._lock:
-            return [
+            items: list[dict[str, Any]] = [
                 {"id": g.id, "name": g.name, "serviceIds": list(g.service_ids)}
-                for _, g in sorted(self._graphs.items())
+                for g in self._graphs.values()
             ]
+            items += [
+                {"id": graph_id, "name": name, "serviceIds": [], "unsupported": reason}
+                for graph_id, (name, reason) in self._skipped.items()
+            ]
+            return sorted(items, key=lambda item: str(item["id"]))
 
     def get(self, graph_id: str) -> dict[str, Any]:
         """ワークフローの定義を、秘密情報を伏せて返す。
@@ -351,11 +406,13 @@ class StudioService:
                 raise StudioNotFoundError(graph_id)
             return mask_secrets(raw)
 
-    async def run(self, graph_id: str, question: str) -> str:
+    async def run(self, graph_id: str, question: str) -> dict[str, Any]:
         """保存したワークフローを、質問 1 つで 1 回動かす（画面の試し実行）。
 
         server-local を通さず、サービス ID で呼ばれたときと同じワークフローを動かす。
-        未保存の編集内容は動かさない（保存済みのものだけ）。
+        未保存の編集内容は動かさない（保存済みのものだけ）。版 3 は、ノードごとの
+        受け取ったもの・渡したものも返す。ノードの失敗は、例外にせず `error` に入れる
+        （どこまで動いたかを画面で見せるため）。
 
         Parameters
         ----------
@@ -366,15 +423,16 @@ class StudioService:
 
         Returns
         -------
-        str
-            outputfile の中身。
+        dict[str, Any]
+            `output`（outputfile の中身。失敗は None）・`error`（失敗の理由）・
+            `steps`（ノードごとの記録。版 1 は空）。
 
         Raises
         ------
         StudioNotFoundError
             ワークフローがないとき。
         StudioRunError
-            質問が空・長すぎるとき、時間切れのとき、ワークフローが失敗したとき。
+            質問が空・長すぎるとき、時間切れのとき。
         """
         text = question.strip()
         if not text:
@@ -401,14 +459,17 @@ class StudioService:
         )
         try:
             async with asyncio.timeout(RUN_TIMEOUT_SECONDS):
-                return await workflow.run(request)
+                trace = await _run_with_trace(workflow, request)
         except TimeoutError as e:
             raise StudioRunError(
                 HTTPStatus.GATEWAY_TIMEOUT,
                 f"{RUN_TIMEOUT_SECONDS} 秒以内に終わりませんでした",
             ) from e
-        except WorkflowError as e:
-            raise StudioRunError(HTTPStatus.BAD_GATEWAY, str(e)) from e
+        return {
+            "output": trace.output,
+            "error": trace.error,
+            "steps": [step.to_json() for step in trace.steps],
+        }
 
     def validate(self, data: Any) -> None:
         """保存せずに、定義が正しいかを確かめる。
@@ -520,6 +581,11 @@ class StudioService:
             ワークフローがないとき。
         """
         with self._lock:
+            if graph_id in self._skipped:
+                # 読み込めなかったもの（版 2 など）は、保存場所から消すだけ
+                self._store.delete(graph_id)
+                del self._skipped[graph_id]
+                return
             if graph_id not in self._graphs:
                 raise StudioNotFoundError(graph_id)
             self._store.delete(graph_id)
@@ -643,7 +709,8 @@ class StudioService:
     def _build(self, data: Any) -> tuple[Definition, Plan]:
         """定義を検証し、アダプターを動かす定義にする。
 
-        `version` が 2 なら版 2（自由なつなぎ方）、それ以外は版 1（鎖）として読む。
+        `version` が 3 なら版 3（線に沿って値が流れる）、2 は読み込みをやめた版として弾き、
+        それ以外は版 1（鎖）として読む。
 
         Parameters
         ----------
@@ -660,9 +727,12 @@ class StudioService:
         GraphError
             定義が不正なとき。
         """
-        if isinstance(data, dict) and data.get("version") == FLOW_VERSION:
+        version = data.get("version") if isinstance(data, dict) else None
+        if version == FLOW_VERSION:
             flow = parse_flow(data)
             return flow, compile_flow(flow, self._environ)
+        if version == RETIRED_FLOW_VERSION:
+            raise GraphError(RETIRED_VERSION_MESSAGE)
         graph = parse_graph(data)
         return graph, compile_graph(graph, self._environ)
 

@@ -210,7 +210,7 @@ async def test_every_catalog_name_is_accepted_by_validation(
 async def test_create_flow_workflow_returns_201_and_masks_secrets(
     admin: httpx.AsyncClient,
 ) -> None:
-    """版 2 の作成が 201 になり、取得で、config.properties の API キーが伏せられること"""
+    """版 3 の作成が 201 になり、取得で、config.properties の API キーが伏せられること"""
     properties = {
         "VENDOR": "Echo",
         "URL": "http://echo.invalid",
@@ -224,15 +224,15 @@ async def test_create_flow_workflow_returns_201_and_masks_secrets(
     assert created.status_code == 201
     assert "real-secret" not in created.text
     assert "real-secret" not in fetched.text
-    assert fetched.json()["version"] == 2
+    assert fetched.json()["version"] == 3
 
 
-async def test_create_flow_with_unusable_reference_returns_400(
+async def test_create_flow_with_unusable_source_returns_400(
     admin: httpx.AsyncClient,
 ) -> None:
-    """版 2 で使えない変数を参照すると、400 になり、どのノードかが detail に入ること"""
+    """版 3 で、後ろのノードを入力に選ぶと、400 になり、どのノードかが detail に入ること"""
     data = flow_data("polish")
-    data["nodes"][1]["config"]["prompt"] = "{{polish.text}}"
+    data["nodes"][1]["config"]["source"] = "polish"
 
     response = await admin.post(ADMIN, json=data)
 
@@ -241,11 +241,11 @@ async def test_create_flow_with_unusable_reference_returns_400(
 
 
 async def test_create_rag_check_flow_returns_201(admin: httpx.AsyncClient) -> None:
-    """検索・条件分岐・2 つの終了を持つ版 2 を、作成できること"""
+    """検索・条件分岐・2 つの終了を持つ版 3 を、作成できること"""
     response = await admin.post(ADMIN, json=rag_check_flow_data())
 
     assert response.status_code == 201
-    assert response.json()["version"] == 2
+    assert response.json()["version"] == 3
 
 
 async def test_create_flow_with_branch_missing_false_edge_returns_400(
@@ -270,7 +270,31 @@ async def test_run_returns_the_answer_of_the_saved_workflow(
     response = await admin.post(f"{ADMIN}/polish/run", json={"question": "旅費は？"})
 
     assert response.status_code == 200
-    assert "旅費は？" in response.json()["output"]
+    body = response.json()
+    assert "旅費は？" in body["output"]
+    assert body["error"] is None
+    assert [step["nodeId"] for step in body["steps"]] == [
+        "start",
+        "draft",
+        "polish",
+        "end",
+    ]
+
+
+async def test_run_returns_steps_and_error_when_a_node_fails(
+    admin: httpx.AsyncClient,
+) -> None:
+    """ノードが失敗しても 200 で、理由と、失敗したノードまでの記録が返ること"""
+    await admin.post(ADMIN, json=rag_check_flow_data())
+
+    response = await admin.post(f"{ADMIN}/rag-check/run", json={"question": "旅費は？"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["output"] is None
+    assert body["error"].startswith("ノード「検索」")
+    assert body["steps"][-1]["nodeId"] == "ret"
+    assert "error" in body["steps"][-1]
 
 
 async def test_run_unknown_workflow_returns_404(admin: httpx.AsyncClient) -> None:
