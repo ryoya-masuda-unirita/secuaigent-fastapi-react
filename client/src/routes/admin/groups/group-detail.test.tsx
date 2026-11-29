@@ -678,14 +678,16 @@ describe('GroupDetailAssistantsPage', () => {
 });
 
 describe('GroupDetailTemplatesPage', () => {
-  test('テンプレート名・システムプロンプト・更新日時を表示すること', async () => {
+  test('テンプレート名・システムプロンプト・チームに追加した日時を表示すること', async () => {
+    // NAW-1487: 日時の列は並べ替えの基準と同じ、チームに追加した日時を出す
     mockApis();
     await renderTab('templates');
 
     const rows = await screen.findAllByTestId('admin-groups-template-row');
     expect(within(rows[0]).getByText('議事録')).toBeInTheDocument();
     expect(within(rows[0]).getByText('議事録を作成してください')).toBeInTheDocument();
-    expect(within(rows[0]).getByText('2026/02/01 10:00')).toBeInTheDocument();
+    expect(within(rows[0]).getByText('2026/02/02 10:00')).toBeInTheDocument();
+    expect(within(rows[0]).queryByText('2026/02/01 10:00')).not.toBeInTheDocument();
   });
 
   test('検索ワードを入力すると search を付けて取得し直すこと', async () => {

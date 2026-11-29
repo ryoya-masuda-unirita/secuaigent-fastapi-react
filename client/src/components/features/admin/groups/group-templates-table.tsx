@@ -46,7 +46,7 @@ export function GroupTemplatesTable({
           {t('TEAM.TEMPLATE.SYSTEM_PROMPT')}
         </span>
         <span className="table-list-col-date table-list-label md:w-30">
-          {t('TEAM.TEMPLATE.UPDATED_AT')}
+          {t('TEAM.TEMPLATE.ADDED_AT')}
         </span>
       </TableListItem>
 
@@ -86,10 +86,10 @@ export function GroupTemplatesTable({
           </div>
           <div className="table-list-row-date md:w-30">
             <span className="table-list-label md:hidden w-30 md:w-auto">
-              {t('TEAM.TEMPLATE.UPDATED_AT')}
+              {t('TEAM.TEMPLATE.ADDED_AT')}
             </span>
             <span className="table-list-date flex-1 w-30 md:w-auto text-label text-text-medium font-medium">
-              {formatDateTime(item.updatedAt)}
+              {formatDateTime(item.addedAt)}
             </span>
           </div>
         </TableListItem>

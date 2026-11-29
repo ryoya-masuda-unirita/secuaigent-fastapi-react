@@ -93,6 +93,8 @@ export function GroupTemplatesFilter({
         <FormSortInput
           className="w-full md:w-40"
           size="sm"
+          placeholder="TEAM.TEMPLATE.SORT_BY_ADDED"
+          testidPrefix="admin-groups-template-sort"
           fields={sortFieldOptions}
           orders={sortOrderOptions}
           selectedField={sortField}
