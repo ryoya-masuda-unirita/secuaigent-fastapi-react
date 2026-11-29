@@ -230,3 +230,137 @@ async def find_parts_by_file_ids(
     for part in result.scalars().all():
         grouped[part.file_id].append(part)
     return grouped
+
+
+async def find_by_id_and_tenant_id_and_index_id(
+    session: AsyncSession, file_id: str, tenant_id: str, index_id: str
+) -> File | None:
+    """ID・テナント ID・インデックス ID がすべて一致するファイルを取得する。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+    file_id : str
+        ファイル ID。
+    tenant_id : str
+        テナント ID。
+    index_id : str
+        インデックス ID。
+
+    Returns
+    -------
+    File | None
+        見つかったファイル。なければ None。
+    """
+    result = await session.execute(
+        select(File).where(
+            File.id == file_id,
+            File.tenant_id == tenant_id,
+            File.index_id == index_id,
+        )
+    )
+    return result.scalars().first()
+
+
+def _learning_source_condition(
+    feedback_id: str | None, room_id: str | None
+) -> ColumnElement[bool]:
+    """学習元（フィードバックかルームのどちらか）で絞る条件式を作る。
+
+    Parameters
+    ----------
+    feedback_id : str | None
+        フィードバック ID。指定があればこちらで絞る。
+    room_id : str | None
+        ルーム ID。フィードバック ID がないときに使う。
+
+    Returns
+    -------
+    ColumnElement[bool]
+        WHERE 句に渡す条件式。
+    """
+    if feedback_id:
+        return File.feedback_id == feedback_id
+    return File.room_id == room_id
+
+
+async def find_feedback_learning_files(
+    session: AsyncSession,
+    tenant_id: str,
+    index_id: str,
+    feedback_id: str | None,
+    room_id: str | None,
+) -> list[File]:
+    """学習元に紐づく、削除されていない学習ファイルを取得する（無効のものも含む）。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+    tenant_id : str
+        テナント ID。
+    index_id : str
+        インデックス ID。
+    feedback_id : str | None
+        フィードバック ID。``room_id`` とどちらか一方を指定する。
+    room_id : str | None
+        ルーム ID。
+
+    Returns
+    -------
+    list[File]
+        一致した学習ファイル。
+    """
+    result = await session.execute(
+        select(File).where(
+            File.tenant_id == tenant_id,
+            File.index_id == index_id,
+            _learning_source_condition(feedback_id, room_id),
+            File.status != int(FileStatus.DELETED),
+        )
+    )
+    return list(result.scalars().all())
+
+
+async def find_feedback_learning_file(
+    session: AsyncSession,
+    file_id: str,
+    tenant_id: str,
+    index_id: str,
+    feedback_id: str | None,
+    room_id: str | None,
+) -> File | None:
+    """ID・テナント・インデックス・学習元がすべて一致する学習ファイルを取得する。
+
+    別の学習元のファイルを解除しないよう、学習元まで一致するものだけを返す。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+    file_id : str
+        ファイル ID。
+    tenant_id : str
+        テナント ID。
+    index_id : str
+        インデックス ID。
+    feedback_id : str | None
+        フィードバック ID。``room_id`` とどちらか一方を指定する。
+    room_id : str | None
+        ルーム ID。
+
+    Returns
+    -------
+    File | None
+        見つかったファイル（削除済みも含む）。なければ None。
+    """
+    result = await session.execute(
+        select(File).where(
+            File.id == file_id,
+            File.tenant_id == tenant_id,
+            File.index_id == index_id,
+            _learning_source_condition(feedback_id, room_id),
+        )
+    )
+    return result.scalars().first()

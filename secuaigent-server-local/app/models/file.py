@@ -37,6 +37,11 @@ class File(SQLModel, table=True):
     reference: str | None = Field(
         default=None, sa_column=Column(String(255), nullable=True)
     )
+    # 操作 ID 付きの追加学習で作ったファイルに、その操作 ID を記録する（NAW-1419）。
+    # クラウド側が、どの操作の結果のファイルかを見分けて再試行・選び直しに使う
+    learning_operation_id: str | None = Field(
+        default=None, sa_column=Column(String(32), nullable=True)
+    )
     status: int = Field(sa_column=Column(SmallInteger, nullable=False))
     user_id: str = Field(sa_column=Column(String(255), nullable=False))
     index_id: str = Field(sa_column=Column(String(32), nullable=False))
