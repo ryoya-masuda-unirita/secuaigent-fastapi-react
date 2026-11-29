@@ -7,7 +7,7 @@ export interface ChatHistoryItem {
   description?: string;
 }
 
-export type ChatHistorySortField = 'updatedAt' | 'userName' | 'roomName';
+export type ChatHistorySortField = 'updatedAt';
 export type ChatHistorySortOrder = 'asc' | 'desc';
 
 export interface ChatHistoryFilter {

@@ -33,7 +33,6 @@ import type {
 
 const SORT_OPTIONS: SortOption[] = [
   { label: 'ADMIN.USER_MANAGEMENT.SORT_UPDATED_AT', value: 'updatedAt' },
-  { label: 'ADMIN.USER_MANAGEMENT.SORT_USER_NAME', value: 'name' },
   { label: 'ADMIN.USER_MANAGEMENT.SORT_ROLE', value: 'role' },
   { label: 'ADMIN.USER_MANAGEMENT.SORT_USED_CREDITS', value: 'totalCredits' },
 ];

@@ -62,9 +62,7 @@ export function GroupAssistantsFilter({
   const sortFieldOptions = useMemo<SortOption[]>(
     () => [
       { value: 'addedAt', label: 'TEAM.ASSISTANT.SORT_BY_ADDED' },
-      { value: 'name', label: 'TEAM.ASSISTANT.SORT_BY_NAME' },
       { value: 'server', label: 'TEAM.ASSISTANT.SORT_BY_SERVER' },
-      { value: 'category', label: 'TEAM.ASSISTANT.SORT_BY_CATEGORY' },
     ],
     [],
   );

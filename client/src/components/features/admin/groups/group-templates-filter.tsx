@@ -36,7 +36,6 @@ export function GroupTemplatesFilter({
   const sortFieldOptions = useMemo<SortOption[]>(
     () => [
       { value: 'addedAt', label: 'TEAM.TEMPLATE.SORT_BY_ADDED' },
-      { value: 'name', label: 'TEAM.TEMPLATE.SORT_BY_NAME' },
     ],
     [],
   );

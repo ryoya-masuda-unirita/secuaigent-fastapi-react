@@ -54,7 +54,6 @@ export function GroupUsersFilter({
   const sortFieldOptions = useMemo<SortOption[]>(
     () => [
       { value: 'updatedAt', label: 'GROUPS.SORT_BY_ADDED' },
-      { value: 'name', label: 'GROUPS.SORT_BY_USER_NAME' },
       { value: 'role', label: 'GROUPS.SORT_BY_ROLE' },
     ],
     [],

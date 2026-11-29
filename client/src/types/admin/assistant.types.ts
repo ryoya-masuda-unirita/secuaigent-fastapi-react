@@ -79,7 +79,7 @@ export interface AssistantFilter {
   excludeGroupId?: string;
 }
 
-export type AssistantCategorySortField = 'name' | 'updatedAt';
+export type AssistantCategorySortField = 'updatedAt';
 export type AssistantCategorySortOrder = 'asc' | 'desc';
 
 export interface AssistantCategoryFilter {

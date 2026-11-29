@@ -41,8 +41,6 @@ const PERIOD_OPTIONS: PeriodOption[] = [
 
 const SORT_FIELD_OPTIONS: SortOption[] = [
   { value: 'updatedAt', label: 'CHAT_HISTORY.SORT_BY_UPDATED' },
-  { value: 'userName', label: 'CHAT_HISTORY.SORT_BY_USER' },
-  { value: 'roomName', label: 'CHAT_HISTORY.SORT_BY_CHAT' },
 ];
 
 const SORT_ORDER_OPTIONS: SortOption[] = [

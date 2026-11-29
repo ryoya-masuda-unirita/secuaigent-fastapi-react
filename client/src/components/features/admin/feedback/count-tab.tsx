@@ -20,7 +20,6 @@ import {
 
 const SORT_FIELD_OPTIONS: SortOption[] = [
   { value: 'updatedAt', label: 'FEEDBACK.SORT_BY_UPDATED' },
-  { value: 'name', label: 'FEEDBACK.SORT_BY_USER' },
   { value: 'count', label: 'FEEDBACK.SORT_BY_ACCURACY_COUNT' },
   { value: 'review1', label: 'FEEDBACK.SORT_BY_SAT1' },
   { value: 'review2', label: 'FEEDBACK.SORT_BY_SAT2' },

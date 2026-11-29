@@ -127,15 +127,28 @@ describe('ChatHistoryPage', () => {
       await waitFor(() => expect(received.some((p) => p.get('name') === 'a')).toBe(true));
     });
 
-    test('チャット名順を選ぶと orderBy が name になること', async () => {
-      const received = mockList();
+    test('並べ替えの項目は更新日時順だけで、更新者名順・チャット名順を出さないこと', async () => {
+      mockList();
       await renderPage();
 
       await userEvent.click(screen.getByTestId('admin-chat-history-sort-trigger'));
       const options = screen.getAllByTestId('admin-chat-history-sort-field-option');
-      await userEvent.click(options[2]);
 
-      await waitFor(() => expect(received.some((p) => p.get('orderBy') === 'name')).toBe(true));
+      expect(options.map((option) => option.textContent)).toEqual(['CHAT_HISTORY.SORT_BY_UPDATED']);
+    });
+
+    test('昇順を選ぶと orderBy を updatedAt のまま reverse を false にして取得すること', async () => {
+      const received = mockList();
+      await renderPage();
+
+      await userEvent.click(screen.getByTestId('admin-chat-history-sort-trigger'));
+      await userEvent.click(screen.getAllByTestId('admin-chat-history-sort-order-option')[0]);
+
+      await waitFor(() =>
+        expect(
+          received.some((p) => p.get('orderBy') === 'updatedAt' && p.get('reverse') === 'false'),
+        ).toBe(true),
+      );
     });
 
     test('期間に今日を選ぶと ISO 8601 のオフセット付きで開始と終了を送ること', async () => {

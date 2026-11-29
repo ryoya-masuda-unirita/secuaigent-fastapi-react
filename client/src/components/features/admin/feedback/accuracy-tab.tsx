@@ -43,7 +43,6 @@ function toAccuracySource(item: FeedbackItem): AccuracyLearningSource {
 
 const SORT_FIELD_OPTIONS: SortOption[] = [
   { value: 'updatedAt', label: 'FEEDBACK.SORT_BY_UPDATED' },
-  { value: 'name', label: 'FEEDBACK.SORT_BY_ASSISTANT' },
   { value: 'accuracy', label: 'FEEDBACK.SORT_BY_ACCURACY' },
 ];
 

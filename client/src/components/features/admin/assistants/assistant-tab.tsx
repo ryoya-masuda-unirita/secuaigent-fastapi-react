@@ -37,7 +37,6 @@ const DIALOG_WIDTH = '800px';
 
 const SORT_FIELD_OPTIONS: SortOption[] = [
   { value: 'updatedAt', label: 'ADMIN.ASSISTANT.SORT_UPDATED_AT' },
-  { value: 'name', label: 'ADMIN.ASSISTANT.SORT_DISPLAY_NAME' },
   { value: 'includeHistory', label: 'ADMIN.ASSISTANT.SORT_HISTORY' },
 ];
 

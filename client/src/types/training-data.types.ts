@@ -7,7 +7,7 @@ export interface TrainingDataItem {
   updatedAt: string;
 }
 
-export type TrainingDataSortField = 'updatedAt' | 'name' | 'type';
+export type TrainingDataSortField = 'updatedAt' | 'type';
 export type TrainingDataSortOrder = '' | 'asc' | 'desc';
 
 export interface TrainingDataFilter {
