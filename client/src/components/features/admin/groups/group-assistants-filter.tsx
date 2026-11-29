@@ -101,14 +101,15 @@ export function GroupAssistantsFilter({
     emit({ query: value });
   };
 
-  const handleTypeChange = (value: string) => {
-    setTypeFilter(value);
-    emit({ type: value });
+  // 「×」で外したときは null が来る。外した＝絞り込みなし（''）として一覧へ伝える
+  const handleTypeChange = (value: string | null) => {
+    setTypeFilter(value ?? '');
+    emit({ type: value ?? '' });
   };
 
-  const handleCategoryChange = (value: string) => {
-    setCategoryFilter(value);
-    emit({ category: value });
+  const handleCategoryChange = (value: string | null) => {
+    setCategoryFilter(value ?? '');
+    emit({ category: value ?? '' });
   };
 
   const handleSortFieldChange = (value: string | null) => {
@@ -143,14 +144,14 @@ export function GroupAssistantsFilter({
             size="small"
             options={typeOptions}
             value={typeFilter}
-            onSelectionChange={handleTypeChange}
+            onValueChange={handleTypeChange}
           />
           <Select
             className="md:w-40 w-full"
             size="small"
             options={categoryOptions}
             value={categoryFilter}
-            onSelectionChange={handleCategoryChange}
+            onValueChange={handleCategoryChange}
           />
         </div>
       </div>

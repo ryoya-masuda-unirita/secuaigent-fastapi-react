@@ -110,6 +110,23 @@ describe('利用制限の編集ダイアログ', () => {
     expect(toastMessages()).toContain('TENANT.UPDATE_USAGE_LIMIT_SUCCESS');
   });
 
+  test('アラートの割合を「×」で外して保存すると、アラートを 0 で送ること（#584）', async () => {
+    const bodies: unknown[] = [];
+    server.use(
+      http.patch(usageLimitPath, async ({ request }) => {
+        bodies.push(await request.json());
+        return HttpResponse.json({});
+      }),
+    );
+    const { onClose, user } = renderDialog('monthly');
+
+    await user.click(screen.getByRole('button', { name: 'COMMON.CLEAR' }));
+    await user.click(screen.getByTestId('dialog-confirm-button'));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bodies).toEqual([{ maxCreditsPerMonth: 10000, alertPercentage: 0 }]);
+  });
+
   test('日間の保存は日間上限とアラートを送り、アラート未選択は 0 にすること', async () => {
     const bodies: unknown[] = [];
     server.use(

@@ -56,25 +56,21 @@ describe('Select', () => {
     test('選択肢を選ぶと値が通知されて閉じること', async () => {
       const user = userEvent.setup();
       const onValueChange = vi.fn();
-      const onSelectionChange = vi.fn();
-      const { container } = render(
-        <Select options={FIXTURE_OPTIONS} onValueChange={onValueChange} onSelectionChange={onSelectionChange} />,
-      );
+      const { container } = render(<Select options={FIXTURE_OPTIONS} onValueChange={onValueChange} />);
       await user.click(getTrigger(container));
       await user.click(await screen.findByRole('option', { name: 'みかん' }));
       expect(onValueChange).toHaveBeenCalledWith('orange');
-      expect(onSelectionChange).toHaveBeenCalledWith('orange');
       await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
       expect(screen.getByText('みかん')).toBeInTheDocument();
     });
 
     test('無効な選択肢は選べないこと', async () => {
       const user = userEvent.setup();
-      const onSelectionChange = vi.fn();
-      const { container } = render(<Select options={FIXTURE_OPTIONS} onSelectionChange={onSelectionChange} />);
+      const onValueChange = vi.fn();
+      const { container } = render(<Select options={FIXTURE_OPTIONS} onValueChange={onValueChange} />);
       await user.click(getTrigger(container));
       expect(await screen.findByRole('option', { name: 'ぶどう' })).toBeDisabled();
-      expect(onSelectionChange).not.toHaveBeenCalled();
+      expect(onValueChange).not.toHaveBeenCalled();
     });
 
     test('外側をクリックすると閉じること', async () => {
@@ -110,18 +106,11 @@ describe('Select', () => {
     test('クリアボタンで値を空にできること', async () => {
       const user = userEvent.setup();
       const onValueChange = vi.fn();
-      const onSelectionChange = vi.fn();
-      const { container } = render(
-        <Select
-          options={FIXTURE_OPTIONS}
-          value="apple"
-          onValueChange={onValueChange}
-          onSelectionChange={onSelectionChange}
-        />,
-      );
+      const { container } = render(<Select options={FIXTURE_OPTIONS} value="apple" onValueChange={onValueChange} />);
       await user.click(container.querySelector('.trigger-wrapper button') as HTMLElement);
+      // 「×」で外したことは onValueChange の null だけで伝わる。受け手はこれで絞り込みを解除する（#584）
+      expect(onValueChange).toHaveBeenCalledTimes(1);
       expect(onValueChange).toHaveBeenCalledWith(null);
-      expect(onSelectionChange).not.toHaveBeenCalled();
       expect(screen.getByText('選択してください')).toBeInTheDocument();
       expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     });

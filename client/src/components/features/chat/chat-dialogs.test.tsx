@@ -186,6 +186,19 @@ describe('NewChatDialog（サイドバー）', () => {
     expect(useChatStore.getState().activeRoomId).toBe('new-room');
   });
 
+  test('選んだアシスタントを「×」で外すと、作成できなくなること（#584）', async () => {
+    useAssistantsResponse();
+    wrap(<NewChatDialog open onClose={vi.fn()} />);
+    const user = userEvent.setup();
+
+    await user.click(screen.getByRole('combobox'));
+    await user.click(await screen.findByText('法務'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'COMMON.CREATE' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'COMMON.CLEAR' }));
+
+    expect(screen.getByRole('button', { name: 'COMMON.CREATE' })).toBeDisabled();
+  });
+
   test('作成に失敗したらダイアログを開いたままにすること', async () => {
     useAssistantsResponse();
     server.use(http.post(mockPath(API_PATHS.ROOMS.CREATE), () => new HttpResponse(null, { status: 500 })));

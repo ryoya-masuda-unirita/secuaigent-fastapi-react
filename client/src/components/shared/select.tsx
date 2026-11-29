@@ -41,8 +41,6 @@ export interface SelectProps<T = string> {
   value?: T | null;
   /** 値が変わったとき（選択・クリア・キーボード操作）。移植元の `[(value)]` / ControlValueAccessor */
   onValueChange?: (value: T | null) => void;
-  /** 選択肢を選んだとき（クリアでは呼ばない） */
-  onSelectionChange?: (value: T) => void;
   /** 移植元で `<app-select class="...">` に付けていたクラス */
   className?: string;
 }
@@ -60,7 +58,6 @@ export function Select<T = string>({
   classNameInputSelect = '',
   value: valueProp = null,
   onValueChange,
-  onSelectionChange,
   className,
 }: SelectProps<T>) {
   const { t } = useTranslation();
@@ -124,7 +121,6 @@ export function Select<T = string>({
   const selectOption = (option: SelectOption<T>) => {
     if (option.disabled) return;
     setValue(option.value);
-    onSelectionChange?.(option.value);
     close();
   };
 
