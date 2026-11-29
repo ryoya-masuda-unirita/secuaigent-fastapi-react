@@ -203,7 +203,7 @@ async def get_additional_learning_operation(
     state = await IndexService.find_learning_operation_state(
         operation_id, index_id, x_tenant_id, current_user, feedback_id, room_id, session
     )
-    return FeedbackLearningOperationStateResponse(state=state)  # type: ignore[arg-type]
+    return FeedbackLearningOperationStateResponse(state=state)
 
 
 @admin_router.post(
@@ -231,4 +231,4 @@ async def close_additional_learning_operation(
         storage,
         session,
     )
-    return FeedbackLearningOperationStateResponse(state=state)  # type: ignore[arg-type]
+    return FeedbackLearningOperationStateResponse(state=state)
