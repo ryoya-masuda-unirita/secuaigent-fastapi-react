@@ -142,6 +142,41 @@ describe('useViewerStore', () => {
       expect(useViewerStore.getState().markdownContent).toBe('ローカル本文:key-1');
     });
 
+    test('目印の資料は、一覧と本文の取得のどちらでもローカルのタイトルに置き換えること', async () => {
+      const assistant = {
+        id: 'a1',
+        type: 'SECURE',
+        endpoints: [{ id: 'e1', type: 'LOCAL_SERVER', destination: 'http://local.test/', apiKey: 'key-1' }],
+      };
+      server.use(
+        http.get(mockPath(API_PATHS.VIEWER.DETAIL_LIST(':roomId')), () =>
+          HttpResponse.json({ data: [{ id: 'l1', title: '__SECURE_LOCAL_TITLE__', assistant }] }),
+        ),
+        http.get(mockPath(API_PATHS.LIBRARY.DETAIL(':libraryId')), () =>
+          HttpResponse.json({ id: 'l1', title: '__SECURE_LOCAL_TITLE__', assistant }),
+        ),
+        http.get('http://local.test/api/libraries/l1/content', () => HttpResponse.json({ data: '本文' })),
+        http.post('http://local.test/api/libraries/titles', () =>
+          HttpResponse.json({ data: [{ libraryId: 'l1', title: 'ローカルのタイトル' }] }),
+        ),
+      );
+
+      await useViewerStore.getState().loadList('r1');
+
+      expect(useViewerStore.getState().viewers[0]).toMatchObject({
+        title: 'ローカルのタイトル',
+        titleStoredLocally: true,
+        titleUnavailable: false,
+      });
+      await expect.poll(() => useViewerStore.getState().markdownContent).toBe('本文');
+      expect(useViewerStore.getState().activeLibrary).toMatchObject({
+        id: 'l1',
+        title: 'ローカルのタイトル',
+        titleStoredLocally: true,
+        assistant,
+      });
+    });
+
     test('updateLibraryTitle は一覧と選択中の資料のタイトルを更新すること', async () => {
       mockList(FIXTURE_LIST);
       await useViewerStore.getState().loadList('r1', { autoSelect: false });

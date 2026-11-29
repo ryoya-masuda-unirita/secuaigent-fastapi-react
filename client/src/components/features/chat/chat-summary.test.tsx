@@ -48,6 +48,18 @@ describe('ChatSummary', () => {
       expect(screen.getByRole('heading', { name: '本文' })).toBeInTheDocument();
     });
 
+    test('タイトルを取得できない資料は「タイトルを取得できません」と出すこと', () => {
+      setLoadedState({
+        activeLibrary: { id: 'l2', title: '', titleStoredLocally: true, titleUnavailable: true },
+      });
+
+      renderSummary();
+
+      expect(screen.getByRole('button', { name: 'CHAT.VIEWER.CHANGE_DOC' })).toHaveTextContent(
+        'COMMON.LIBRARY_TITLE_UNAVAILABLE',
+      );
+    });
+
     test('一覧が空なら「ライブラリがありません」を出し、ビューワーを自動で閉じること', async () => {
       setLoadedState({ viewers: [], activeLibrary: null });
       const onCollapseChange = vi.fn();
@@ -196,6 +208,48 @@ describe('ChatSummary', () => {
       await waitFor(() =>
         expect(screen.queryByTestId('library-content-name-input')).not.toBeInTheDocument(),
       );
+    });
+
+    test('タイトルがローカルにある資料は、NAW に目印を、ローカルに名前を保存すること', async () => {
+      const local = {
+        id: 'l2',
+        title: 'ローカルの名前',
+        titleStoredLocally: true,
+        titleUnavailable: false,
+        assistant: {
+          id: 'a1',
+          type: 'SECURE',
+          endpoints: [{ id: 'e1', type: 'LOCAL_SERVER', destination: 'http://local.test/', apiKey: 'key-1' }],
+        },
+      };
+      setLoadedState({ activeLibrary: local });
+      let putBody: unknown = null;
+      let localBody: unknown = null;
+      server.use(
+        http.get(mockPath(API_PATHS.GROUPS.LIST), () => HttpResponse.json([])),
+        http.get(mockPath(API_PATHS.LIBRARIES.TAGS), () => HttpResponse.json({ tags: [] })),
+        http.put(mockPath(API_PATHS.LIBRARIES.UPDATE(':libraryId')), async ({ request }) => {
+          putBody = await request.json();
+          return HttpResponse.json({ data: { id: 'l2' } });
+        }),
+        http.put('http://local.test/api/libraries/l2/title', async ({ request }) => {
+          localBody = await request.json();
+          return new HttpResponse(null, { status: 204 });
+        }),
+      );
+      const onSaveLibrary = vi.fn();
+      renderSummary({ onSaveLibrary });
+      const user = userEvent.setup();
+
+      await user.click(screen.getByTestId('library-summary-more-button'));
+      await user.click(screen.getByTestId('library-save-button'));
+      const nameInput = await screen.findByTestId('library-content-name-input');
+      await user.type(nameInput, '改');
+      await user.click(screen.getByRole('button', { name: 'CHAT.VIEWER.SAVE_LIBRARY_DIALOG.SAVE' }));
+
+      await waitFor(() => expect(onSaveLibrary).toHaveBeenCalled());
+      expect(putBody).toEqual({ name: '__SECURE_LOCAL_TITLE__', tags: [], groups: [] });
+      expect(localBody).toEqual({ title: 'ローカルの名前改' });
     });
 
     test('名前が空だと保存できないこと', async () => {

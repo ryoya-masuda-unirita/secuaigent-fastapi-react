@@ -308,7 +308,9 @@ export function ChatSummary({
               >
                 <path d={CHECK_PATH} fill="currentColor" />
               </svg>
-              <span className="flex-1 min-w-0 truncate text-[12px] leading-[1.4]">{doc.title}</span>
+              <span className="flex-1 min-w-0 truncate text-[12px] leading-[1.4]">
+                {doc.titleUnavailable ? t('COMMON.LIBRARY_TITLE_UNAVAILABLE') : doc.title}
+              </span>
             </button>
           ))}
         </div>
@@ -390,7 +392,9 @@ export function ChatSummary({
                 }}
               >
                 <span className="text-h2 min-w-0 overflow-hidden text-ellipsis whitespace-nowrap">
-                  {activeDoc.title}
+                  {activeDoc.titleUnavailable
+                    ? t('COMMON.LIBRARY_TITLE_UNAVAILABLE')
+                    : activeDoc.title}
                 </span>
                 <span className="flex justify-center items-center shrink-0 text-text-lighter">
                   <MatIcon name="keyboard_arrow_down" size={20} className="text-text-medium!" />
@@ -453,7 +457,7 @@ export function ChatSummary({
 
       {isSaveDialogOpen && (
         <ChatSaveLibraryDialog
-          libraryId={activeDoc.id}
+          library={activeDoc}
           initialName={activeDoc.title}
           onSaved={(name) => {
             useViewerStore.getState().updateLibraryTitle(activeDoc.id, name);

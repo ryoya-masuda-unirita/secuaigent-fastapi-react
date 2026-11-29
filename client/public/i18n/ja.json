@@ -2,6 +2,7 @@
   "COMMON": {
     "PAGE_SIZE_LABEL": "表示数",
     "NO_DATA": "データがありません",
+    "LIBRARY_TITLE_UNAVAILABLE": "タイトルを取得できません",
     "BACK": "戻る",
     "CLEAR": "クリア",
     "CLOSE": "閉じる",
@@ -892,6 +893,7 @@
       },
       "DELETE_FAILED": "ライブラリの削除に失敗しました",
       "UPDATE_FAILED": "ライブラリの編集に失敗しました",
+      "LOAD_ERROR": "ライブラリを取得できませんでした",
       "EDIT_SETTINGS": {
         "TITLE": "コンテンツの設定を編集",
         "NAME_LABEL": "コンテンツの名前",
