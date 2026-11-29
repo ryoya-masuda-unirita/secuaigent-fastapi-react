@@ -68,8 +68,8 @@ async def test_create_library_stub_without_id() -> None:
             await client.create_library_stub("m", "tok", None)
 
 
-async def test_update_library_title() -> None:
-    """PATCH /api/libraries/{id}/title を呼び、テナント未指定ならヘッダーを付けないこと"""
+async def test_mark_library_title_stored_locally() -> None:
+    """PATCH /api/libraries/{id}/title に目印だけを送り、テナント未指定ならヘッダーを付けないこと"""
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -90,12 +90,12 @@ async def test_update_library_title() -> None:
 
     client, http = make_client(handler)
     async with http:
-        await client.update_library_title("lib-1", "タイトル", "tok", None)
+        await client.mark_library_title_stored_locally("lib-1", "tok", None)
     request = requests[0]
     assert request.method == "PATCH"
     assert str(request.url) == "http://naw.test/api/libraries/lib-1/title"
     assert "x-tenant-id" not in request.headers
-    assert json.loads(request.content) == {"title": "タイトル"}
+    assert json.loads(request.content) == {"title": "__SECURE_LOCAL_TITLE__"}
 
 
 async def test_missing_base_url() -> None:
@@ -111,7 +111,7 @@ async def test_missing_access_token() -> None:
     client, http = make_client(lambda _r: httpx.Response(200))
     async with http:
         with pytest.raises(NawApiError, match="accessToken"):
-            await client.update_library_title("lib", "t", " ", None)
+            await client.mark_library_title_stored_locally("lib", " ", None)
 
 
 async def test_http_error() -> None:

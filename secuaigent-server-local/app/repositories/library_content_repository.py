@@ -1,5 +1,6 @@
-from sqlalchemy import delete
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col
 
 from app.models import LibraryContent
 
@@ -39,3 +40,61 @@ async def delete_by_id(session: AsyncSession, library_id: str) -> None:
     await session.execute(
         delete(LibraryContent).where(LibraryContent.library_id == library_id)
     )
+
+
+async def find_by_ids(
+    session: AsyncSession, library_ids: list[str]
+) -> list[LibraryContent]:
+    """ライブラリ ID のリストでライブラリ本文をまとめて取得する。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+    library_ids : list[str]
+        ライブラリ ID のリスト。
+
+    Returns
+    -------
+    list[LibraryContent]
+        見つかったライブラリ本文（ライブラリ ID 昇順）。無い ID は含まない。
+    """
+    if not library_ids:
+        return []
+    result = await session.execute(
+        select(LibraryContent)
+        .where(col(LibraryContent.library_id).in_(library_ids))
+        .order_by(col(LibraryContent.library_id))
+    )
+    return list(result.scalars().all())
+
+
+async def find_library_ids_by_title_containing(
+    session: AsyncSession, keyword: str
+) -> list[str]:
+    """タイトルに検索語が大文字・小文字を区別せずに部分一致するライブラリ ID を返す。
+
+    ``%``・``_`` も文字として扱う（移植元 ``findLibraryIdsByTitleContaining``）。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+    keyword : str
+        検索語。
+
+    Returns
+    -------
+    list[str]
+        一致したライブラリ ID（昇順）。
+    """
+    escaped = (
+        keyword.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    )
+    title = col(LibraryContent.title)
+    result = await session.execute(
+        select(LibraryContent.library_id)
+        .where(func.lower(title).like(f"%{escaped}%", escape="\\"))
+        .order_by(col(LibraryContent.library_id))
+    )
+    return list(result.scalars().all())

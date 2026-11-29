@@ -354,28 +354,25 @@ class FakeNawApiClient:
             raise RuntimeError("NAW のライブラリスタブ作成に失敗しました")
         return self.library_id
 
-    async def update_library_title(
+    async def mark_library_title_stored_locally(
         self,
         library_id: str,
-        title: str,
         access_token: str | None,
         tenant_id: str | None,
     ) -> None:
-        """ライブラリのタイトル更新を記録する。
+        """タイトルがローカルにあることを NAW に伝えた呼び出しを記録する。
 
         Parameters
         ----------
         library_id : str
             ライブラリID。
-        title : str
-            新しいタイトル。
         access_token : str | None
             NAW へのアクセストークン。
         tenant_id : str | None
             テナントID。
         """
         self.calls.append(
-            ("update_library_title", (library_id, title, access_token, tenant_id))
+            ("mark_library_title_stored_locally", (library_id, access_token, tenant_id))
         )
 
 
