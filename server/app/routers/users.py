@@ -176,7 +176,7 @@ async def delete_user(
     session : AsyncSession
         非同期DBセッション。
     """
-    await UserService.delete_user(user_id, x_tenant_id, session)
+    await UserService.delete_user(user_id, x_tenant_id, current_user.login_id, session)
 
 
 # 移植元 UserResponse は @JsonInclude(NON_NULL) のため、null の項目（totalCredits）は返さない。

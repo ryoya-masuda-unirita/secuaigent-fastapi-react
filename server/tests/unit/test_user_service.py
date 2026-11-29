@@ -407,7 +407,9 @@ class TestDeleteUser:
         session.execute = AsyncMock(return_value=mock_user)
         session.commit = AsyncMock()
 
-        await UserService.delete_user(test_user.login_id, test_tenant.id, session)
+        await UserService.delete_user(
+            test_user.login_id, test_tenant.id, "admin", session
+        )
 
         session.delete.assert_called_once_with(test_user)
         session.commit.assert_called_once()
@@ -422,8 +424,20 @@ class TestDeleteUser:
         mock_user.scalars.return_value.first.return_value = None
         session.execute = AsyncMock(return_value=mock_user)
 
-        await UserService.delete_user("nonexistent", test_tenant.id, session)
+        await UserService.delete_user("nonexistent", test_tenant.id, "admin", session)
 
+        session.delete.assert_not_called()
+
+    async def test_rejects_self_deletion(self, test_tenant: Tenant) -> None:
+        """操作者本人を削除しようとすると 409 になり、削除しないこと"""
+        session = AsyncMock()
+
+        with pytest.raises(HTTPException) as exc_info:
+            await UserService.delete_user("admin", test_tenant.id, "admin", session)
+
+        assert exc_info.value.status_code == 409
+        assert exc_info.value.detail == "自分自身は削除できません"
+        session.execute.assert_not_called()
         session.delete.assert_not_called()
 
 
