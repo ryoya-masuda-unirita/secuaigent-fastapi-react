@@ -52,6 +52,8 @@ export function FolderModal({
     queryKey: ['feedback', 'cloud-source', sourceKey],
     enabled: hasCloudFolder,
     gcTime: 0,
+    // 失敗は「確認できない」と表示する。再試行で表示を遅らせない（開き直せば調べ直す）
+    retry: false,
     queryFn: () => isCloudAllowed(checkCloudSource),
   });
 
@@ -65,9 +67,24 @@ export function FolderModal({
       ids: folders
         .filter((folder) => folder.type === 'LOCAL' || allowCloud)
         .map((folder) => folder.id),
-      state: hasCloudFolder && cloudQuery.isLoading ? 'loading' : 'ready',
+      // 照会の通信失敗は、正常に調べてクラウド不可だった場合と区別して案内する（移植元 `observeFolderCandidates`）
+      state: !hasCloudFolder
+        ? 'ready'
+        : cloudQuery.isError
+          ? 'failed'
+          : cloudQuery.isLoading
+            ? 'loading'
+            : 'ready',
     };
-  }, [foldersQuery.data, foldersQuery.isError, folders, hasCloudFolder, cloudQuery.data, cloudQuery.isLoading]);
+  }, [
+    foldersQuery.data,
+    foldersQuery.isError,
+    folders,
+    hasCloudFolder,
+    cloudQuery.data,
+    cloudQuery.isError,
+    cloudQuery.isLoading,
+  ]);
 
   const dialog = useFeedbackLearningDialog({
     savedIndexId: initialFolderId,

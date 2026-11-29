@@ -10,6 +10,8 @@ export interface FeedbackItem {
   messageId?: string;
   /** 一覧 API に管理サーバー側の本文があったか（無ければセキュアなど、クラウドへ送らない） */
   hasServerContent?: boolean;
+  /** 回答元のローカル用サーバーの接続情報（本文が管理サーバーに無い行のローカル学習で原文を取る） */
+  localServer?: ExternalServerInfo;
   questionSummary: string;
   answerSummary: string;
   updatedAt?: string;

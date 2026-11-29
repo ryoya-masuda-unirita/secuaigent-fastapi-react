@@ -104,9 +104,11 @@ export async function addIfLocalFolder(
   }
   if (!local) return null;
 
+  // 本文を作れない理由・本文取得の通信失敗は、作る側（各タブ・api-client）が案内している。
+  // 下の catch の共通トーストを重ねないよう、try の外で作る
+  const content = await buildContent();
   let file: FeedbackLearningFile;
   try {
-    const content = await buildContent();
     file = await addFeedbackLearning(
       folder,
       target,
