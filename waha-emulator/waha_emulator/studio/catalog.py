@@ -1,5 +1,7 @@
 """ノードのプロパティ名の候補（画面が、入れられる名前を選ばせるために使う）。"""
 
+import os
+from collections.abc import Mapping
 from typing import Any
 
 from generative_ai_adapter.constants import PropertyIds
@@ -10,6 +12,231 @@ from waha_emulator.workflow_config import (
     RESERVED_PROPERTIES,
     RETRIEVAL_RESERVED_PROPERTIES,
 )
+
+# 画面の「環境変数から選ぶ」に出す名前の末尾。接続の設定に使いそうなものだけに絞る
+# （エミュレーターの内部の設定（WAHA_* の URL など）まで並べないため）
+ENV_VAR_SUFFIXES = (
+    "_API_KEY",
+    "_KEY",
+    "_TOKEN",
+    "_SECRET",
+    "_PASSWORD",
+    "_ENDPOINT",
+    "_DEPLOYMENT",
+)
+
+# Echo は外部に送らないため、URL・キー・モデル名は決まったダミーを隠して入れる
+_ECHO_FIXED = {"URL": "http://echo.invalid", "API_KEY": "echo", "MODEL_NAME": "echo"}
+
+
+def _field(
+    name: str,
+    label: str,
+    *,
+    default: str = "",
+    placeholder: str = "",
+) -> dict[str, Any]:
+    """VENDOR ごとに出す欄の定義を作る。
+
+    Parameters
+    ----------
+    name : str
+        プロパティの名前。
+    label : str
+        画面に出す名前。
+    default : str
+        VENDOR を選んだときに入れる値。
+    placeholder : str
+        入力の例。
+
+    Returns
+    -------
+    dict[str, Any]
+        `{"name", "label", "default", "placeholder", "secret"}`。
+    """
+    return {
+        "name": name,
+        "label": label,
+        "default": default,
+        "placeholder": placeholder,
+        "secret": is_secret_name(name),
+    }
+
+
+def _vendor(
+    name: str,
+    label: str,
+    fields: list[dict[str, Any]],
+    fixed: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """VENDOR の候補 1 つを作る。
+
+    Parameters
+    ----------
+    name : str
+        VENDOR に書く名前（アダプターが受け付ける名前）。
+    label : str
+        画面に出す名前。
+    fields : list[dict[str, Any]]
+        この VENDOR で出す欄。
+    fixed : Mapping[str, str] | None
+        欄を出さずに入れる値。
+
+    Returns
+    -------
+    dict[str, Any]
+        `{"name", "label", "fields", "fixed"}`。
+    """
+    return {"name": name, "label": label, "fields": fields, "fixed": dict(fixed or {})}
+
+
+def _llm_fields(url: str, model: str, key_env: str) -> list[dict[str, Any]]:
+    """生成AI・埋め込みで共通の 3 つの欄（URL・API キー・モデル名）を作る。
+
+    Parameters
+    ----------
+    url : str
+        URL の既定値。
+    model : str
+        モデル名の既定値（空なら入力の例だけ）。
+    key_env : str
+        API キーの既定の環境変数の名前。
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        URL・API_KEY・MODEL_NAME の欄。
+    """
+    return [
+        _field("URL", "URL", default=url, placeholder="https://..."),
+        _field("API_KEY", "API キー", default=f"${{{key_env}}}"),
+        _field(
+            "MODEL_NAME", "モデル名", default=model, placeholder="モデル名・デプロイ名"
+        ),
+    ]
+
+
+def _generative_vendors() -> list[dict[str, Any]]:
+    """生成AI ノードの VENDOR の候補を返す。
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        OpenAI・AzureOpenAI・Anthropic・GoogleAIStudio・Bedrock・Echo。
+    """
+    return [
+        _vendor(
+            "OpenAI",
+            "OpenAI",
+            _llm_fields("https://api.openai.com/v1", "gpt-4.1-mini", "OPENAI_API_KEY"),
+        ),
+        _vendor(
+            "AzureOpenAI",
+            "Azure OpenAI",
+            _llm_fields(
+                "${AZURE_OPENAI_ENDPOINT}",
+                "${AZURE_OPENAI_DEPLOYMENT}",
+                "AZURE_OPENAI_API_KEY",
+            ),
+        ),
+        _vendor(
+            "Anthropic",
+            "Anthropic",
+            _llm_fields(
+                "https://api.anthropic.com", "claude-haiku-4-5", "ANTHROPIC_API_KEY"
+            ),
+        ),
+        _vendor(
+            "GoogleAIStudio",
+            "Google AI Studio（Gemini）",
+            _llm_fields(
+                "https://generativelanguage.googleapis.com",
+                "gemini-2.5-flash",
+                "GOOGLE_API_KEY",
+            ),
+        ),
+        _vendor(
+            "Bedrock",
+            "AWS Bedrock（Claude）",
+            _llm_fields(
+                "https://bedrock-mantle.ap-northeast-1.api.aws/anthropic",
+                "anthropic.claude-haiku-4-5",
+                "BEDROCK_API_KEY",
+            ),
+        ),
+        _vendor("Echo", "Echo（確認用。質問をそのまま返す）", [], _ECHO_FIXED),
+    ]
+
+
+def _embedding_vendors() -> list[dict[str, Any]]:
+    """検索ノードの埋め込み（VENDOR）の候補を返す。
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        OpenAI・AzureOpenAI・SecuAiGent・Echo。
+    """
+    return [
+        _vendor(
+            "OpenAI",
+            "OpenAI",
+            _llm_fields(
+                "https://api.openai.com/v1", "text-embedding-3-small", "OPENAI_API_KEY"
+            ),
+        ),
+        _vendor(
+            "AzureOpenAI",
+            "Azure OpenAI",
+            _llm_fields(
+                "${AZURE_OPENAI_ENDPOINT}",
+                "${AZURE_OPENAI_EMBEDDING_DEPLOYMENT}",
+                "AZURE_OPENAI_API_KEY",
+            ),
+        ),
+        _vendor(
+            "SecuAiGent",
+            "SecuAiGent",
+            [
+                *_llm_fields("https://...", "", "SECUAIGENT_API_KEY"),
+                _field("TENANT_ID", "テナント ID"),
+            ],
+        ),
+        _vendor("Echo", "Echo（確認用。キー不要）", [], _ECHO_FIXED),
+    ]
+
+
+def _vector_db_vendors() -> list[dict[str, Any]]:
+    """検索ノードのベクトル DB（VDB_VENDOR）の候補を返す。
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        `PostgreSQL(PGVector)`・`Azure AI Search`。
+    """
+    return [
+        _vendor(
+            "PostgreSQL(PGVector)",
+            "PostgreSQL（pgvector）",
+            [
+                _field("VDB_URL", "ホスト:ポート", placeholder="db:5432"),
+                _field("VDB_USER_NAME", "ユーザー名"),
+                _field("VDB_PASSWORD", "パスワード"),
+                _field("VDB_DATABASE_NAME", "データベース名"),
+                _field("VDB_TABLE_NAME", "テーブル名", default="vectors"),
+            ],
+        ),
+        _vendor(
+            "Azure AI Search",
+            "Azure AI Search",
+            [
+                _field(
+                    "VDB_URL", "URL", placeholder="https://<name>.search.windows.net"
+                ),
+                _field("VDB_API_KEY", "API キー", default="${AZURE_SEARCH_API_KEY}"),
+                _field("VDB_INDEX_NAME", "インデックス名"),
+            ],
+        ),
+    ]
 
 
 def _entries(names: dict[str, int], reserved: frozenset[str]) -> list[dict[str, Any]]:
@@ -36,17 +263,45 @@ def _entries(names: dict[str, int], reserved: frozenset[str]) -> list[dict[str, 
     ]
 
 
-def property_catalog() -> dict[str, list[dict[str, Any]]]:
-    """生成AI・検索のノードに書けるプロパティ名の候補を返す。
+def env_var_names(environ: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
+    """接続の設定に使えそうな環境変数の名前と、値があるかを返す（値そのものは返さない）。
+
+    Parameters
+    ----------
+    environ : Mapping[str, str] | None
+        調べる環境変数。None ならこのプロセスの環境変数。
 
     Returns
     -------
-    dict[str, list[dict[str, Any]]]
-        `generativeAi`（生成AI ノード）と `retrieval`（検索ノード）の候補。
+    list[dict[str, Any]]
+        名前順の `{"name": 名前, "set": 値が空でないか}`。
+    """
+    source = os.environ if environ is None else environ
+    return [
+        {"name": name, "set": bool(source[name])}
+        for name in sorted(source)
+        if name.upper().endswith(ENV_VAR_SUFFIXES)
+    ]
+
+
+def property_catalog() -> dict[str, Any]:
+    """生成AI・検索のノードに書けるプロパティ名・VENDOR・環境変数の候補を返す。
+
+    Returns
+    -------
+    dict[str, Any]
+        `generativeAi`・`retrieval`（プロパティ名）、`vendors`（VENDOR ごとの欄）、
+        `envVars`（環境変数の名前）。
     """
     return {
         "generativeAi": _entries(PropertyIds.by_name(), RESERVED_PROPERTIES),
         "retrieval": _entries(
             RetrievalPropertyIds.by_name(), RETRIEVAL_RESERVED_PROPERTIES
         ),
+        "vendors": {
+            "generativeAi": _generative_vendors(),
+            "embedding": _embedding_vendors(),
+            "vectorDb": _vector_db_vendors(),
+        },
+        "envVars": env_var_names(),
     }
