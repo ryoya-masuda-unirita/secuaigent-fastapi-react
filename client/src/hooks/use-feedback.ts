@@ -58,7 +58,12 @@ export interface LearningFolder {
   name: string;
   description: string;
   category: string;
+  /** フォルダの種別（`LOCAL` ならローカル。それ以外はクラウド） */
+  type: string;
 }
+
+/** 学習する本文を作る送信先 */
+export type LearningDestination = 'LOCAL' | 'CLOUD';
 
 /** 回答精度タブの一覧（移植元 `accuracyQuery`）。タブを開くたびに読み直す */
 export function useFeedbackMessages(params: FeedbackMessageQueryParams) {
@@ -124,9 +129,10 @@ export function useLearningFolders() {
     queryFn: async (): Promise<LearningFolder[]> => {
       // 全ページを順に取る（既定の 20 件だけでは、21 件目以降のフォルダを追加学習先に選べない）
       const items = await fetchAllPages(async (page, size) => {
-        const res = await apiClient.get<
-          { id: string; name: string }[] | { content: { id: string; name: string }[] }
-        >(API_PATHS.INDEXES.LIST, { params: { page, size } });
+        const res = await apiClient.get<IndexListItem[] | { content: IndexListItem[] }>(
+          API_PATHS.INDEXES.LIST,
+          { params: { page, size } },
+        );
         const content = Array.isArray(res) ? res : (res?.content ?? []);
         return { items: content, total: totalElementsOf(res, content.length) };
       });
@@ -135,16 +141,27 @@ export function useLearningFolders() {
         name: item.name,
         description: '',
         category: '',
+        type: item.type,
       }));
     },
   });
+}
+
+interface IndexListItem {
+  id: string;
+  name: string;
+  type: string;
 }
 
 export interface AddAdditionalLearningVariables {
   indexId: string;
   /** 回答精度タブは `feedbackId`、満足度タブは `roomId` を送る（混ぜない） */
   target: AdditionalLearningTarget;
-  content: File;
+  /**
+   * 学習する本文を作る。送信先が決まってから呼ぶ（クラウドへは通常の回答と確かめた原文だけを送るため）。
+   * 送れなければ例外を投げ、登録リクエストを送らない
+   */
+  buildContent: (destination: LearningDestination) => Promise<File>;
 }
 
 /**
@@ -154,9 +171,11 @@ export interface AddAdditionalLearningVariables {
 export function useAddAdditionalLearning() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ indexId, target, content }: AddAdditionalLearningVariables) => {
+    mutationFn: async ({ indexId, target, buildContent }: AddAdditionalLearningVariables) => {
       // ローカルの学習先フォルダはローカル用サーバーへ送る（クラウドは断るため）
-      if (await addIfLocalFolder(indexId, target, content)) return;
+      if (await addIfLocalFolder(indexId, target, () => buildContent('LOCAL'))) return;
+      // 初回・再送のどちらもここを通るため、クラウドへ渡す直前の出所の確認は buildContent('CLOUD') に置く
+      const content = await buildContent('CLOUD');
       const body = new FormData();
       if ('feedbackId' in target) body.append('feedbackId', target.feedbackId);
       else body.append('roomId', target.roomId);

@@ -68,7 +68,10 @@ function mockFolder({ type = 'LOCAL', endpointId = 'e1', endpoint }: FolderOverr
       return HttpResponse.json(endpoint ?? { endpoint: LOCAL_ENDPOINT, apiKey: API_KEY });
     }),
     http.post(LOCAL_URL, async ({ request }) => {
-      localRequests.push({ headers: request.headers, fields: await readFields(request) });
+      localRequests.push({
+        headers: request.headers,
+        fields: await readFields(request),
+      });
       return new HttpResponse(null, { status: 204 });
     }),
     http.post(mockPath(API_PATHS.INDEXES.ADDITIONAL_LEARNING(':id')), () => {
@@ -95,12 +98,14 @@ afterEach(() => {
   useToastStore.getState().clear();
 });
 
+const BUILD_CONTENT = () => Promise.resolve(CONTENT);
+
 describe('addIfLocalFolder', () => {
   test('sends the feedback to the local server only with feedbackId when the folder is LOCAL', async () => {
     /** ローカルのフォルダなら、ローカル用サーバーへ feedbackId だけを（roomId なしで）送り、true を返す */
     mockFolder();
 
-    const handled = await addIfLocalFolder('i1', { feedbackId: 'fb1' }, CONTENT);
+    const handled = await addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT);
 
     expect(handled).toBe(true);
     expect(localRequests).toHaveLength(1);
@@ -119,7 +124,7 @@ describe('addIfLocalFolder', () => {
     /** 満足度タブの対象は roomId だけを（feedbackId なしで）送る */
     mockFolder();
 
-    await addIfLocalFolder('i1', { roomId: 'room1' }, CONTENT);
+    await addIfLocalFolder('i1', { roomId: 'room1' }, BUILD_CONTENT);
 
     const [received] = localRequests;
     expect(received.fields.get('roomId')).toBe('room1');
@@ -130,7 +135,7 @@ describe('addIfLocalFolder', () => {
     /** ローカル以外のフォルダは何も送らず false を返す（呼び出し側がクラウドへ送る） */
     mockFolder({ type: 'SAAS_GLOBAL', endpointId: null });
 
-    const handled = await addIfLocalFolder('i1', { feedbackId: 'fb1' }, CONTENT);
+    const handled = await addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT);
 
     expect(handled).toBe(false);
     expect(localRequests).toHaveLength(0);
@@ -141,8 +146,8 @@ describe('addIfLocalFolder', () => {
     /** フォルダの種類も接続先も持たず都度取る（接続先を変えた直後に古い値を使わないため） */
     mockFolder();
 
-    await addIfLocalFolder('i1', { feedbackId: 'fb1' }, CONTENT);
-    await addIfLocalFolder('i1', { feedbackId: 'fb2' }, CONTENT);
+    await addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT);
+    await addIfLocalFolder('i1', { feedbackId: 'fb2' }, BUILD_CONTENT);
 
     expect(detailLookups).toBe(2);
     expect(endpointLookups).toBe(2);
@@ -154,7 +159,7 @@ describe('addIfLocalFolder', () => {
     mockFolder();
     setAuthUser(null);
 
-    await expect(addIfLocalFolder('i1', { feedbackId: 'fb1' }, CONTENT)).rejects.toThrow();
+    await expect(addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT)).rejects.toThrow();
 
     expect(localRequests).toHaveLength(0);
     expect(cloudRequests).toBe(0);
@@ -165,7 +170,7 @@ describe('addIfLocalFolder', () => {
     /** 接続先が登録されていないときは、クラウドにもローカル用サーバーにも送らず失敗させ、エラーを表示する */
     mockFolder({ endpointId: null });
 
-    await expect(addIfLocalFolder('i1', { feedbackId: 'fb1' }, CONTENT)).rejects.toThrow();
+    await expect(addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT)).rejects.toThrow();
 
     expect(localRequests).toHaveLength(0);
     expect(cloudRequests).toBe(0);
@@ -176,7 +181,7 @@ describe('addIfLocalFolder', () => {
     /** 接続先の API キーが空のときも、送らず失敗させ、エラーを表示する */
     mockFolder({ endpoint: { endpoint: LOCAL_ENDPOINT } });
 
-    await expect(addIfLocalFolder('i1', { feedbackId: 'fb1' }, CONTENT)).rejects.toThrow();
+    await expect(addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT)).rejects.toThrow();
 
     expect(localRequests).toHaveLength(0);
     expect(useToastStore.getState().toasts).toHaveLength(1);
@@ -187,7 +192,9 @@ describe('addIfLocalFolder', () => {
     mockFolder();
     server.use(http.post(LOCAL_URL, () => HttpResponse.json({ message: 'ng' }, { status: 500 })));
 
-    await expect(addIfLocalFolder('i1', { feedbackId: 'fb1' }, CONTENT)).rejects.toMatchObject({
+    await expect(
+      addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT),
+    ).rejects.toMatchObject({
       status: 500,
     });
 

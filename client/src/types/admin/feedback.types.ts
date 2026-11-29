@@ -6,6 +6,10 @@ export interface FeedbackItem {
   assistantName: string;
   learningFolder: string;
   indexId?: string;
+  /** 評価した回答のメッセージ ID（クラウドへ送る原文の照会に使う） */
+  messageId?: string;
+  /** 一覧 API に管理サーバー側の本文があったか（無ければセキュアなど、クラウドへ送らない） */
+  hasServerContent?: boolean;
   questionSummary: string;
   answerSummary: string;
   updatedAt?: string;

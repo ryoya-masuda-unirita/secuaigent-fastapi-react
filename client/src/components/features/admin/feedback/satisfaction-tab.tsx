@@ -29,6 +29,11 @@ import {
   toRoomFeedbackRating,
   toSatisfactionValue,
 } from './feedback-format';
+import {
+  CloudSourceError,
+  cloudSourceErrorKey,
+  fetchRoomCloudContents,
+} from './feedback-learning-source';
 import { FolderModal } from './folder-modal';
 import { fetchRoomContents, RoomLearningError } from './room-learning-contents';
 
@@ -130,12 +135,20 @@ export function SatisfactionTab() {
     if (!learningItem?.roomId) return;
     setIsFetchingContents(true);
     try {
-      // ルームのやり取り（画面に表示中の版）の本文を取ってから送る
-      const contents = await fetchRoomContents(learningItem.roomId);
+      const item = learningItem;
+      const roomId = learningItem.roomId;
       await addMutation.mutateAsync({
         indexId: folderId,
-        target: { roomId: learningItem.roomId },
-        content: buildSatisfactionAdditionalLearningContent(learningItem, contents),
+        target: { roomId },
+        // ルームのやり取り（画面に表示中の版）の本文を、送信先が決まってから取る。
+        // クラウドへは管理サーバーの原文と一対一で対応する通常の回答だけを送る（NAW-1462）
+        buildContent: async (destination) => {
+          const contents =
+            destination === 'LOCAL'
+              ? await fetchRoomContents(roomId)
+              : await fetchRoomCloudContents(roomId);
+          return buildSatisfactionAdditionalLearningContent(item, contents);
+        },
       });
       setLearningItem(null);
     } catch (error) {
@@ -149,6 +162,8 @@ export function SatisfactionTab() {
               : 'FEEDBACK.ADD_LEARNING_CONTENT_MISSING',
           ),
         );
+      } else if (error instanceof CloudSourceError) {
+        toast.error(t(cloudSourceErrorKey(error)));
       }
     } finally {
       setIsFetchingContents(false);
@@ -374,6 +389,14 @@ export function SatisfactionTab() {
           onClose={() => {
             if (!isAddingLearning) setLearningItem(null);
           }}
+          sourceKey={`satisfaction:${learningItem.id}`}
+          checkCloudSource={() =>
+            learningItem.roomId
+              ? fetchRoomCloudContents(learningItem.roomId)
+              : Promise.reject(
+                  new CloudSourceError('unconfirmed', 'ルームが無いため確認できません'),
+                )
+          }
         />
       )}
     </>

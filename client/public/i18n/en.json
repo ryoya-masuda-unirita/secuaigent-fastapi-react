@@ -1237,6 +1237,7 @@
     "SORT_ORDER": "Sort",
     "ADD_LEARNING": "Additional Learning",
     "ADD_LEARNING_CONTENT_MISSING": "This chat contains messages whose content cannot be retrieved (such as failed messages or messages from a deleted assistant), so it cannot be added to learning.",
+    "ADD_LEARNING_CLOUD_SOURCE_UNCONFIRMED": "We couldn't verify that all answers came from a standard assistant, so they can't be added to a cloud learning folder.",
     "ADD_LEARNING_ROOM_EMPTY": "This chat has no messages, so it cannot be added to learning.",
     "NO_RESPONSE": "No Response",
     "RESPONDED": "Responded",

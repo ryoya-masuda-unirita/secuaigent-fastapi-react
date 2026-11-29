@@ -16,15 +16,17 @@ import type { AdditionalLearningTarget } from '@/types/training-data.types';
  * 学習先がローカルのフォルダなら、ローカル用サーバーで追加学習する。
  * フォルダの種類は持たず都度取る（接続先を変えた直後に古い値を使わないため）。
  *
+ * @param buildContent ローカルと決まってから学習する本文を作る
  * @returns ローカルのフォルダだったか（false ならクラウドへ送る）
  */
 export async function addIfLocalFolder(
   indexId: string,
   target: AdditionalLearningTarget,
-  content: File,
+  buildContent: () => Promise<File>,
 ): Promise<boolean> {
   const folder = await fetchTrainingFolder(indexId);
   if (folder.type !== 'LOCAL') return false;
+  const content = await buildContent();
 
   // ユーザー ID はクラウドの取得を待った後の最新の値を読む
   const userId = useAuthStore.getState().user?.id;
