@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react';
-import './chat-message-list.css';
-import { useMessagesStore, useVersionInfoByMessageId } from '@/store/messages-store';
-import type { Message } from '@/types/chat/message.type';
-import { ChatMessageItem, type RatingDirection } from './chat-message-item';
-import { ChatMessageLogo } from './chat-message-logo';
+import { useEffect, useRef } from "react";
+import "./chat-message-list.css";
+import {
+  useMessagesStore,
+  useVersionInfoByMessageId,
+} from "@/store/messages-store";
+import type { Message } from "@/types/chat/message.type";
+import { ChatMessageItem, type RatingDirection } from "./chat-message-item";
+import { ChatMessageLogo } from "./chat-message-logo";
 
 interface ChatMessageListProps {
   messages: Message[];
@@ -18,13 +21,45 @@ interface ChatMessageListProps {
   onEditSubmit?: (data: { messageId: string; newText: string }) => void;
 }
 
-/** 移植元 `<app-chat-message-list>`。メッセージの一覧。更新のたびに末尾までスクロールする */
+/**
+ * 最下部へスクロールするかを決めるキーを作る。
+ *
+ * Parameters
+ * ----------
+ * messages : Message[]
+ *     表示中のメッセージ一覧
+ * isLoading : boolean
+ *     履歴の読み込み中か
+ *
+ * Returns
+ * -------
+ * string
+ *     件数・末尾の ID・状態・回答と推論の長さ・読み込み中かをつないだ文字列
+ */
+function buildScrollKey(messages: Message[], isLoading: boolean): string {
+  const last = messages[messages.length - 1] as Message | undefined;
+  const reasoningLength =
+    last?.reasoning?.sections.reduce(
+      (sum, s) => sum + s.summary.length + s.detail.length,
+      0,
+    ) ?? 0;
+  return [
+    messages.length,
+    last?.id,
+    last?.status,
+    last?.answer.length,
+    reasoningLength,
+    isLoading,
+  ].join("|");
+}
+
+/** 移植元 `<app-chat-message-list>`。メッセージの一覧。末尾が変わったときだけ末尾までスクロールする */
 export function ChatMessageList({
   messages,
   isLoading = false,
   isReadOnly = false,
   isNewChat = false,
-  assistantDescription = '',
+  assistantDescription = "",
   onCopy,
   onRegenerate,
   onDelete,
@@ -34,6 +69,9 @@ export function ChatMessageList({
   const versionInfoByMessageId = useVersionInfoByMessageId();
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
+  // 評価などで配列だけが作り直されたときに最下部へ飛ばないよう、末尾の変化（追加・回答と推論の伸び・状態・生成中か）だけを見る（NAW-1459）
+  const scrollKey = buildScrollKey(messages, isLoading);
+
   useEffect(() => {
     // 描画が終わってから末尾へ移す（移植元は setTimeout 0）
     const timer = setTimeout(() => {
@@ -41,10 +79,15 @@ export function ChatMessageList({
       if (el) el.scrollTop = el.scrollHeight;
     }, 0);
     return () => clearTimeout(timer);
-  }, [messages, isLoading]);
+  }, [scrollKey]);
 
   if (messages.length === 0 && !isLoading) {
-    return <ChatMessageLogo isNewChat={isNewChat} assistantDescription={assistantDescription} />;
+    return (
+      <ChatMessageLogo
+        isNewChat={isNewChat}
+        assistantDescription={assistantDescription}
+      />
+    );
   }
 
   return (
@@ -63,12 +106,20 @@ export function ChatMessageList({
               onRegenerate={onRegenerate}
               onDelete={onDelete}
               onRate={onRate}
-              onEditSend={(newText) => onEditSubmit?.({ messageId: key, newText })}
+              onEditSend={(newText) =>
+                onEditSubmit?.({ messageId: key, newText })
+              }
               onPrevVersion={() => {
-                if (versionInfo) useMessagesStore.getState().switchVersion(versionInfo.groupKey, 'prev');
+                if (versionInfo)
+                  useMessagesStore
+                    .getState()
+                    .switchVersion(versionInfo.groupKey, "prev");
               }}
               onNextVersion={() => {
-                if (versionInfo) useMessagesStore.getState().switchVersion(versionInfo.groupKey, 'next');
+                if (versionInfo)
+                  useMessagesStore
+                    .getState()
+                    .switchVersion(versionInfo.groupKey, "next");
               }}
             />
           );
