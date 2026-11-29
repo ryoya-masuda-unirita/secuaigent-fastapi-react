@@ -2,18 +2,10 @@ import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
-import { MASK, type PropertyCatalog } from '../api/types';
-import { CONNECTION_PRESETS, newGraph, toFlow, type FlowNode, type TemplateId } from '../editor/model';
+import { MASK } from '../api/types';
+import { newGraph, toFlow, type FlowNode, type TemplateId } from '../editor/model';
+import { CATALOG } from '../test/catalog';
 import { PropertyPanel } from './PropertyPanel';
-
-const CATALOG: PropertyCatalog = {
-  generativeAi: [
-    { name: 'API_KEY', secret: true },
-    { name: 'MODEL_NAME', secret: false },
-    { name: 'TEMPERATURE', secret: false },
-  ],
-  retrieval: [{ name: 'VDB_TABLE_NAME', secret: false }],
-};
 
 function setup(
   nodeId: string | null,
@@ -24,6 +16,7 @@ function setup(
   if (node) options.mutate?.(node);
   const onLabelChange = vi.fn();
   const onConfigChange = vi.fn();
+  const onDelete = vi.fn();
   render(
     <PropertyPanel
       node={node}
@@ -32,9 +25,10 @@ function setup(
       catalog={CATALOG}
       onLabelChange={onLabelChange}
       onConfigChange={onConfigChange}
+      onDelete={onDelete}
     />,
   );
-  return { onLabelChange, onConfigChange };
+  return { onLabelChange, onConfigChange, onDelete };
 }
 
 describe('PropertyPanel', () => {
@@ -72,7 +66,9 @@ describe('PropertyPanel', () => {
 
     const select = screen.getByLabelText('入力にする文章');
     expect(select).toHaveValue('');
-    expect(within(select).getByRole('option', { name: /線でつながった前のノード（開始）の出力/ })).toBeInTheDocument();
+    expect(
+      within(select).getByRole('option', { name: /線でつながった前のノード（開始）の出力/ }),
+    ).toBeInTheDocument();
     expect(within(select).getByRole('option', { name: '開始の質問' })).toBeInTheDocument();
   });
 
@@ -81,10 +77,14 @@ describe('PropertyPanel', () => {
       mutate: (n) => (n.data.config.instruction = '一言で答えてください'),
     });
 
-    expect(screen.getByLabelText('送る内容')).toHaveTextContent('一言で答えてください （開始の質問）');
+    expect(screen.getByLabelText('送る内容')).toHaveTextContent(
+      '一言で答えてください （開始の質問）',
+    );
     await userEvent.type(screen.getByLabelText('指示'), '!');
 
-    expect(onConfigChange).toHaveBeenLastCalledWith('answer', { instruction: '一言で答えてください!' });
+    expect(onConfigChange).toHaveBeenLastCalledWith('answer', {
+      instruction: '一言で答えてください!',
+    });
   });
 
   it('生成AI: 入力が開始の質問なら「元の質問も渡す」は押せない', () => {
@@ -128,23 +128,85 @@ describe('PropertyPanel', () => {
     expect(onConfigChange).toHaveBeenLastCalledWith('judge', { source: null });
   });
 
-  it('生成AI: 接続先のひな形を選ぶと、接続の設定をまとめて埋める', async () => {
+  it('生成AI: 接続先の VENDOR を選ぶと、その VENDOR の既定値で接続を埋める', async () => {
     const { onConfigChange } = setup('answer');
 
-    expect(screen.getByLabelText('接続先のひな形')).toHaveValue('echo');
-    await userEvent.selectOptions(screen.getByLabelText('接続先のひな形'), 'bedrock');
+    expect(screen.getByLabelText('VENDOR')).toHaveValue('Echo');
+    await userEvent.selectOptions(screen.getByLabelText('VENDOR'), 'Bedrock');
 
-    const bedrock = CONNECTION_PRESETS.find((p) => p.id === 'bedrock');
-    expect(onConfigChange).toHaveBeenLastCalledWith('answer', { properties: bedrock?.properties });
+    expect(onConfigChange).toHaveBeenLastCalledWith('answer', {
+      properties: {
+        VENDOR: 'Bedrock',
+        URL: 'https://bedrock.example/anthropic',
+        API_KEY: '${BEDROCK_API_KEY}',
+        MODEL_NAME: 'anthropic.claude-haiku-4-5',
+      },
+    });
   });
 
-  it('生成AI: 伏せた秘密の値は「保存済みの値を使います」と出す', () => {
+  it('生成AI: 接続先の欄は、詳細設定には出さない', () => {
     setup('answer', {
-      mutate: (n) => (n.data.config.properties = { API_KEY: MASK }),
+      mutate: (n) => (n.data.config.properties = { VENDOR: 'Echo', URL: 'x', TEMPERATURE: '0.2' }),
     });
 
-    expect(screen.getByText('保存済みの値を使います')).toBeInTheDocument();
-    expect(screen.getByLabelText('接続先のひな形')).toHaveValue('');
+    const advanced = within(screen.getByRole('region', { name: '詳細設定' }));
+    expect(advanced.getByLabelText('TEMPERATUREの値')).toHaveValue('0.2');
+    expect(advanced.queryByLabelText('URLの値')).not.toBeInTheDocument();
+  });
+
+  it('生成AI: 候補にない VENDOR は、詳細設定で URL などを直せる', () => {
+    setup('answer', {
+      mutate: (n) => (n.data.config.properties = { VENDOR: 'VertexAI', URL: 'https://v' }),
+    });
+
+    const advanced = within(screen.getByRole('region', { name: '詳細設定' }));
+    expect(advanced.getByLabelText('URLの値')).toHaveValue('https://v');
+    expect(advanced.getByLabelText('VENDORの値')).toHaveValue('VertexAI');
+  });
+
+  it('生成AI: ID で書いた VENDOR も、候補の欄で編集できる', () => {
+    setup('answer', {
+      mutate: (n) =>
+        (n.data.config.properties = {
+          VENDOR: '97',
+          URL: 'https://b',
+          API_KEY: '${X}',
+          MODEL_NAME: 'm',
+        }),
+    });
+
+    expect(screen.getByLabelText('VENDOR')).toHaveValue('Bedrock');
+    expect(screen.getByLabelText('URL')).toHaveValue('https://b');
+  });
+
+  it('生成AI: 伏せた API キーは「設定済み」と出す', () => {
+    setup('answer', {
+      mutate: (n) =>
+        (n.data.config.properties = {
+          VENDOR: 'Bedrock',
+          URL: 'https://x',
+          API_KEY: MASK,
+          MODEL_NAME: 'm',
+        }),
+    });
+
+    expect(screen.getByText('設定済み（保存済みの値を使います）')).toBeInTheDocument();
+  });
+
+  it('開始ノードは削除できず、理由を出す。ほかのノードは削除ボタンで通知する', async () => {
+    setup('start');
+    expect(
+      screen.getAllByLabelText('開始ノードは 1 つ必要なため、消せません').length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: 'このノードを削除' })).not.toBeInTheDocument();
+  });
+
+  it('削除ボタンで、ノードの削除を通知する', async () => {
+    const { onDelete } = setup('answer');
+
+    await userEvent.click(screen.getByRole('button', { name: 'このノードを削除' }));
+
+    expect(onDelete).toHaveBeenCalledWith('answer');
   });
 
   it('条件分岐: 条件と値を変えると通知する。空では値の欄を出さない', async () => {

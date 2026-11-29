@@ -10,6 +10,8 @@ import {
   type NodeConfig,
   type NodeType,
   type Operator,
+  type Position,
+  type VendorSpec,
 } from '../api/types';
 
 /** キャンバスのノードが持つデータ。 */
@@ -31,12 +33,24 @@ export const NODE_LABELS: Record<NodeType, string> = {
 };
 /** 何をするノードかの 1 行の説明（パレット・ホバー・パネルに出す）。 */
 export const NODE_DESCRIPTIONS: Record<NodeType, string> = {
-  start: 'SecuAiGent から来た質問・添付ファイル・会話履歴・textData を受け取り、質問を次に渡す（1 つだけ）',
+  start:
+    'SecuAiGent から来た質問・添付ファイル・会話履歴・textData を受け取り、質問を次に渡す（1 つだけ）',
   llm: '前から来た文章と「指示」を合わせて生成AI に送り、答えを次に渡す',
   retrieval: '前から来た文章で社内文書を検索し、見つけた資料を次に渡す',
   branch: '前から来た文章を条件で調べ、「はい」「いいえ」の線に分ける（文章はそのまま渡す）',
   end: '前から来た文章を、SecuAiGent に返す回答にする（複数置ける）',
 };
+
+/** カードに出す、1 行の説明。 */
+export const NODE_SUMMARIES: Record<NodeType, string> = {
+  start: 'チャットの質問を受け取る',
+  llm: '指示と文章を生成AI に送る',
+  retrieval: '社内文書を検索して資料にする',
+  branch: '条件で「はい」「いいえ」に分ける',
+  end: '回答を SecuAiGent に返す',
+};
+/** 開始ノードを消せない理由。 */
+export const START_UNDELETABLE_REASON = '開始ノードは 1 つ必要なため、消せません';
 
 /** ノードの入力・出力の 1 項目（名前・中身の種類・説明）。 */
 export interface IoItem {
@@ -55,7 +69,8 @@ export const START_OUTPUTS: readonly IoItem[] = [
   {
     name: '添付ファイル',
     kind: 'ファイル',
-    description: 'チャットで添付したファイル（attachmentfile）。生成AI の「添付ファイルを渡す」で使う',
+    description:
+      'チャットで添付したファイル（attachmentfile）。生成AI の「添付ファイルを渡す」で使う',
   },
   {
     name: '会話履歴',
@@ -70,40 +85,29 @@ export const START_OUTPUTS: readonly IoItem[] = [
   },
 ];
 
-/** カードとパネルに出す、種類ごとの入力・出力。 */
-export const NODE_IO: Record<NodeType, { inputs: readonly IoItem[]; outputs: readonly IoItem[] }> = {
-  start: { inputs: [], outputs: START_OUTPUTS },
-  llm: {
-    inputs: [
-      { name: '文章', kind: '文章', description: '線でつながった前のノードの出力（または「入力にする文章」で選んだもの）' },
-      { name: '資料', kind: '資料', description: '線の前に検索があれば、その資料を引用して答える' },
-    ],
-    outputs: [{ name: '答え', kind: '文章', description: '生成AI の答え。線で次のノードに渡る' }],
-  },
-  retrieval: {
-    inputs: [{ name: '文章', kind: '文章', description: 'この文章で検索する' }],
-    outputs: [
-      { name: '資料', kind: '資料', description: '見つかった文書。後ろの生成AI が引用して答える' },
-      { name: '文章', kind: '文章', description: '受け取った文章をそのまま次に渡す' },
-    ],
-  },
-  branch: {
-    inputs: [{ name: '文章', kind: '文章', description: 'この文章を条件で調べる' }],
-    outputs: [
-      { name: 'はい', kind: '文章', description: '条件に合ったとき、受け取った文章をそのまま渡す' },
-      { name: 'いいえ', kind: '文章', description: '条件に合わないとき、受け取った文章をそのまま渡す' },
-    ],
-  },
-  end: {
-    inputs: [{ name: '文章', kind: '文章', description: '回答にする文章（または決まった文）' }],
-    outputs: [
-      {
-        name: '回答',
-        kind: '回答の JSON',
-        description: 'SecuAiGent に返す回答（answer・references など。生成AI の答えなら引用元つき）',
-      },
-    ],
-  },
+/** パネルの「出力」に出す、種類ごとの出力。 */
+export const NODE_OUTPUTS: Record<NodeType, readonly IoItem[]> = {
+  start: START_OUTPUTS,
+  llm: [{ name: '答え', kind: '文章', description: '生成AI の答え。線で次のノードに渡る' }],
+  retrieval: [
+    { name: '資料', kind: '資料', description: '見つかった文書。後ろの生成AI が引用して答える' },
+    { name: '文章', kind: '文章', description: '受け取った文章をそのまま次に渡す' },
+  ],
+  branch: [
+    { name: 'はい', kind: '文章', description: '条件に合ったとき、受け取った文章をそのまま渡す' },
+    {
+      name: 'いいえ',
+      kind: '文章',
+      description: '条件に合わないとき、受け取った文章をそのまま渡す',
+    },
+  ],
+  end: [
+    {
+      name: '回答',
+      kind: '回答の JSON',
+      description: 'SecuAiGent に返す回答（answer・references など。生成AI の答えなら引用元つき）',
+    },
+  ],
 };
 
 /** パレットから足せるノード（開始は 1 つで固定）。 */
@@ -115,54 +119,14 @@ export const OPERATOR_LABELS: Record<Operator, string> = {
 };
 export const BRANCH_HANDLES: readonly Handle[] = ['true', 'false'];
 export const HANDLE_LABELS: Record<Handle, string> = { true: 'はい', false: 'いいえ' };
-const NEW_NODE_POSITION = { x: 200, y: 200 };
 
-/** 生成AI の接続先のひな形（選ぶと、接続の設定を埋める）。 */
-export interface ConnectionPreset {
-  id: string;
-  label: string;
-  properties: Record<string, string>;
-}
-
-export const CONNECTION_PRESETS: readonly ConnectionPreset[] = [
-  {
-    id: 'echo',
-    label: 'Echo（確認用。質問をそのまま返す）',
-    properties: { VENDOR: 'Echo', URL: 'http://echo.invalid', API_KEY: 'echo', MODEL_NAME: 'echo' },
-  },
-  {
-    id: 'bedrock',
-    label: 'Bedrock（Claude Haiku 4.5）',
-    properties: {
-      VENDOR: 'Bedrock',
-      URL: 'https://bedrock-mantle.ap-northeast-1.api.aws/anthropic',
-      MODEL_NAME: 'anthropic.claude-haiku-4-5',
-      API_KEY: '${BEDROCK_API_KEY}',
-    },
-  },
-  {
-    id: 'azure',
-    label: 'Azure OpenAI',
-    properties: {
-      VENDOR: 'AzureOpenAI',
-      URL: '${AZURE_OPENAI_ENDPOINT}',
-      API_KEY: '${AZURE_OPENAI_API_KEY}',
-      MODEL_NAME: '${AZURE_OPENAI_DEPLOYMENT}',
-    },
-  },
-];
-
-const ECHO_PROPERTIES = CONNECTION_PRESETS[0].properties;
-
-/** 接続の設定が、どのひな形と同じか（どれとも違えば null）。 */
-export function presetOf(properties: Record<string, string>): string | null {
-  const preset = CONNECTION_PRESETS.find(
-    (candidate) =>
-      Object.keys(candidate.properties).length === Object.keys(properties).length &&
-      Object.entries(candidate.properties).every(([name, value]) => properties[name] === value),
-  );
-  return preset?.id ?? null;
-}
+/** 新しく足した生成AI の接続（確認用の Echo。キーなしで動く）。接続先のプルダウンで変える。 */
+export const ECHO_PROPERTIES: Readonly<Record<string, string>> = {
+  VENDOR: 'Echo',
+  URL: 'http://echo.invalid',
+  API_KEY: 'echo',
+  MODEL_NAME: 'echo',
+};
 
 /** 検索ノードを足したときの初期値。接続先は、書き換える前提の仮の値。 */
 const DEFAULT_RETRIEVAL_PROPERTIES: Record<string, string> = {
@@ -177,8 +141,13 @@ const DEFAULT_RETRIEVAL_PROPERTIES: Record<string, string> = {
 
 export type Check = { ok: true } | { ok: false; reason: string };
 
-function edgeId(source: string, target: string, handle?: string | null): string {
+export function edgeId(source: string, target: string, handle?: string | null): string {
   return `${source}${handle ? `:${handle}` : ''}->${target}`;
+}
+
+/** 線を作る（ID は、両端と出口から決める）。 */
+export function makeEdge(source: string, target: string, handle?: string | null): Edge {
+  return { id: edgeId(source, target, handle), source, target, sourceHandle: handle ?? null };
 }
 
 /** ノードの種類ごとの、初期の設定。 */
@@ -254,12 +223,7 @@ function withDefaults(type: NodeType, config: NodeConfig): NodeConfig {
 }
 
 function edgeOf(edge: GraphEdgeData): Edge {
-  return {
-    id: edgeId(edge.source, edge.target, edge.sourceHandle),
-    source: edge.source,
-    target: edge.target,
-    sourceHandle: edge.sourceHandle ?? null,
-  };
+  return makeEdge(edge.source, edge.target, edge.sourceHandle);
 }
 
 export function toFlow(graph: GraphData): { nodes: FlowNode[]; edges: Edge[] } {
@@ -337,7 +301,11 @@ export function convertLegacy(legacy: LegacyGraphData): GraphData {
           },
         };
       case 'retrieval':
-        return { ...common, type: 'retrieval', config: { properties: { ...(node.properties ?? {}) } } };
+        return {
+          ...common,
+          type: 'retrieval',
+          config: { properties: { ...(node.properties ?? {}) } },
+        };
       case 'end':
         return { ...common, type: 'end', config: {} };
       default:
@@ -356,15 +324,16 @@ export function convertLegacy(legacy: LegacyGraphData): GraphData {
 
 /** 新規作成で選べるひな形。 */
 export type TemplateId = 'chat' | 'rag' | 'rag-check';
-export const WORKFLOW_TEMPLATES: readonly { id: TemplateId; label: string; description: string }[] = [
-  { id: 'chat', label: '普通のチャット', description: '開始 → 生成AI → 終了' },
-  { id: 'rag', label: 'RAG チャット', description: '開始 → 検索 → 生成AI（資料を引用） → 終了' },
-  {
-    id: 'rag-check',
-    label: '根拠チェック付き RAG',
-    description: '検索 → 回答 → 判定 → 条件分岐（OK なら回答、NG なら決まった文）',
-  },
-];
+export const WORKFLOW_TEMPLATES: readonly { id: TemplateId; label: string; description: string }[] =
+  [
+    { id: 'chat', label: '普通のチャット', description: '開始 → 生成AI → 終了' },
+    { id: 'rag', label: 'RAG チャット', description: '開始 → 検索 → 生成AI（資料を引用） → 終了' },
+    {
+      id: 'rag-check',
+      label: '根拠チェック付き RAG',
+      description: '検索 → 回答 → 判定 → 条件分岐（OK なら回答、NG なら決まった文）',
+    },
+  ];
 export const RAG_CHECK_INSTRUCTION =
   '前のノードの回答が、資料に書いてあれば OK、なければ NG とだけ答えてください';
 export const RAG_CHECK_NG_TEXT = '根拠となる文書が見つからず、お答えできません';
@@ -392,9 +361,9 @@ function templateParts(template: TemplateId): Pick<GraphData, 'nodes' | 'edges'>
       return {
         nodes: [
           start,
-          node('search', 'retrieval', NODE_LABELS.retrieval, 280, 80),
-          node('answer', 'llm', '回答', 560, 80, { includeHistory: true }),
-          node('end', 'end', NODE_LABELS.end, 840, 80),
+          node('search', 'retrieval', NODE_LABELS.retrieval, 360, 80),
+          node('answer', 'llm', '回答', 720, 80, { includeHistory: true }),
+          node('end', 'end', NODE_LABELS.end, 1080, 80),
         ],
         edges: chain('start', 'search', 'answer', 'end'),
       };
@@ -402,13 +371,13 @@ function templateParts(template: TemplateId): Pick<GraphData, 'nodes' | 'edges'>
       return {
         nodes: [
           start,
-          node('search', 'retrieval', NODE_LABELS.retrieval, 260, 80),
-          node('answer', 'llm', '回答', 520, 80, { includeHistory: true }),
-          node('judge', 'llm', '判定', 780, 80, { instruction: RAG_CHECK_INSTRUCTION }),
+          node('search', 'retrieval', NODE_LABELS.retrieval, 340, 80),
+          node('answer', 'llm', '回答', 680, 80, { includeHistory: true }),
+          node('judge', 'llm', '判定', 1020, 80, { instruction: RAG_CHECK_INSTRUCTION }),
           // 指示の文に OK が含まれるため、「含む」ではなく「等しい」で判定する（Echo でも NG 側に進む）
-          node('check', 'branch', '判定は OK か', 1040, 80, { operator: 'equals', value: 'OK' }),
-          node('end-ok', 'end', '回答する', 1300, 0, { source: 'answer' }),
-          node('end-ng', 'end', '回答できない', 1300, 180, { fixedText: RAG_CHECK_NG_TEXT }),
+          node('check', 'branch', '判定は OK か', 1360, 80, { operator: 'equals', value: 'OK' }),
+          node('end-ok', 'end', '回答する', 1700, 0, { source: 'answer' }),
+          node('end-ng', 'end', '回答できない', 1700, 200, { fixedText: RAG_CHECK_NG_TEXT }),
         ],
         edges: [
           ...chain('start', 'search', 'answer', 'judge', 'check'),
@@ -420,8 +389,8 @@ function templateParts(template: TemplateId): Pick<GraphData, 'nodes' | 'edges'>
       return {
         nodes: [
           start,
-          node('answer', 'llm', NODE_LABELS.llm, 280, 80, chat),
-          node('end', 'end', NODE_LABELS.end, 560, 80),
+          node('answer', 'llm', NODE_LABELS.llm, 360, 80, chat),
+          node('end', 'end', NODE_LABELS.end, 720, 80),
         ],
         edges: chain('start', 'answer', 'end'),
       };
@@ -451,9 +420,7 @@ function sortedForCompare(graph: GraphData): GraphData {
 }
 
 export function isDirty(saved: GraphData, current: GraphData): boolean {
-  return (
-    JSON.stringify(sortedForCompare(saved)) !== JSON.stringify(sortedForCompare(current))
-  );
+  return JSON.stringify(sortedForCompare(saved)) !== JSON.stringify(sortedForCompare(current));
 }
 
 /** ノードを足す。開始は 1 つで固定のため、足せない。 */
@@ -464,7 +431,8 @@ export function canAddNode(type: NodeType): Check {
   return { ok: true };
 }
 
-export function addNode(nodes: FlowNode[], type: NodeType): FlowNode {
+/** 種類のノードを、指定の位置に作る（ID は、種類の名前に、重ならない番号を付ける）。 */
+export function addNode(nodes: FlowNode[], type: NodeType, position: Position): FlowNode {
   const taken = new Set(nodes.map((n) => n.id));
   let id: string = type;
   for (let n = 2; taken.has(id); n += 1) {
@@ -473,7 +441,7 @@ export function addNode(nodes: FlowNode[], type: NodeType): FlowNode {
   return {
     id,
     type: FLOW_NODE_TYPE,
-    position: { ...NEW_NODE_POSITION },
+    position: { x: Math.round(position.x), y: Math.round(position.y) },
     deletable: true,
     data: { nodeType: type, label: NODE_LABELS[type], config: defaultConfig(type) },
   };
@@ -548,7 +516,11 @@ export function sourceOptions(nodes: FlowNode[], edges: Edge[], nodeId: string):
 }
 
 /** あるノードより前にある、検索ノード（後ろの生成AI が資料を使う）。 */
-export function upstreamRetrievalNodes(nodes: FlowNode[], edges: Edge[], nodeId: string): FlowNode[] {
+export function upstreamRetrievalNodes(
+  nodes: FlowNode[],
+  edges: Edge[],
+  nodeId: string,
+): FlowNode[] {
   const upstream = upstreamOf(nodeId, edges);
   return nodes.filter((n) => n.data.nodeType === 'retrieval' && upstream.has(n.id));
 }
@@ -580,11 +552,18 @@ export function edgeLabel(nodes: FlowNode[], edges: Edge[], edge: Edge): string 
   return flowing;
 }
 
-export function canConnect(
+export type ConnectionPlan =
+  { ok: true; edges: Edge[]; added: Edge; replaced: Edge[] } | { ok: false; reason: string };
+
+/**
+ * 線を引いたときの結果を決める。同じ出口から出ている線・同じ入口に入っている線は、新しい線で置き換える
+ * （1 つの出口・入口に線は 1 本まで。合流・分岐は、条件分岐の出口でだけ作れるため）。
+ */
+export function planConnection(
   nodes: FlowNode[],
   edges: Edge[],
   link: { source: string | null; target: string | null; sourceHandle?: string | null },
-): Check {
+): ConnectionPlan {
   const source = nodes.find((n) => n.id === link.source);
   const target = nodes.find((n) => n.id === link.target);
   if (!source || !target) {
@@ -594,40 +573,155 @@ export function canConnect(
     return { ok: false, reason: '自分自身には線を引けません' };
   }
   if (source.data.nodeType === 'end') {
-    return { ok: false, reason: '終了ノードから線は出せません' };
+    return { ok: false, reason: '終了ノードから線は出せません（終了は、最後に置くノードです）' };
   }
   if (target.data.nodeType === 'start') {
-    return { ok: false, reason: '開始ノードへ線は入れません' };
-  }
-  if (edges.some((edge) => edge.target === target.id)) {
-    return {
-      ok: false,
-      reason: '1 つのノードに複数の線は入れません（合流は、まだ作れません）',
-    };
+    return { ok: false, reason: '開始ノードへ線は入れられません（開始は、最初に置くノードです）' };
   }
   const handle = link.sourceHandle ?? null;
-  if (source.data.nodeType === 'branch') {
-    if (handle !== 'true' && handle !== 'false') {
-      return { ok: false, reason: '条件分岐は、「はい」か「いいえ」の出口から線を引いてください' };
-    }
-    if (edges.some((edge) => edge.source === source.id && edge.sourceHandle === handle)) {
-      return { ok: false, reason: 'その出口には、すでに線があります（先に今の線を消してください）' };
-    }
-  } else {
-    if (handle !== null) {
-      return { ok: false, reason: '条件分岐ではないノードに、「はい」「いいえ」の出口はありません' };
-    }
-    if (edges.some((edge) => edge.source === source.id)) {
-      return {
-        ok: false,
-        reason: '1 つのノードから複数の線は出せません（先に今の線を消してください）',
-      };
+  if (source.data.nodeType === 'branch' && handle !== 'true' && handle !== 'false') {
+    return { ok: false, reason: '条件分岐は、「はい」か「いいえ」の出口から線を引いてください' };
+  }
+  if (source.data.nodeType !== 'branch' && handle !== null) {
+    return { ok: false, reason: '条件分岐ではないノードに、「はい」「いいえ」の出口はありません' };
+  }
+  const sameExit = (edge: Edge) =>
+    edge.source === source.id && (edge.sourceHandle ?? null) === handle;
+  const removed = edges.filter((edge) => sameExit(edge) || edge.target === target.id);
+  const kept = edges.filter((edge) => !removed.includes(edge));
+  if (reachableFrom(target.id, kept).has(source.id)) {
+    return { ok: false, reason: '線が輪（ループ）になるため、引けません' };
+  }
+  const added = makeEdge(source.id, target.id, handle);
+  // 同じ線を引き直しただけなら、置き換えたとは言わない
+  const replaced = removed.filter((edge) => edge.id !== added.id);
+  return { ok: true, edges: [...kept, added], added, replaced };
+}
+
+/** 消したあとのノードと線。開始ノードは残し、つながっていた線も消す。 */
+export function removeNodes(
+  nodes: FlowNode[],
+  edges: Edge[],
+  ids: readonly string[],
+): { nodes: FlowNode[]; edges: Edge[]; blocked: boolean } {
+  const removable = new Set(
+    ids.filter((id) => nodes.find((n) => n.id === id)?.data.nodeType !== 'start'),
+  );
+  return {
+    nodes: nodes.filter((n) => !removable.has(n.id)),
+    edges: edges.filter((e) => !removable.has(e.source) && !removable.has(e.target)),
+    blocked: removable.size < ids.length,
+  };
+}
+
+/** ノードを足して、ある出口からつなぐ。出口にすでに線があれば、その線の途中に差し込む。 */
+export function addConnected(
+  nodes: FlowNode[],
+  edges: Edge[],
+  from: { source: string; sourceHandle: string | null },
+  type: NodeType,
+  position: Position,
+): { nodes: FlowNode[]; edges: Edge[]; node: FlowNode } {
+  const existing = edges.find(
+    (e) => e.source === from.source && (e.sourceHandle ?? null) === from.sourceHandle,
+  );
+  if (existing) return insertOnEdge(nodes, edges, existing.id, type, position);
+  const node = addNode(nodes, type, position);
+  return {
+    nodes: [...nodes, node],
+    edges: [...edges, makeEdge(from.source, node.id, from.sourceHandle)],
+    node,
+  };
+}
+
+/**
+ * 線 A→B の途中にノード N を差し込み、A→N→B にする。N が条件分岐なら N→B は「はい」の出口から、
+ * N が終了なら（終了から線は出せないため）A→N だけにする。
+ */
+export function insertOnEdge(
+  nodes: FlowNode[],
+  edges: Edge[],
+  targetEdgeId: string,
+  type: NodeType,
+  position: Position,
+): { nodes: FlowNode[]; edges: Edge[]; node: FlowNode } {
+  const node = addNode(nodes, type, position);
+  const edge = edges.find((e) => e.id === targetEdgeId);
+  if (!edge) return { nodes: [...nodes, node], edges, node };
+  const rest = edges.filter((e) => e.id !== targetEdgeId);
+  const into = makeEdge(edge.source, node.id, edge.sourceHandle);
+  const next =
+    type === 'end' ? [] : [makeEdge(node.id, edge.target, type === 'branch' ? 'true' : null)];
+  return { nodes: [...nodes, node], edges: [...rest, into, ...next], node };
+}
+
+/** メッセージの「ノード「…」」から、該当するノード（ID か名前が一致）を探す。 */
+export function nodeIdsInMessage(nodes: FlowNode[], text: string): string[] {
+  const found = new Set<string>();
+  for (const match of text.matchAll(/ノード「([^」]+)」/g)) {
+    const key = match[1];
+    const hit = nodes.find((n) => n.id === key) ?? nodes.find((n) => n.data.label === key);
+    if (hit) found.add(hit.id);
+  }
+  return [...found];
+}
+
+/**
+ * VENDOR を選んだときの接続の設定。同じ群（生成AI・埋め込み・ベクトル DB）の VENDOR の欄を外してから、
+ * 選んだ VENDOR の既定値と隠す値を入れる（ほかのプロパティは残す）。
+ */
+export function applyVendor(
+  properties: Record<string, string>,
+  vendorKey: string,
+  vendor: VendorSpec,
+  group: readonly VendorSpec[],
+): Record<string, string> {
+  const owned = new Set<string>();
+  for (const spec of group) {
+    for (const field of spec.fields) owned.add(field.name);
+    for (const name of Object.keys(spec.fixed)) owned.add(name);
+  }
+  const next: Record<string, string> = {};
+  for (const [name, value] of Object.entries(properties)) {
+    if (!owned.has(name) && name !== vendorKey) next[name] = value;
+  }
+  next[vendorKey] = vendor.name;
+  for (const field of vendor.fields) next[field.name] = field.default;
+  return { ...next, ...vendor.fixed };
+}
+
+/** 書かれた VENDOR（名前でも ID でもよい。大文字小文字は問わない）に当たる候補。なければ undefined。 */
+export function findVendor(
+  vendors: readonly VendorSpec[],
+  value: string | undefined,
+): VendorSpec | undefined {
+  const key = (value ?? '').trim().toLowerCase();
+  if (!key) return undefined;
+  return vendors.find((v) => v.name.toLowerCase() === key || v.id === key);
+}
+
+/** 接続先の欄で扱うプロパティの名前（詳細設定の一覧から外す）。VENDOR が候補に当たる群だけを対象にする。 */
+export function vendorOwnedNames(
+  properties: Record<string, string>,
+  groups: readonly { vendorKey: string; vendors: readonly VendorSpec[] }[],
+): Set<string> {
+  const names = new Set<string>();
+  for (const { vendorKey, vendors } of groups) {
+    // 候補にない VENDOR（VertexAI など）は、詳細設定で URL などを直せるよう、何も外さない
+    if (!findVendor(vendors, properties[vendorKey])) continue;
+    names.add(vendorKey);
+    for (const spec of vendors) {
+      for (const field of spec.fields) names.add(field.name);
+      for (const name of Object.keys(spec.fixed)) names.add(name);
     }
   }
-  if (reachableFrom(target.id, edges).has(source.id)) {
-    return { ok: false, reason: '線が輪（ループ）になります' };
-  }
-  return { ok: true };
+  return names;
+}
+
+/** 値が `${環境変数}` の参照 1 つだけなら、その名前（でなければ null）。 */
+export function envReferenceName(value: string): string | null {
+  const match = /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value);
+  return match ? match[1] : null;
 }
 
 /**

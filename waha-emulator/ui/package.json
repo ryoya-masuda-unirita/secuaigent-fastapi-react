@@ -11,6 +11,8 @@
     "type-check": "tsc --noEmit"
   },
   "dependencies": {
+    "@fontsource/noto-sans-jp": "5.2.9",
+    "@fontsource/roboto": "5.2.10",
     "@xyflow/react": "13.0.3",
     "react": "19.2.7",
     "react-dom": "19.2.7"

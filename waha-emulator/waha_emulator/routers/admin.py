@@ -293,12 +293,13 @@ async def run_workflow(
 
 
 @catalog_router.get("/property-catalog")
-def get_property_catalog() -> dict[str, list[dict[str, Any]]]:
-    """ノードに書けるプロパティ名の候補を返す（画面の選択肢に使う）。
+def get_property_catalog() -> dict[str, Any]:
+    """ノードに書けるプロパティ名・VENDOR・環境変数の候補を返す（画面の選択肢に使う）。
 
     Returns
     -------
-    dict[str, list[dict[str, Any]]]
-        `generativeAi`（生成AI ノード）と `retrieval`（検索ノード）の候補。
+    dict[str, Any]
+        `generativeAi`・`retrieval`（プロパティ名）、`vendors`（VENDOR ごとの欄）、
+        `envVars`（環境変数の名前。値は返さない）。
     """
     return property_catalog()

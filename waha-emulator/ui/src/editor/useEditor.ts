@@ -1,10 +1,4 @@
-import {
-  addEdge,
-  type Connection,
-  type Edge,
-  type OnEdgesChange,
-  type OnNodesChange,
-} from '@xyflow/react';
+import type { Connection, Edge, OnEdgesChange, OnNodesChange } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import * as api from '../api/client';
@@ -16,39 +10,65 @@ import {
   type LegacyGraphData,
   type NodeConfig,
   type NodeType,
+  type Position,
   type PropertyCatalog,
+  type RunResult,
   type WorkflowSummary,
 } from '../api/types';
+import type { NodeStatus } from './context';
 import {
+  START_UNDELETABLE_REASON,
+  addConnected,
   addNode,
   canAddNode,
-  canConnect,
   convertLegacy,
   fromFlow,
   hasPlainAnswerNode,
+  insertOnEdge,
   isDirty,
   newGraph,
+  nodeIdsInMessage,
   normalize,
+  planConnection,
+  removeNodes,
   toFlow,
   type FlowNode,
   type TemplateId,
 } from './model';
 
-export type Message = { kind: 'success' | 'error' | 'info'; text: string };
+export type ToastKind = 'success' | 'error' | 'info';
+export interface Toast {
+  id: number;
+  kind: ToastKind;
+  text: string;
+  /** エラーで問題のあるノード（「場所を表示」で、そのノードに移る）。 */
+  nodeIds?: string[];
+}
 export type Busy = 'idle' | 'validating' | 'saving';
+export type Rejection = { ok: false; reason: string };
 
 const SAVED_TEXT = '保存しました';
 const VALID_TEXT = '検証しました。問題ありません';
+const REPLACED_TEXT = '前の線を、新しい線に置き換えました';
 const LEGACY_TEXT =
-  'このワークフローは、版 1（鎖）の形式です。この画面は、版 3（線を引けば値が流れる形）に変換して開きました。保存すると、版 3 になります';
+  'このワークフローは、版 1（鎖）の形式です。版 3（線を引けば値が流れる形）に変換して開きました。保存すると、版 3 になります';
 const LEGACY_PLAIN_ANSWER_TEXT =
-  '。注意: このワークフローは回答の本文だけ（出力モード 2）を返していましたが、版 3 で保存すると、回答の JSON（answer など）を返すようになります';
+  '。注意: 回答の本文だけ（出力モード 2）を返していましたが、版 3 で保存すると、回答の JSON（answer など）を返すようになります';
 const UNSUPPORTED_VERSION_TEXT = (version: unknown) =>
   `対応していない形式（version: ${String(version)}）のワークフローです。この画面では開けないため、新しく作り直してください`;
+const RUN_FAILED_TEXT = '試し実行に失敗しました';
 
-function toMessage(error: unknown): Message {
-  const text = error instanceof ApiError ? error.message : '予期しないエラーが起きました';
-  return { kind: 'error', text };
+function errorText(error: unknown): string {
+  return error instanceof ApiError ? error.message : '予期しないエラーが起きました';
+}
+
+/** 試し実行の記録から、ノードごとの状態を作る（失敗した記録があれば、そのノードを失敗にする）。 */
+function statusesOf(result: RunResult): Record<string, NodeStatus> {
+  const statuses: Record<string, NodeStatus> = {};
+  for (const step of result.steps) {
+    statuses[step.nodeId] = step.error ? 'error' : 'success';
+  }
+  return statuses;
 }
 
 /** ワークフローの一覧と、開いている定義の編集状態。サーバーとのやり取りもここに集める。 */
@@ -63,10 +83,40 @@ export function useEditor() {
   const [serviceIds, setServiceIds] = useState<string[]>([]);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
   const [edges, setEdges] = useState<Edge[]>([]);
-  const [message, setMessage] = useState<Message | null>(null);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [errorNodeIds, setErrorNodeIds] = useState<ReadonlySet<string>>(new Set());
   const [busy, setBusy] = useState<Busy>('idle');
+  const [running, setRunning] = useState(false);
+  const [runResult, setRunResult] = useState<RunResult | null>(null);
+  const [runError, setRunError] = useState<string | null>(null);
   // 再描画の前に続けて呼ばれても、二重に送らないよう、state とは別に持つ
   const busyRef = useRef<Busy>('idle');
+  const toastSeq = useRef(0);
+  // 非同期の処理の終わりで、最新のノードを読むため（メッセージのノード名を引く）
+  const nodesRef = useRef<FlowNode[]>([]);
+  useEffect(() => {
+    nodesRef.current = nodes;
+  }, [nodes]);
+
+  const notify = useCallback((kind: ToastKind, text: string, nodeIds?: string[]) => {
+    toastSeq.current += 1;
+    const toast: Toast = { id: toastSeq.current, kind, text, nodeIds };
+    setToasts((previous) => [...previous, toast]);
+  }, []);
+  const dismissToast = useCallback((id: number) => {
+    setToasts((previous) => previous.filter((toast) => toast.id !== id));
+  }, []);
+
+  /** エラーを知らせ、メッセージにノードの名前があれば、そのノードを赤く光らせる。 */
+  const fail = useCallback(
+    (error: unknown) => {
+      const text = errorText(error);
+      const ids = nodeIdsInMessage(nodesRef.current, text);
+      setErrorNodeIds(new Set(ids));
+      notify('error', text, ids.length > 0 ? ids : undefined);
+    },
+    [notify],
+  );
 
   const begin = useCallback((kind: Exclude<Busy, 'idle'>) => {
     if (busyRef.current !== 'idle') return false;
@@ -91,15 +141,19 @@ export function useEditor() {
     try {
       setWorkflows(await api.listWorkflows());
     } catch (error) {
-      setMessage(toMessage(error));
+      fail(error);
     }
-  }, []);
+  }, [fail]);
 
   // 起動時の取得。結果は、非同期の戻りで反映する（effect の中で同期的に状態を変えない）
   useEffect(() => {
-    const fail = (error: unknown) => setMessage(toMessage(error));
     api.listWorkflows().then(setWorkflows).catch(fail);
     api.getPropertyCatalog().then(setCatalog).catch(fail);
+  }, [fail]);
+
+  const resetRun = useCallback(() => {
+    setRunResult(null);
+    setRunError(null);
   }, []);
 
   const apply = useCallback(
@@ -112,6 +166,7 @@ export function useEditor() {
       setServiceIds(graph.serviceIds);
       setNodes(flow.nodes.map((n) => ({ ...n, selected: n.id === keepSelectedId })));
       setEdges(flow.edges);
+      setErrorNodeIds(new Set());
     },
     [],
   );
@@ -122,40 +177,42 @@ export function useEditor() {
     setConverted(false);
     setNodes([]);
     setEdges([]);
-  }, []);
+    setErrorNodeIds(new Set());
+    resetRun();
+  }, [resetRun]);
 
   const open = useCallback(
     async (id: string) => {
       try {
         const loaded: GraphData | LegacyGraphData = await api.getWorkflow(id);
+        resetRun();
         if (loaded.version === GRAPH_VERSION) {
           apply(loaded as GraphData, false);
-          setMessage(null);
         } else if (loaded.version === LEGACY_VERSION) {
           const legacy = loaded as LegacyGraphData;
           apply(convertLegacy(legacy), false, true);
-          setMessage({
-            kind: 'info',
-            text: LEGACY_TEXT + (hasPlainAnswerNode(legacy) ? LEGACY_PLAIN_ANSWER_TEXT : ''),
-          });
+          notify(
+            'info',
+            LEGACY_TEXT + (hasPlainAnswerNode(legacy) ? LEGACY_PLAIN_ANSWER_TEXT : ''),
+          );
         } else {
           // 前に開いていたワークフローを、画面に残さない（別のものと取り違えて、編集・削除しないため）
           close();
-          setMessage({ kind: 'error', text: UNSUPPORTED_VERSION_TEXT(loaded.version) });
+          notify('error', UNSUPPORTED_VERSION_TEXT(loaded.version));
         }
       } catch (error) {
-        setMessage(toMessage(error));
+        fail(error);
       }
     },
-    [apply, close],
+    [apply, close, fail, notify, resetRun],
   );
 
   const createNew = useCallback(
     (id: string, workflowName: string, ids: string[], template: TemplateId = 'chat') => {
+      resetRun();
       apply(newGraph(id, workflowName, ids, template), true);
-      setMessage(null);
     },
-    [apply],
+    [apply, resetRun],
   );
 
   const remove = useCallback(
@@ -166,28 +223,30 @@ export function useEditor() {
           close();
         }
         await refreshList();
-        setMessage(null);
+        notify('success', 'ワークフローを削除しました');
       } catch (error) {
-        setMessage(toMessage(error));
+        fail(error);
       }
     },
-    [saved, close, refreshList],
+    [saved, close, refreshList, notify, fail],
   );
 
   const validate = useCallback(async () => {
     if (!current || !begin('validating')) return;
     try {
       await api.validateWorkflow(current);
-      setMessage({ kind: 'success', text: VALID_TEXT });
+      setErrorNodeIds(new Set());
+      notify('success', VALID_TEXT);
     } catch (error) {
-      setMessage(toMessage(error));
+      fail(error);
     } finally {
       end();
     }
-  }, [current, begin, end]);
+  }, [current, begin, end, notify, fail]);
 
-  const save = useCallback(async () => {
-    if (!current || !saved || !begin('saving')) return;
+  /** 保存する。成功したら true。 */
+  const save = useCallback(async (): Promise<boolean> => {
+    if (!current || !saved || !begin('saving')) return false;
     try {
       await api.validateWorkflow(current);
       const result = isNew
@@ -195,13 +254,49 @@ export function useEditor() {
         : await api.updateWorkflow(saved.id, current);
       apply(result, false, false, selectedNode?.id);
       await refreshList();
-      setMessage({ kind: 'success', text: SAVED_TEXT });
+      notify('success', SAVED_TEXT);
+      return true;
     } catch (error) {
-      setMessage(toMessage(error));
+      fail(error);
+      return false;
     } finally {
       end();
     }
-  }, [current, saved, isNew, selectedNode, apply, refreshList, begin, end]);
+  }, [current, saved, isNew, selectedNode, apply, refreshList, begin, end, notify, fail]);
+
+  /** 試し実行する。未保存の変更があれば、先に保存する（動くのは、保存したもの）。 */
+  const run = useCallback(
+    async (question: string) => {
+      if (!saved || running) return;
+      if (dirty && !(await save())) return;
+      setRunning(true);
+      setRunError(null);
+      setRunResult(null);
+      try {
+        const result = await api.runWorkflow(saved.id, question);
+        setRunResult(result);
+        if (result.error) {
+          const ids = result.steps.filter((s) => s.error).map((s) => s.nodeId);
+          setErrorNodeIds(new Set(ids));
+          notify('error', result.error, ids.length > 0 ? ids : undefined);
+        } else {
+          setErrorNodeIds(new Set());
+        }
+      } catch (error) {
+        const text = error instanceof ApiError ? error.message : RUN_FAILED_TEXT;
+        setRunError(text);
+        notify('error', text);
+      } finally {
+        setRunning(false);
+      }
+    },
+    [saved, running, dirty, save, notify],
+  );
+
+  const statuses = useMemo<Record<string, NodeStatus>>(() => {
+    if (running) return Object.fromEntries(nodes.map((n) => [n.id, 'running' as const]));
+    return runResult ? statusesOf(runResult) : {};
+  }, [running, runResult, nodes]);
 
   const onNodesChange = useCallback<OnNodesChange<FlowNode>>(
     (changes) => setNodes((previous) => changes.applyTo(previous)),
@@ -212,40 +307,76 @@ export function useEditor() {
     [],
   );
 
+  /** 線を引く。置き換えたら知らせる。引けなければ、理由を返す（引こうとした場所に出す）。 */
   const connect = useCallback(
-    (connection: Connection) => {
-      const check = canConnect(nodes, edges, connection);
-      if (!check.ok) {
-        setMessage({ kind: 'error', text: check.reason });
-        return;
-      }
-      const handle = connection.sourceHandle;
-      setEdges((previous) =>
-        addEdge(
-          {
-            ...connection,
-            id: `${connection.source}${handle ? `:${handle}` : ''}->${connection.target}`,
-          },
-          previous,
-        ),
-      );
-      setMessage(null);
+    (connection: Connection): Rejection | null => {
+      const plan = planConnection(nodes, edges, connection);
+      if (!plan.ok) return plan;
+      setEdges(plan.edges);
+      if (plan.replaced.length > 0) notify('info', REPLACED_TEXT);
+      return null;
     },
-    [nodes, edges],
+    [nodes, edges, notify],
   );
 
-  const addNodeOfType = useCallback((type: NodeType) => {
-    const check = canAddNode(type);
-    if (!check.ok) {
-      setMessage({ kind: 'error', text: check.reason });
-      return;
-    }
-    // 足したノードを選んで、右のパネルで、すぐ設定できるようにする
-    setNodes((previous) => [
-      ...previous.map((node) => ({ ...node, selected: false })),
-      { ...addNode(previous, type), selected: true },
+  const deleteNode = useCallback(
+    (id: string) => {
+      const result = removeNodes(nodes, edges, [id]);
+      if (result.blocked) {
+        notify('info', START_UNDELETABLE_REASON);
+        return;
+      }
+      setNodes(result.nodes);
+      setEdges(result.edges);
+    },
+    [nodes, edges, notify],
+  );
+
+  const deleteEdge = useCallback((id: string) => {
+    setEdges((previous) => previous.filter((edge) => edge.id !== id));
+  }, []);
+
+  /** 足したノードを選び、右のパネルで、すぐ設定できるようにする。 */
+  const placeSelected = useCallback((next: FlowNode[], added: FlowNode) => {
+    setNodes([
+      ...next.filter((n) => n.id !== added.id).map((n) => ({ ...n, selected: false })),
+      { ...added, selected: true },
     ]);
-    setMessage(null);
+  }, []);
+
+  const addNodeAt = useCallback(
+    (type: NodeType, position: Position) => {
+      const check = canAddNode(type);
+      if (!check.ok) {
+        notify('error', check.reason);
+        return;
+      }
+      const node = addNode(nodes, type, position);
+      placeSelected([...nodes, node], node);
+    },
+    [nodes, notify, placeSelected],
+  );
+
+  const addAfter = useCallback(
+    (from: { source: string; sourceHandle: string | null }, type: NodeType, position: Position) => {
+      const result = addConnected(nodes, edges, from, type, position);
+      placeSelected(result.nodes, result.node);
+      setEdges(result.edges);
+    },
+    [nodes, edges, placeSelected],
+  );
+
+  const insertNode = useCallback(
+    (edgeId: string, type: NodeType, position: Position) => {
+      const result = insertOnEdge(nodes, edges, edgeId, type, position);
+      placeSelected(result.nodes, result.node);
+      setEdges(result.edges);
+    },
+    [nodes, edges, placeSelected],
+  );
+
+  const selectNode = useCallback((id: string | null) => {
+    setNodes((previous) => previous.map((node) => ({ ...node, selected: node.id === id })));
   }, []);
 
   const updateNodeLabel = useCallback((id: string, label: string) => {
@@ -274,9 +405,16 @@ export function useEditor() {
     nodes,
     edges,
     selectedNode,
-    message,
+    toasts,
+    errorNodeIds,
     busy,
     dirty,
+    running,
+    runResult,
+    runError,
+    statuses,
+    notify,
+    dismissToast,
     setName,
     setServiceIds,
     open,
@@ -284,10 +422,16 @@ export function useEditor() {
     remove,
     validate,
     save,
+    run,
     onNodesChange,
     onEdgesChange,
     connect,
-    addNodeOfType,
+    deleteNode,
+    deleteEdge,
+    addNodeAt,
+    addAfter,
+    insertNode,
+    selectNode,
     updateNodeLabel,
     updateNodeConfig,
   };

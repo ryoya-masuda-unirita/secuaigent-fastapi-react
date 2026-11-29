@@ -1,12 +1,16 @@
 import copy
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
+from generative_ai_adapter.vendor import RUNNABLE_PROVIDERS
 
 from tests.conftest import make_settings, running_emulator
 from tests.studio_support import flow_data, graph_data, rag_check_flow_data
+from waha_emulator.studio.catalog import env_var_names
 
 ADMIN = "/admin/workflows"
 
@@ -205,6 +209,125 @@ async def test_every_catalog_name_is_accepted_by_validation(
             response = await admin.post("/admin/workflows/validate", json=data)
             detail = response.json().get("detail", "")
             assert unknown not in detail, (node_type, entry["name"], detail)
+
+
+def _vendor_properties(vendor: dict[str, Any]) -> dict[str, str]:
+    """VENDOR の候補を選んだときに画面が入れる値（既定値と隠す値）を作る。
+
+    既定値が空の欄（ユーザーが入れる欄）は、検証を通る仮の値で埋める。
+
+    Parameters
+    ----------
+    vendor : dict[str, Any]
+        候補の 1 つ。
+
+    Returns
+    -------
+    dict[str, str]
+        プロパティ名 → 値。
+    """
+    filled = {
+        field["name"]: field["default"] or _PLACEHOLDER_VALUES.get(field["name"], "x")
+        for field in vendor["fields"]
+    }
+    return {**filled, **vendor["fixed"]}
+
+
+# 既定値のない欄に入れる、検証を通る仮の値
+_PLACEHOLDER_VALUES = {"URL": "https://example.invalid", "VDB_URL": "db.invalid:5432"}
+
+
+async def test_property_catalog_lists_vendors(admin: httpx.AsyncClient) -> None:
+    """VENDOR の候補が、生成AI・埋め込み・ベクトル DB ごとに返ること"""
+    body = (await admin.get("/admin/property-catalog")).json()
+
+    vendors = body["vendors"]
+    generative = {v["name"]: v for v in vendors["generativeAi"]}
+    assert list(generative) == ["OpenAI", "AzureOpenAI", "Bedrock", "Echo"]
+    # 候補は、アダプターが実行できるものだけ（検証は通るが実行で失敗するものを出さない）
+    assert set(generative) <= set(RUNNABLE_PROVIDERS)
+    assert generative["Bedrock"]["id"] == "97"
+    assert {v["name"]: v["id"] for v in vendors["vectorDb"]} == {
+        "PostgreSQL(PGVector)": "1",
+        "Azure AI Search": "0",
+    }
+    bedrock = {f["name"]: f for f in generative["Bedrock"]["fields"]}
+    assert bedrock["API_KEY"]["default"] == "${BEDROCK_API_KEY}"
+    assert bedrock["API_KEY"]["secret"] is True
+    assert generative["Echo"]["fields"] == []
+    assert generative["Echo"]["fixed"]["URL"] == "http://echo.invalid"
+    assert {v["name"] for v in vendors["vectorDb"]} == {
+        "PostgreSQL(PGVector)",
+        "Azure AI Search",
+    }
+
+
+async def test_vendor_defaults_pass_validation(
+    admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """どの VENDOR の候補の値で組んだノードも、検証を通ること（候補と検証が食い違わない）"""
+    body = (await admin.get("/admin/property-catalog")).json()
+    vendors = body["vendors"]
+    # 既定値が参照する環境変数を、検証を通る値（URL の形）で置く
+    for group in vendors.values():
+        for vendor in group:
+            for field in vendor["fields"]:
+                for name in re.findall(r"\$\{(\w+)\}", field["default"]):
+                    monkeypatch.setenv(name, "https://example.invalid")
+
+    for vendor in vendors["generativeAi"]:
+        properties = {"VENDOR": vendor["name"], **_vendor_properties(vendor)}
+        data = flow_data("wf-vendor", properties=properties)
+        response = await admin.post("/admin/workflows/validate", json=data)
+        assert response.status_code == 200, (vendor["name"], response.json())
+    for embedding in vendors["embedding"]:
+        for vector_db in vendors["vectorDb"]:
+            data = graph_data("wf-vendor", retrieval=True)
+            node = next(n for n in data["nodes"] if n["type"] == "retrieval")
+            node["properties"] = {
+                "VENDOR": embedding["name"],
+                **_vendor_properties(embedding),
+                "VDB_VENDOR": vector_db["name"],
+                **_vendor_properties(vector_db),
+            }
+            response = await admin.post("/admin/workflows/validate", json=data)
+            assert response.status_code == 200, (
+                embedding["name"],
+                vector_db["name"],
+                response.json(),
+            )
+
+
+def test_env_var_names_returns_names_without_values() -> None:
+    """環境変数は、接続に使いそうな名前と、値があるかだけを返すこと（値は返さない）"""
+    environ = {
+        "BEDROCK_API_KEY": "secret-value",
+        "EMPTY_PASSWORD": "",
+        "AWS_SESSION_TOKEN": "session",
+        "WAHA_STUDIO_DATABASE_URL": "postgresql://user:pass@db/app",
+        "GPG_KEY": "base-image-key",
+        "PATH": "/usr/bin",
+    }
+
+    names = env_var_names(environ)
+
+    assert names == [
+        {"name": "BEDROCK_API_KEY", "set": True},
+        {"name": "EMPTY_PASSWORD", "set": False},
+    ]
+    assert "secret-value" not in str(names)
+
+
+async def test_property_catalog_lists_env_var_names(
+    admin: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """候補の API に、設定された環境変数の名前が載り、値は載らないこと"""
+    monkeypatch.setenv("SAMPLE_CATALOG_API_KEY", "do-not-leak")
+
+    response = await admin.get("/admin/property-catalog")
+
+    assert {"name": "SAMPLE_CATALOG_API_KEY", "set": True} in response.json()["envVars"]
+    assert "do-not-leak" not in response.text
 
 
 async def test_create_flow_workflow_returns_201_and_masks_secrets(

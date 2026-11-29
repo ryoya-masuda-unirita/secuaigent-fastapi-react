@@ -93,9 +93,47 @@ export interface PropertyCandidate {
   secret: boolean;
 }
 
+/** VENDOR ごとに出す欄。 */
+export interface VendorField {
+  name: string;
+  label: string;
+  /** VENDOR を選んだときに入れる値。 */
+  default: string;
+  placeholder: string;
+  secret: boolean;
+}
+
+/** VENDOR の候補（出す欄と、欄を出さずに入れる値）。 */
+export interface VendorSpec {
+  name: string;
+  /** VENDOR の ID（定義には `1` のような ID でも書ける）。 */
+  id: string;
+  label: string;
+  fields: VendorField[];
+  fixed: Record<string, string>;
+}
+
+export interface VendorCatalog {
+  /** 生成AI ノードの VENDOR。 */
+  generativeAi: VendorSpec[];
+  /** 検索ノードの埋め込みの VENDOR。 */
+  embedding: VendorSpec[];
+  /** 検索ノードのベクトル DB（VDB_VENDOR）。 */
+  vectorDb: VendorSpec[];
+}
+
+/** エミュレーターに設定された環境変数（名前と、値があるかだけ）。 */
+export interface EnvVar {
+  name: string;
+  set: boolean;
+}
+
 export interface PropertyCatalog {
   generativeAi: PropertyCandidate[];
   retrieval: PropertyCandidate[];
+  /** 古いエミュレーターは返さない（そのときは、プロパティを名前で書く）。 */
+  vendors?: VendorCatalog;
+  envVars?: EnvVar[];
 }
 
 /** 試し実行で、ノードが受け取ったもの・渡したものの 1 項目。 */
