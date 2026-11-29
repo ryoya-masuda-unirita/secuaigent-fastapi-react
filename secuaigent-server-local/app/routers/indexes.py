@@ -27,7 +27,11 @@ from app.core.deps import SessionDep, WahaDep
 from app.core.errors import BadRequestError, PayloadTooLargeError
 from app.models import FileStatus
 from app.repositories.file_repository import FileSearchCondition
-from app.schemas.index import DeleteIndexFileRequest, SyncIndexFilesRequest
+from app.schemas.index import (
+    DeleteFeedbackLearningFileRequest,
+    DeleteIndexFileRequest,
+    SyncIndexFilesRequest,
+)
 from app.schemas.message import UploadedFile
 from app.services import file_service
 
@@ -485,7 +489,257 @@ async def sync_files(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.post("/additionalLeaning", status_code=status.HTTP_204_NO_CONTENT)
+def _require_deletion_service(name: str | None) -> None:
+    """削除に使う Waha! のサービス名が指定されているかを確かめる。
+
+    Parameters
+    ----------
+    name : str | None
+        削除サービス名。
+
+    Raises
+    ------
+    BadRequestError
+        空、または指定されていない場合（400）。
+    """
+    if not file_service.has_text(name):
+        raise BadRequestError(file_service.DELETION_SERVICE_MESSAGE)
+
+
+@router.delete("/files/{fileId}/deletion", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_file_with_retry(
+    indexId: str,
+    fileId: str,
+    body: DeleteIndexFileRequest,
+    session: SessionDep,
+    waha: WahaDep,
+    tenant_id: TenantHeader,
+) -> Response:
+    """学習ファイルを、二重実行を防いで削除する（再試行できる版）。
+
+    Parameters
+    ----------
+    indexId : str
+        インデックス ID（パス）。
+    fileId : str
+        削除するファイル ID（パス）。
+    body : DeleteIndexFileRequest
+        削除に使う Waha! のサービス名と、物理削除するかの指定。
+    session : AsyncSession
+        DB セッション。
+    waha : WahaClient
+        Waha! クライアント。
+    tenant_id : str
+        ``X-Tenant-ID`` ヘッダーのテナント ID。
+
+    Returns
+    -------
+    Response
+        本文なしの 204 応答。
+
+    Raises
+    ------
+    BadRequestError
+        削除サービス名がない場合（400）。
+    EntityNotFoundError
+        ファイルが存在しない場合（404）。
+    ResponseStatusError
+        削除が実行中か結果不明（409）、Waha! に依頼する前に失敗した（422）場合。
+    """
+    _require_deletion_service(body.deletionServiceName)
+    await file_service.delete_file_with_retry(
+        session,
+        waha,
+        deletion_service_name=body.deletionServiceName,
+        file_id=fileId,
+        index_id=indexId,
+        tenant_id=tenant_id,
+        physical_delete=bool(body.physicalDelete),
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get("/files/{fileId}/deletion-status")
+async def get_file_deletion_status(
+    indexId: str, fileId: str, session: SessionDep, tenant_id: TenantHeader
+) -> bool:
+    """ファイルが削除済みかを返す。
+
+    Parameters
+    ----------
+    indexId : str
+        インデックス ID（パス）。
+    fileId : str
+        ファイル ID（パス）。
+    session : AsyncSession
+        DB セッション。
+    tenant_id : str
+        ``X-Tenant-ID`` ヘッダーのテナント ID。
+
+    Returns
+    -------
+    bool
+        削除済み、または存在しなければ True。
+    """
+    return await file_service.is_file_deleted(session, tenant_id, indexId, fileId)
+
+
+@router.get("/feedback-learning-files")
+async def list_feedback_learning_files(
+    indexId: str,
+    session: SessionDep,
+    tenant_id: TenantHeader,
+    feedbackId: Annotated[str | None, Query()] = None,
+    roomId: Annotated[str | None, Query()] = None,
+) -> list[dict[str, Any]]:
+    """フィードバックまたはルームに紐づく、削除されていない学習ファイルを返す。
+
+    Parameters
+    ----------
+    indexId : str
+        インデックス ID（パス）。
+    session : AsyncSession
+        DB セッション。
+    tenant_id : str
+        ``X-Tenant-ID`` ヘッダーのテナント ID。
+    feedbackId : str | None, optional
+        フィードバック ID。``roomId`` とどちらか一方を指定する。
+    roomId : str | None, optional
+        ルーム ID。
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        学習ファイルの一覧。
+
+    Raises
+    ------
+    BadRequestError
+        学習元の指定が正しくない場合（400）。
+    """
+    return await file_service.list_feedback_learning_files(
+        session,
+        tenant_id=tenant_id,
+        index_id=indexId,
+        feedback_id=feedbackId,
+        room_id=roomId,
+    )
+
+
+@router.delete(
+    "/feedback-learning-files/{fileId}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def delete_feedback_learning_file(
+    indexId: str,
+    fileId: str,
+    body: DeleteFeedbackLearningFileRequest,
+    session: SessionDep,
+    waha: WahaDep,
+    tenant_id: TenantHeader,
+) -> Response:
+    """学習元に紐づく学習ファイルの学習を解除する。
+
+    Parameters
+    ----------
+    indexId : str
+        インデックス ID（パス）。
+    fileId : str
+        ファイル ID（パス）。
+    body : DeleteFeedbackLearningFileRequest
+        削除サービス名と学習元。
+    session : AsyncSession
+        DB セッション。
+    waha : WahaClient
+        Waha! クライアント。
+    tenant_id : str
+        ``X-Tenant-ID`` ヘッダーのテナント ID。
+
+    Returns
+    -------
+    Response
+        本文なしの 204 応答。
+
+    Raises
+    ------
+    BadRequestError
+        削除サービス名・学習元の指定が正しくない場合（400）。
+    EntityNotFoundError
+        対象のファイルがない場合（404）。
+    """
+    _require_deletion_service(body.deletionServiceName)
+    file_service.require_exactly_one_learning_source(body.feedbackId, body.roomId)
+    await file_service.delete_feedback_learning_file(
+        session,
+        waha,
+        deletion_service_name=body.deletionServiceName,
+        file_id=fileId,
+        index_id=indexId,
+        tenant_id=tenant_id,
+        feedback_id=body.feedbackId,
+        room_id=body.roomId,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.delete(
+    "/feedback-learning-files/{fileId}/deletion",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def delete_feedback_learning_file_with_retry(
+    indexId: str,
+    fileId: str,
+    body: DeleteFeedbackLearningFileRequest,
+    session: SessionDep,
+    waha: WahaDep,
+    tenant_id: TenantHeader,
+) -> Response:
+    """学習ファイルの解除を、二重実行を防いで行う（再試行できる版）。
+
+    Parameters
+    ----------
+    indexId : str
+        インデックス ID（パス）。
+    fileId : str
+        ファイル ID（パス）。
+    body : DeleteFeedbackLearningFileRequest
+        削除サービス名と学習元。
+    session : AsyncSession
+        DB セッション。
+    waha : WahaClient
+        Waha! クライアント。
+    tenant_id : str
+        ``X-Tenant-ID`` ヘッダーのテナント ID。
+
+    Returns
+    -------
+    Response
+        本文なしの 204 応答。
+
+    Raises
+    ------
+    BadRequestError
+        削除サービス名・学習元の指定が正しくない場合（400）。
+    EntityNotFoundError
+        対象のファイルがない場合（404）。
+    ResponseStatusError
+        削除が実行中か結果不明（409）、Waha! に依頼する前に失敗した（422）場合。
+    """
+    _require_deletion_service(body.deletionServiceName)
+    file_service.require_exactly_one_learning_source(body.feedbackId, body.roomId)
+    await file_service.delete_feedback_learning_file_with_retry(
+        session,
+        waha,
+        deletion_service_name=body.deletionServiceName,
+        file_id=fileId,
+        index_id=indexId,
+        tenant_id=tenant_id,
+        feedback_id=body.feedbackId,
+        room_id=body.roomId,
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/additionalLeaning", response_model=None)
 async def additional_learning(
     indexId: str,
     session: SessionDep,
@@ -496,7 +750,9 @@ async def additional_learning(
     roomId: RoomIdForm,
     userId: UserIdForm,
     content: OptionalFile = None,
-) -> Response:
+    includeFile: Annotated[bool, Query()] = False,
+    operationId: Annotated[str | None, Query()] = None,
+) -> dict[str, Any] | Response:
     """フィードバックまたはルームの会話を Waha! で追加学習させる。
 
     パスの ``additionalLeaning`` は移植元の綴りのまま（呼び出し側と合わせるため）。
@@ -521,22 +777,31 @@ async def additional_learning(
         登録するユーザー ID。
     content : FastAPIUploadFile | None, optional
         学習させる会話の内容のファイル。
+    includeFile : bool, optional
+        True なら、作成した学習ファイルを 200 で返す（NAW-1415）。
+    operationId : str | None, optional
+        追加学習の操作 ID。指定すると学習ファイルに記録する（NAW-1419）。
 
     Returns
     -------
-    Response
-        本文なしの 204 応答。
+    dict[str, Any] | Response
+        ``includeFile`` なら学習ファイル、そうでなければ本文なしの 204 応答。
 
     Raises
     ------
     BadRequestError
-        ``feedbackId``・``roomId`` の指定が正しくないなど、入力が足りない場合（400）。
+        ``feedbackId``・``roomId`` の指定や操作 ID の形式が正しくないなど、入力が
+        足りない場合（400）。
     PayloadTooLargeError
         ファイルのサイズが上限を超えている場合（413）。
+    ResponseStatusError
+        操作 ID があり、Waha! に依頼する前に失敗した場合（422）。
     ExternalServiceError
         Waha! の呼び出しに失敗した場合（500）。
     """
-    await file_service.additional_learning(
+    if operationId is not None:
+        file_service.validate_operation_id(operationId)
+    body = await file_service.additional_learning(
         session,
         waha,
         creation_service_name=creationServiceName,
@@ -546,5 +811,72 @@ async def additional_learning(
         user_id=userId,
         tenant_id=tenant_id,
         content=await _to_uploaded(content),
+        operation_id=operationId,
     )
+    if includeFile:
+        return body
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/additionalLeaning/operations/{operationId}")
+async def additional_learning_with_operation_guard(
+    indexId: str,
+    operationId: str,
+    session: SessionDep,
+    waha: WahaDep,
+    tenant_id: TenantHeader,
+    creationServiceName: CreationServiceNameForm,
+    feedbackId: FeedbackIdForm,
+    roomId: RoomIdForm,
+    userId: UserIdForm,
+    content: OptionalFile = None,
+) -> dict[str, Any]:
+    """操作 ID ごとに一度だけ追加学習を実行し、作成した学習ファイルを返す。
+
+    Parameters
+    ----------
+    indexId : str
+        インデックス ID（パス）。
+    operationId : str
+        操作 ID（パス。32 桁の小文字 16 進）。
+    session : AsyncSession
+        DB セッション。
+    waha : WahaClient
+        Waha! クライアント。
+    tenant_id : str
+        ``X-Tenant-ID`` ヘッダーのテナント ID。
+    creationServiceName : str | None
+        学習に使う Waha! のサービス名。必須。
+    feedbackId : str | None
+        学習させるフィードバックの ID。``roomId`` とどちらか一方を指定する。
+    roomId : str | None
+        学習させるルームの ID。
+    userId : str | None
+        登録するユーザー ID。必須。
+    content : FastAPIUploadFile | None, optional
+        学習させる会話の内容のファイル。必須。
+
+    Returns
+    -------
+    dict[str, Any]
+        作成した学習ファイル。
+
+    Raises
+    ------
+    BadRequestError
+        入力が正しくない場合（400）。
+    ResponseStatusError
+        同じ操作が実行中か結果不明（409）、Waha! に依頼する前に失敗した（422）場合。
+    """
+    return await file_service.additional_learning_with_operation_guard(
+        session,
+        waha,
+        creation_service_name=creationServiceName,
+        index_id=indexId,
+        feedback_id=feedbackId,
+        room_id=roomId,
+        user_id=userId,
+        tenant_id=tenant_id,
+        content=await _to_uploaded(content),
+        operation_id=operationId,
+    )

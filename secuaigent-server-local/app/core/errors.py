@@ -76,6 +76,27 @@ class WahaJobCompletionUnconfirmedError(ExternalServiceError):
         super().__init__(UNCONFIRMED_MESSAGE)
 
 
+class ResponseStatusError(StarletteHTTPException):
+    """移植元 ResponseStatusException 相当。Spring 既定の形のエラー本文になる。
+
+    移植元の APIControllerAdvice は ResponseStatusException を扱わないため、Spring の
+    既定の処理で ``timestamp``・``status``・``error``・``path`` の本文になる。
+    Starlette の HTTPException を継承し、同じ形にする既存のハンドラーに任せる。
+    """
+
+    def __init__(self, status_code: int, reason: str) -> None:
+        """ステータスと理由（ログ用。本文には出さない）を受け取る。
+
+        Parameters
+        ----------
+        status_code : int
+            応答のステータス（409・422 など）。
+        reason : str
+            移植元の例外メッセージ。
+        """
+        super().__init__(status_code=status_code, detail=reason)
+
+
 class PayloadTooLargeError(Exception):
     """multipart の上限超過（Spring の MaxUploadSizeExceededException 相当）。"""
 
