@@ -35,7 +35,7 @@ from generative_ai_core.vector.schema import (
     PgVectorSchemaInitializer,
     qualified_table_name,
 )
-from generative_ai_core.vector.target import safe_identifier
+from generative_ai_core.vector.target import safe_identifier, vector_schema
 
 PROVIDER_ID = "PostgreSQL"
 FILE_UNIQUE_ID_DELETE_RESULT_ID = "fileUniqueId-delete"
@@ -913,8 +913,9 @@ class PgVectorCoreVectorDbProvider:
         """
         exists = template.query_for_object(
             "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
-            "WHERE table_schema = 'public' AND table_name = ? "
+            "WHERE table_schema = ? AND table_name = ? "
             "AND column_name = 'filepath')",
+            vector_schema(),
             table_name,
         )
         return exists is True

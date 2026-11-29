@@ -6,6 +6,7 @@ from generative_ai_core.vector.jdbc import JdbcTemplate
 from generative_ai_core.vector.target import (
     pgroonga_content_index_name,
     safe_identifier,
+    vector_schema,
 )
 
 EMBEDDING_DIMENSIONS = 1536
@@ -16,7 +17,7 @@ CONTENT_INDEX_SUFFIX = "_pgroonga_content_idx"
 
 
 def qualified_table_name(identifier: str | None) -> str:
-    """`public.` を付けたテーブル名を返す。
+    """スキーマ名（既定 `public`）を付けたテーブル名を返す。
 
     Parameters
     ----------
@@ -26,9 +27,9 @@ def qualified_table_name(identifier: str | None) -> str:
     Returns
     -------
     str
-        `public.<テーブル名>`。
+        `<スキーマ>.<テーブル名>`。
     """
-    return "public." + safe_identifier(identifier, "tableName")
+    return vector_schema() + "." + safe_identifier(identifier, "tableName")
 
 
 def _suffixed_name(table_name: str, suffix: str) -> str:

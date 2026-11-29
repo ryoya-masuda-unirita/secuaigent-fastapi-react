@@ -1,6 +1,8 @@
 """ベクトルDB の接続先（移植元 CoreVectorDbTarget）と PostgreSQL への接続。"""
 
+import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -14,6 +16,10 @@ PGROONGA_CONTENT_INDEX_SUFFIX = "_pgroonga_content_idx"
 MAX_IDENTIFIER_LENGTH = 63
 LOAD_AGE_SQL = "LOAD 'age'"
 SEARCH_PATH_SQL = 'SET search_path = ag_catalog, "$user", public'
+# ベクトルのテーブルを置くスキーマ。移植元は public 固定。オンプレの DB はワークフロー（waha）と
+# 分けるため vector にする（#645）。拡張（vector 型・PGroonga）は public に残るので search_path は変えない
+VECTOR_SCHEMA_ENV = "VECTOR_DB_SCHEMA"
+DEFAULT_VECTOR_SCHEMA = "public"
 
 
 def _normalize(value: str | None) -> str:
@@ -414,6 +420,35 @@ def safe_identifier(identifier: str | None, field_name: str = "tableName") -> st
     if IDENTIFIER_PATTERN.fullmatch(normalized) is None:
         raise ValueError(f"{field_name} must match [A-Za-z_][A-Za-z0-9_]{{0,62}}")
     return normalized
+
+
+def vector_schema(environ: Mapping[str, str] | None = None) -> str:
+    """ベクトルのテーブルを置くスキーマ名を返す。
+
+    環境変数 `VECTOR_DB_SCHEMA` があればそれを使い、なければ移植元どおり `public`。
+    SQL に埋め込むため、テーブル名と同じ規則で検証する。テストで切り替えられるよう、
+    import 時ではなく呼ぶたびに読む。
+
+    Parameters
+    ----------
+    environ : Mapping[str, str] | None
+        環境変数。None なら ``os.environ``。
+
+    Returns
+    -------
+    str
+        小文字にしたスキーマ名。
+
+    Raises
+    ------
+    ValueError
+        スキーマ名が `[A-Za-z_][A-Za-z0-9_]{0,62}` に合わないとき。
+    """
+    env = os.environ if environ is None else environ
+    value = env.get(VECTOR_SCHEMA_ENV, "").strip()
+    if not value:
+        return DEFAULT_VECTOR_SCHEMA
+    return safe_identifier(value, VECTOR_SCHEMA_ENV)
 
 
 def pgroonga_content_index_name(table_name: str | None) -> str:

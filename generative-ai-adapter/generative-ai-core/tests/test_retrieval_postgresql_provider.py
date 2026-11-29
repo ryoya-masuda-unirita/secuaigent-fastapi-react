@@ -504,7 +504,7 @@ def test_search_client_sql_vector_only_without_filepath_column() -> None:
     assert "JOIN LATERAL" not in sql
     assert sql.endswith("ORDER BY v.embedding <=> %s::vector LIMIT %s")
     assert params == ["[1.0,2.0]", 5]
-    assert connection.executed[0][1] == ("vectors",)
+    assert connection.executed[0][1] == ("public", "vectors")
     assert results[0].id == "id-1"
     assert results[0].rank == 1
     assert results[0].evidence == {"sourceRef.id-1": "file-1"}
@@ -538,3 +538,17 @@ def test_search_client_rejects_unsafe_table_name() -> None:
 
     with pytest.raises(ValueError, match="tableName must match"):
         client.search(target, [1.0], 1)
+
+
+def test_search_client_sql_uses_vector_schema_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """環境変数 VECTOR_DB_SCHEMA を設定すると、そのスキーマのテーブルを検索すること"""
+    monkeypatch.setenv("VECTOR_DB_SCHEMA", "vector")
+    connection = FakeConnection(False, [("id-1", "本文", "file-1", None, None)])
+    client = PsycopgPostgreSqlSearchClient(lambda _target: connection)
+
+    client.search(TARGET, [1.0, 2.0], 5)
+
+    assert connection.executed[0][1] == ("vector", "vectors")
+    assert "FROM vector.vectors v" in connection.executed[1][0]
