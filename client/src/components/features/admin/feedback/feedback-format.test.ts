@@ -79,14 +79,17 @@ describe('buildPageRange', () => {
 
 describe('追加学習のファイル', () => {
   test('回答精度のファイルに質問と回答を書くこと', async () => {
-    const file = buildAccuracyAdditionalLearningContent({
-      id: 'fb1',
-      accuracy: 'accurate',
-      assistantName: 'a',
-      learningFolder: '-',
-      questionSummary: '質問',
-      answerSummary: '',
-    });
+    const file = buildAccuracyAdditionalLearningContent(
+      {
+        id: 'fb1',
+        accuracy: 'accurate',
+        assistantName: 'a',
+        learningFolder: '-',
+        questionSummary: '概要',
+        answerSummary: '概要',
+      },
+      { question: '質問', answer: '' },
+    );
 
     expect(file.name).toBe('追加学習_fb1.md');
     expect(file.type).toBe('text/markdown');

@@ -32,6 +32,7 @@ import {
   CloudSourceError,
   cloudSourceErrorKey,
   fetchAccuracyCloudContent,
+  fetchAccuracyLocalContent,
   type AccuracyLearningSource,
 } from './feedback-learning-source';
 import { FolderModal } from './folder-modal';
@@ -41,6 +42,7 @@ function toAccuracySource(item: FeedbackItem): AccuracyLearningSource {
   return {
     messageId: item.messageId,
     hasServerContent: item.hasServerContent === true,
+    localServer: item.localServer,
   };
 }
 
@@ -102,6 +104,9 @@ export function AccuracyTab() {
       messageId: fb.messageId,
       hasServerContent:
         fb.message?.content?.question != null || fb.message?.content?.answer != null,
+      localServer: fb.message?.assistantId
+        ? data.assistantIdToServerMap?.[fb.message.assistantId]
+        : undefined,
       learningFolder: folders.find((folder) => folder.id === fb.indexId)?.name ?? '-',
       questionSummary: toPlainTableCellText(fb.message?.content?.question ?? ''),
       answerSummary: toPlainTableCellText(fb.message?.content?.answer ?? ''),
@@ -153,10 +158,14 @@ export function AccuracyTab() {
     createAddLearning({
       target: { feedbackId: item.id },
       buildContent: async (destination) => {
-        if (destination === 'LOCAL') return buildAccuracyAdditionalLearningContent(item);
         try {
-          // クラウドへは、確定時に取り直した管理サーバーの原文だけを送る（NAW-1462）
-          const content = await fetchAccuracyCloudContent(toAccuracySource(item));
+          // クラウドへは、確定時に取り直した管理サーバーの原文だけを送る。ローカルへも一覧の概要ではなく、
+          // 管理サーバーまたは回答元のローカル用サーバーから取った原文を送る（NAW-1462 BF-04）
+          const source = toAccuracySource(item);
+          const content =
+            destination === 'LOCAL'
+              ? await fetchAccuracyLocalContent(source)
+              : await fetchAccuracyCloudContent(source);
           return buildAccuracyAdditionalLearningContent(item, content);
         } catch (error) {
           // 送れない理由はここで出す。通信の失敗は api-client の共通エラートーストが出す

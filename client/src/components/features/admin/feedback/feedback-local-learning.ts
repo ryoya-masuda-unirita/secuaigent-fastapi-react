@@ -14,6 +14,8 @@ import type {
   LearningRequestDispatch,
   LocalLearningConnection,
 } from '@/types/training-data.types';
+import { CloudSourceError, LearningContentFetchError } from './feedback-learning-source';
+import { RoomLearningError } from './room-learning-contents';
 
 // 移植元 feedback-list/services/feedback-local-learning.service.ts
 //
@@ -104,9 +106,19 @@ export async function addIfLocalFolder(
   }
   if (!local) return null;
 
+  // 本文を作れない理由・本文取得の通信失敗は、作る側（各タブ・api-client）が案内している。
+  // 下の catch の共通トーストを重ねないよう分けて作り、想定外の失敗だけ共通トーストを出す
+  let content: File;
+  try {
+    content = await buildContent();
+  } catch (error) {
+    if (!isExplainedContentError(error)) {
+      useToastStore.getState().error(i18n.t('COMMON.MESSAGES.ERROR.GENERAL'));
+    }
+    throw error;
+  }
   let file: FeedbackLearningFile;
   try {
-    const content = await buildContent();
     file = await addFeedbackLearning(
       folder,
       target,
@@ -135,4 +147,14 @@ export async function addIfLocalFolder(
   // 操作の途中（接続先あり）なら、追加を確かめてから操作の側で記録する
   if (!connection) await reflectLearnedFile(target, file);
   return file;
+}
+
+/** 本文の作成で、案内を出し済みの失敗（送れない理由・通信エラー） */
+function isExplainedContentError(error: unknown): boolean {
+  return (
+    error instanceof ApiError ||
+    error instanceof LearningContentFetchError ||
+    error instanceof CloudSourceError ||
+    error instanceof RoomLearningError
+  );
 }

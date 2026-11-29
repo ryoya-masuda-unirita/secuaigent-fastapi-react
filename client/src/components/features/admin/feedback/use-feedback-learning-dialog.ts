@@ -286,6 +286,8 @@ export function useFeedbackLearningDialog({
     setSelectedFolder,
     allowedFolders,
     candidatesLoading: candidateState === 'loading',
+    /** 候補を確かめ終えた（取得中・取得失敗でない）。候補外の判定はこのときだけ行う */
+    candidatesChecked: candidateState === 'ready',
     confirmText,
     confirmDisabled,
     confirmDanger,

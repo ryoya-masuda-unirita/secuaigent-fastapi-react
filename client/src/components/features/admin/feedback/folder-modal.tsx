@@ -52,6 +52,8 @@ export function FolderModal({
     queryKey: ['feedback', 'cloud-source', sourceKey],
     enabled: hasCloudFolder,
     gcTime: 0,
+    // 失敗は「確認できない」と表示する。再試行で表示を遅らせない（開き直せば調べ直す）
+    retry: false,
     queryFn: () => isCloudAllowed(checkCloudSource),
   });
 
@@ -65,9 +67,24 @@ export function FolderModal({
       ids: folders
         .filter((folder) => folder.type === 'LOCAL' || allowCloud)
         .map((folder) => folder.id),
-      state: hasCloudFolder && cloudQuery.isLoading ? 'loading' : 'ready',
+      // 照会の通信失敗は、正常に調べてクラウド不可だった場合と区別して案内する（移植元 `observeFolderCandidates`）
+      state: !hasCloudFolder
+        ? 'ready'
+        : cloudQuery.isError
+          ? 'failed'
+          : cloudQuery.isLoading
+            ? 'loading'
+            : 'ready',
     };
-  }, [foldersQuery.data, foldersQuery.isError, folders, hasCloudFolder, cloudQuery.data, cloudQuery.isLoading]);
+  }, [
+    foldersQuery.data,
+    foldersQuery.isError,
+    folders,
+    hasCloudFolder,
+    cloudQuery.data,
+    cloudQuery.isError,
+    cloudQuery.isLoading,
+  ]);
 
   const dialog = useFeedbackLearningDialog({
     savedIndexId: initialFolderId,
@@ -90,9 +107,10 @@ export function FolderModal({
             : { description: folder.description }),
         }));
 
-  // 保存済みの学習先が候補から外れたときは、名前と「学習を解除」だけを出す（選択肢には出さない）
+  // 保存済みの学習先が候補から外れたときは、名前と「学習を解除」だけを出す（選択肢には出さない）。
+  // 候補を確かめられなかったとき（照会の通信失敗）も出さない。一時的な失敗で有効な学習を解除させない
   const excludedSelectedFolder =
-    !dialog.candidatesLoading &&
+    dialog.candidatesChecked &&
     dialog.selectedFolder &&
     dialog.selectedFolder === initialFolderId &&
     !dialog.allowedFolders.includes(dialog.selectedFolder)

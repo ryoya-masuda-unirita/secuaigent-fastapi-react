@@ -1,5 +1,7 @@
 import { apiClient } from '@/lib/api-client';
+import { buildLocalMessageContentsUrl } from '@/lib/chat/message-content-endpoint';
 import { API_PATHS } from '@/lib/constants/api-paths';
+import type { ExternalServerInfo } from '@/types/admin/feedback.types';
 import type {
   MessageContentApiItem,
   MessageContentsApiResponse,
@@ -36,6 +38,24 @@ export interface AccuracyLearningSource {
   messageId?: string;
   /** 一覧 API に管理サーバー側の本文があったか */
   hasServerContent: boolean;
+  /** 回答元のローカル用サーバーの接続情報（一覧 API の `assistantIdToServerMap`。本文が無い行だけに返る） */
+  localServer?: ExternalServerInfo;
+}
+
+/**
+ * 学習する本文の取得通信が失敗した。登録リクエストは送っていない。
+ * 本文取得の `ApiError` のままだと、学習先の操作が「登録を送ったが結果が分からない」と区別できないため包む
+ * （移植元 NAW-1462 6156137b5）。通信エラーの案内は api-client の共通エラートーストが出している
+ */
+export class LearningContentFetchError extends Error {
+  /** 元の通信エラー */
+  readonly cause: unknown;
+
+  constructor(message: string, cause: unknown) {
+    super(message);
+    this.name = 'LearningContentFetchError';
+    this.cause = cause;
+  }
 }
 
 /**
@@ -94,6 +114,42 @@ export async function fetchAccuracyCloudContent(
 }
 
 /**
+ * 回答精度の評価行について、ローカルの学習先へ送る原文を取る（移植元 `addAdditionalLearning` の本文取得、NAW-1462 BF-04）。
+ * 一覧に管理サーバー側の本文がある行は管理サーバーから、無い行（セキュア）は回答元のローカル用サーバーから、
+ * 評価した 1 件だけを取る。回答元が分からない・ID が一致しない・生成に失敗している・回答が空なら
+ * `CloudSourceError('missing')` を投げる（一覧の概要 `-` のまま学習させない）
+ */
+export async function fetchAccuracyLocalContent(
+  source: AccuracyLearningSource,
+): Promise<MessageContentApiItem> {
+  const messageId = source.messageId;
+  let contents: MessageContentApiItem[] = [];
+  if (messageId && source.hasServerContent) {
+    contents = await fetchServerContents([messageId]);
+  } else if (messageId && source.localServer?.url && source.localServer.authKey) {
+    // 絶対 URL はベース URL を付けず、401 でもセッションを破棄しない（api-client の仕様）
+    contents = await apiClient.post<MessageContentsApiResponse>(
+      buildLocalMessageContentsUrl(source.localServer.url),
+      { messageIds: [messageId] },
+      { headers: { 'X-Server-Auth-Key': source.localServer.authKey } },
+    );
+  }
+  const content = contents.length === 1 ? contents[0] : undefined;
+  if (
+    !messageId ||
+    content?.messageId !== messageId ||
+    content.status !== 'OK' ||
+    !content.answer?.trim()
+  ) {
+    throw new CloudSourceError(
+      'missing',
+      '評価した回答の原文を確認できないため、追加学習を送りません',
+    );
+  }
+  return content;
+}
+
+/**
  * 満足度のルームについて、学習する会話（表示中の分岐）の原文を管理サーバーから取る。
  * 学習しない過去の分岐は数えない。
  */
@@ -112,16 +168,17 @@ export async function fetchRoomCloudContents(roomId: string): Promise<MessageCon
 
 /**
  * クラウドの学習先を候補に出してよいかを調べる。
- * 送れない理由・照会の失敗のどちらでもクラウドを出さない（ローカルは選べるので false で返す）。
+ * 送れない理由（`CloudSourceError`・`RoomLearningError`）なら false を返す。理由の案内は確定時に出す。
+ * 照会の通信失敗はそのまま投げ、候補の状態を「確認できない」にする（正常に調べてクラウド不可だった場合と区別する。
+ * 移植元 `observeFolderCandidates`）
  */
 export async function isCloudAllowed(check: () => Promise<unknown>): Promise<boolean> {
   try {
     await check();
     return true;
-  } catch {
-    // 送れない理由（CloudSourceError・RoomLearningError）も照会の通信失敗（共通のエラートーストが出る）も、
-    // クラウドを候補から外すだけにする。理由の案内は確定時に出す
-    return false;
+  } catch (error) {
+    if (error instanceof CloudSourceError || error instanceof RoomLearningError) return false;
+    throw error;
   }
 }
 

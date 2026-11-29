@@ -11,6 +11,7 @@ import { server } from '@/test/setup';
 import type { FeedbackLearningFile } from '@/types/training-data.types';
 import * as operation from './feedback-learning-operation';
 import type { AddLearning } from './feedback-learning-operation';
+import { CloudSourceError } from './feedback-learning-source';
 import { FolderModal } from './folder-modal';
 
 // 移植元 feedback-learning-dialog.component.acceptance.spec.ts（NAW-1419）の、ダイアログの表示の受入条件
@@ -62,7 +63,11 @@ const OLD_FILE: FeedbackLearningFile = {
 
 const NEVER_ADD: AddLearning = () => Promise.reject(new Error('送らない'));
 
-function renderModal(initialFolderId: string | null, add: AddLearning = NEVER_ADD) {
+function renderModal(
+  initialFolderId: string | null,
+  add: AddLearning = NEVER_ADD,
+  checkCloudSource: () => Promise<unknown> = () => Promise.resolve(),
+) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onClose = vi.fn();
   render(
@@ -73,7 +78,7 @@ function renderModal(initialFolderId: string | null, add: AddLearning = NEVER_AD
         add={add}
         onReload={() => undefined}
         onClose={onClose}
-        checkCloudSource={() => Promise.resolve()}
+        checkCloudSource={checkCloudSource}
       />
     </QueryClientProvider>,
   );
@@ -97,6 +102,37 @@ afterEach(() => {
 });
 
 describe('FolderModal', () => {
+  test('shows that the folders could not be checked when the cloud source check fails', async () => {
+    /** クラウド可否の本文照会が通信失敗したら、状態欄に確認できない案内を出すこと（NAW-1462） */
+    mockServer([]);
+    renderModal(null, NEVER_ADD, () => Promise.reject(new Error('network')));
+
+    expect(await screen.findByText('FEEDBACK.LEARNING_FOLDER_CHECK_FAILED')).toBeInTheDocument();
+  });
+
+  test('hides the unregister button for the saved folder when the cloud source check fails', async () => {
+    /** 照会の通信失敗で候補を確かめられないときは、登録済みのクラウド先に「学習を解除」を出さないこと */
+    mockServer([OLD_FILE]);
+    renderModal('cloud-a', NEVER_ADD, () => Promise.reject(new Error('network')));
+
+    expect(await screen.findByText('FEEDBACK.LEARNING_FOLDER_CHECK_FAILED')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('feedback-learning-folder-clear-saved-button'),
+    ).not.toBeInTheDocument();
+  });
+
+  test('does not show the check failure when the cloud source is only unconfirmed', async () => {
+    /** 照会は成功しクラウドへ送れないだけなら、確認できない案内を出さないこと */
+    mockServer([]);
+    renderModal(null, NEVER_ADD, () =>
+      Promise.reject(new CloudSourceError('unconfirmed', '確認できない')),
+    );
+
+    expect(await screen.findByTestId('feedback-learning-confirm-button')).toBeDisabled();
+    await waitFor(() => expect(screen.queryByText('CHAT.LOADING')).not.toBeInTheDocument());
+    expect(screen.queryByText('FEEDBACK.LEARNING_FOLDER_CHECK_FAILED')).not.toBeInTheDocument();
+  });
+
   test('学習先が同じままでは確定できず、別の学習先を選ぶと「学習先を変更」と削除する件数を出すこと', async () => {
     mockServer([OLD_FILE]);
     renderModal('cloud-a');

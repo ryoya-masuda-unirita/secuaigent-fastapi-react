@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
+import { LearningContentFetchError } from '@/components/features/admin/feedback/feedback-learning-source';
 import { addIfLocalFolder } from '@/components/features/admin/feedback/feedback-local-learning';
 import { LEARNING_FOLDERS_QUERY_KEY } from '@/hooks/use-training-data';
-import { apiClient } from '@/lib/api-client';
+import { ApiError, apiClient } from '@/lib/api-client';
 import { API_PATHS } from '@/lib/constants/api-paths';
 import { fetchAllPages, totalElementsOf } from '@/lib/utils/fetch-all-pages';
 import type { AssistantApiItem } from '@/types/admin/assistant.types';
@@ -173,18 +174,31 @@ export interface AddAdditionalLearningOptions {
  * 失敗の通知は api-client の共通エラートースト（ローカル用サーバーの HTTP 以外の失敗は `addIfLocalFolder`）が出す
  */
 export function createAddLearning({ target, buildContent }: AddAdditionalLearningOptions): AddLearning {
+  // 本文取得の通信失敗を、登録を送ったあとの失敗と取り違えないよう包む（移植元 NAW-1462 6156137b5）。
+  // そのままだと初回の追加でも「結果不明」が残り、未送信の行を選び直せなくなる
+  const build = async (destination: LearningDestination) => {
+    try {
+      return await buildContent(destination);
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      throw new LearningContentFetchError(
+        '学習する本文を取得できないため、追加学習を送りません',
+        error,
+      );
+    }
+  };
   return async (indexId, operationId, connection, dispatch) => {
     const local = await addIfLocalFolder(
       indexId,
       target,
-      () => buildContent('LOCAL'),
+      () => build('LOCAL'),
       operationId,
       connection,
       dispatch,
     );
     if (local) return local;
     // 初回・再送のどちらもここを通るため、クラウドへ渡す直前の出所の確認は buildContent('CLOUD') に置く
-    const content = await buildContent('CLOUD');
+    const content = await build('CLOUD');
     const body = new FormData();
     if ('feedbackId' in target) body.append('feedbackId', target.feedbackId);
     else body.append('roomId', target.roomId);
