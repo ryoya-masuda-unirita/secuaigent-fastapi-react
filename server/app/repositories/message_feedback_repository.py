@@ -1,5 +1,6 @@
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.engine import Row
+from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.sort import enum_as_string
@@ -19,6 +20,25 @@ _SATISFACTION_COLUMN_BY_STAR = {
     "star2": "average",
     "star1": "poor",
 }
+
+
+def _count_rooms_rated(rating: RoomRating) -> ColumnElement[int]:
+    """指定した満足度のルーム数を、結合で重複した行を除いて数える式を返す。
+
+    `message_feedbacks`と`rooms`を同じユーザーに`LEFT JOIN`すると、ルームの行が
+    回答精度の評価の数だけ増える。`rooms.id`の`DISTINCT`で数え、水増しを防ぐ（NAW-1461）。
+
+    Parameters
+    ----------
+    rating : RoomRating
+        数える満足度。
+
+    Returns
+    -------
+    ColumnElement[int]
+        満足度が`rating`のルームの件数を表す集計式。
+    """
+    return func.count(func.distinct(case((Room.rating == rating, Room.id))))
 
 
 class MessageFeedbackRepository:
@@ -242,11 +262,9 @@ class MessageFeedbackRepository:
         """テナント内の全ユーザーについて、フィードバック件数とルーム満足度別件数を集計する。
 
         `message_feedbacks`（メッセージへの評価）と`rooms`（ルームの満足度評価）は
-        それぞれユーザーに対する独立した`LEFT JOIN`であり、両者を紐付ける結合条件がない。
-        そのため、あるユーザーが複数件のメッセージフィードバックと複数件の評価済みルームを
-        両方持つ場合、集計前の行数はその直積になり、満足度別件数が実際のルーム評価件数より
-        過大にカウントされ得る。これは移植元（Spring Boot）のネイティブSQLと同一の挙動であり、
-        本実装ではその仕様をそのまま踏襲する。
+        それぞれユーザーに対する独立した`LEFT JOIN`であり、集計前の行数は両者の直積になる。
+        同じルームが回答精度の評価の数だけ重複するため、満足度別件数は
+        `COUNT(DISTINCT CASE ... THEN rooms.id END)`でルーム単位に数える（NAW-1461）。
 
         Parameters
         ----------
@@ -284,17 +302,11 @@ class MessageFeedbackRepository:
                 func.coalesce(
                     func.max(MessageFeedback.updated_at), User.updated_at
                 ).label("latest_updated_at"),
-                func.count(case((Room.rating == RoomRating.EXCELLENT, 1))).label(
-                    "excellent"
-                ),
-                func.count(case((Room.rating == RoomRating.VERY_GOOD, 1))).label(
-                    "very_good"
-                ),
-                func.count(case((Room.rating == RoomRating.GOOD, 1))).label("good"),
-                func.count(case((Room.rating == RoomRating.AVERAGE, 1))).label(
-                    "average"
-                ),
-                func.count(case((Room.rating == RoomRating.POOR, 1))).label("poor"),
+                _count_rooms_rated(RoomRating.EXCELLENT).label("excellent"),
+                _count_rooms_rated(RoomRating.VERY_GOOD).label("very_good"),
+                _count_rooms_rated(RoomRating.GOOD).label("good"),
+                _count_rooms_rated(RoomRating.AVERAGE).label("average"),
+                _count_rooms_rated(RoomRating.POOR).label("poor"),
             )
             .select_from(User)
             .outerjoin(

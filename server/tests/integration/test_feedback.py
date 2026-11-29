@@ -595,6 +595,93 @@ class TestFeedbackRouter:
                 "poor": 0,
             }
 
+        async def test_room_rating_counts_are_not_inflated_by_message_feedbacks(
+            self,
+            client: AsyncClient,
+            session: AsyncSession,
+            admin_headers: dict[str, str],
+            feedback_tenant: Tenant,
+            feedback_assistant: Assistant,
+        ) -> None:
+            """回答精度の評価が複数あるユーザーでも、満足度の件数は星ごとにルーム数どおりになること（NAW-1461）"""
+            user = User(
+                id=uuid4(),
+                tenant_id=feedback_tenant.id,
+                login_id="feedback-rating-count",
+                name="Rating Count User",
+                role=UserRole.USER,
+                is_required_password_reset=False,
+            )
+            session.add(user)
+            await session.commit()
+
+            # 星5だけ2ルームにし、星を区別せずに数える誤った直し方でも通らないようにする
+            ratings = [
+                RoomRating.POOR,
+                RoomRating.AVERAGE,
+                RoomRating.GOOD,
+                RoomRating.VERY_GOOD,
+                RoomRating.EXCELLENT,
+                RoomRating.EXCELLENT,
+            ]
+            rooms = [
+                Room(
+                    tenant_id=feedback_tenant.id,
+                    name=f"Rated Room {i}",
+                    default_assistant_id=feedback_assistant.id,
+                    user_id=user.id,
+                    rating=rating,
+                )
+                for i, rating in enumerate(ratings)
+            ]
+            session.add_all(rooms)
+            await session.commit()
+
+            # 回答精度の評価を3件付け、結合で行が3倍に増える状況を作る
+            messages = [
+                Message(
+                    tenant_id=feedback_tenant.id,
+                    room_id=rooms[0].id,
+                    assistant_id=feedback_assistant.id,
+                )
+                for _ in range(3)
+            ]
+            session.add_all(messages)
+            await session.commit()
+            session.add_all(
+                [
+                    MessageFeedback(
+                        tenant_id=feedback_tenant.id,
+                        user_id=user.id,
+                        message_id=message.id,
+                        rating=MessageRating.GOOD,
+                    )
+                    for message in messages
+                ]
+            )
+            await session.commit()
+
+            async with client as c:
+                response = await c.get(
+                    "/api/admin/feedbackUser?satisfaction=star1",
+                    headers=admin_headers,
+                )
+
+            assert response.status_code == 200
+            content = response.json()["feedbacks"]["content"]
+            items = [
+                item for item in content if item["user"]["userId"] == user.login_id
+            ]
+            assert len(items) == 1
+            assert items[0]["feedbackMessageCount"] == 3
+            assert items[0]["feedbackRoomCount"] == {
+                "excellent": 2,
+                "veryGood": 1,
+                "good": 1,
+                "average": 1,
+                "poor": 1,
+            }
+
         async def test_filters_by_response_status_has_response(
             self,
             client: AsyncClient,
