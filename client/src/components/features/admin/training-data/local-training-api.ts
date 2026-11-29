@@ -1,3 +1,5 @@
+import i18n from 'i18next';
+import { useToastStore } from '@/components/shared/toast-store';
 import { apiClient, type ApiRequestOptions, type QueryParams } from '@/lib/api-client';
 import { API_PATHS } from '@/lib/constants/api-paths';
 import type { PagedResponse } from '@/types/api-response.type';
@@ -10,6 +12,7 @@ import type {
   TrainingFileUploadEntry,
 } from '@/types/training-data.types';
 import { normalizeTrainingDataFileListBody, type FileRow } from './training-data-api-normalize';
+import { NotifiedError } from './local-server-call';
 import { toSplitLength } from './training-data-chunk-size';
 import {
   buildLocalServerUrl,
@@ -118,6 +121,13 @@ export async function updateLocalFile(
   userId: string,
   file?: File,
 ): Promise<void> {
+  // 差し替えはローカル用サーバーで作り直し（削除してから追加）になり、分割長が無いと Waha! に渡らない（NAW-1478）
+  const splitLength = toSplitLength(dto.splitLength);
+  if (file && file.size > 0 && splitLength === undefined) {
+    useToastStore.getState().error(i18n.t('LEARNING_DATA.EDIT_DATA_INVALID_SPLIT_LENGTH'));
+    throw new NotifiedError('分割長が指定されていないか、不正です。');
+  }
+
   const server = await resolveLocalServer(folder);
   await apiClient.patch(
     server.url(API_PATHS.LOCAL_SERVER.FILE(folder.id, fileId)),
@@ -126,7 +136,7 @@ export async function updateLocalFile(
       name: file?.name,
       displayName: dto.displayName,
       reference: dto.reference,
-      splitLength: toSplitLength(dto.splitLength),
+      splitLength,
       userId,
       creationServiceName: folder.add,
       deletionServiceName: folder.delete,

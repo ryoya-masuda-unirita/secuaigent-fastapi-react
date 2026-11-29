@@ -18,7 +18,7 @@ import { useTrainingDataStore } from '@/store/training-data-store';
 import type { TrainingDataApiItem, TrainingDataFile } from '@/types/training-data.types';
 import { TrainingDataActionBar } from './training-data-action-bar';
 import { TrainingDataAddModal } from './training-data-add-modal';
-import { DEFAULT_CHUNK_SIZE_PRESET } from './training-data-chunk-size';
+import { DEFAULT_CHUNK_SIZE_PRESET, toSplitLength } from './training-data-chunk-size';
 import { TrainingDataEditModal } from './training-data-edit-modal';
 import { resolveFileUpdaters } from './training-data-files-helper';
 import { applyLinkPrefix } from './training-data-link-prefix';
@@ -390,9 +390,15 @@ export function TrainingDataFilesView({ data, onSync }: TrainingDataFilesViewPro
     );
   };
 
-  const isEditFormValid = (['displayName', 'reference', 'chunkSize'] as const).every(
-    (field) => validateEditField(editValues, field) === null,
-  );
+  // ローカルの既存ファイルの差し替えは作り直しになり、分割長が必須になる（NAW-1478）
+  const isReplacingLocalFile = isLocal && editingFile !== null && (editUploadFile?.size ?? 0) > 0;
+  const invalidReplacementChunkSize =
+    isReplacingLocalFile && toSplitLength(editValues.chunkSize) === undefined;
+
+  const isEditFormValid =
+    (['displayName', 'reference', 'chunkSize'] as const).every(
+      (field) => validateEditField(editValues, field) === null,
+    ) && !invalidReplacementChunkSize;
 
   const handleSubmitEdit = async () => {
     setSubmitted(true);
@@ -406,7 +412,8 @@ export function TrainingDataFilesView({ data, onSync }: TrainingDataFilesViewPro
           data: {
             displayName: editValues.displayName,
             reference: editValues.reference,
-            ...(editValues.chunkSize !== (editingFile.chunkSize || DEFAULT_CHUNK_SIZE_PRESET)
+            ...(isReplacingLocalFile ||
+            editValues.chunkSize !== (editingFile.chunkSize || DEFAULT_CHUNK_SIZE_PRESET)
               ? { chunkSize: editValues.chunkSize }
               : {}),
           },
@@ -627,6 +634,8 @@ export function TrainingDataFilesView({ data, onSync }: TrainingDataFilesViewPro
           uploadFile={editUploadFile}
           previewLoadFailed={editPreviewFailed}
           fileLocked={isEditSubmitting}
+          showReplacementChunkSizeHint={isReplacingLocalFile}
+          invalidReplacementChunkSize={invalidReplacementChunkSize}
           onChange={setEditValues}
           onEditFileChange={handleEditFileChange}
           onRemoveUploadFile={handleRemoveEditUploadFile}

@@ -25,6 +25,10 @@ interface TrainingDataEditModalProps {
   previewLoadFailed: boolean;
   /** 保存の応答を待っている間は、選んだファイルを変えられない */
   fileLocked: boolean;
+  /** ローカルの差し替え中。分割長の入力範囲の案内を出す（NAW-1478） */
+  showReplacementChunkSizeHint?: boolean;
+  /** ローカルの差し替えで分割長が不正。保存を押した後にエラーを出す（NAW-1478） */
+  invalidReplacementChunkSize?: boolean;
   onChange: (values: EditFileValues) => void;
   onEditFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
   onRemoveUploadFile: () => void;
@@ -39,6 +43,8 @@ export function TrainingDataEditModal({
   uploadFile,
   previewLoadFailed,
   fileLocked,
+  showReplacementChunkSizeHint = false,
+  invalidReplacementChunkSize = false,
   onChange,
   onEditFileChange,
   onRemoveUploadFile,
@@ -47,7 +53,10 @@ export function TrainingDataEditModal({
 
   const fieldError = (field: EditFileField) =>
     resolveControlError({ touched: submitted, errors: validateEditField(values, field) }, t);
-  const chunkSizeError = fieldError('chunkSize');
+  const chunkSizeError =
+    submitted && invalidReplacementChunkSize
+      ? t('LEARNING_DATA.EDIT_DATA_INVALID_SPLIT_LENGTH')
+      : fieldError('chunkSize');
   const isUploadImage = uploadFile?.type.startsWith('image/') ?? false;
 
   return (
@@ -158,6 +167,11 @@ export function TrainingDataEditModal({
       <fieldset className="flex flex-col gap-3 group">
         <div className="fieldset-head">
           <span className="fieldset-title">{t('LEARNING_DATA.EDIT_DATA_CHUNK_SIZE_LABEL')}</span>
+          {showReplacementChunkSizeHint && (
+            <p className="fieldset-support-text" data-testid="training-data-edit-chunk-size-hint">
+              {t('LEARNING_DATA.EDIT_DATA_SPLIT_LENGTH_HINT')}
+            </p>
+          )}
         </div>
         <ChunkSelect
           placeholder={t('LEARNING_DATA.EDIT_DATA_CHUNK_SIZE_PLACEHOLDER')}
@@ -167,7 +181,11 @@ export function TrainingDataEditModal({
           error={chunkSizeError ? ' ' : ''}
           onValueChange={(chunkSize) => onChange({ ...values, chunkSize: chunkSize ?? '' })}
         />
-        {chunkSizeError && <span className="text-xs text-status-error">{chunkSizeError}</span>}
+        {chunkSizeError && (
+          <span className="text-xs text-status-error" data-testid="training-data-edit-chunk-size-error">
+            {chunkSizeError}
+          </span>
+        )}
       </fieldset>
 
     </div>
