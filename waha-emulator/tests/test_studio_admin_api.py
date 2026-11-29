@@ -303,6 +303,7 @@ def test_env_var_names_returns_names_without_values() -> None:
         "BEDROCK_API_KEY": "secret-value",
         "EMPTY_TOKEN": "",
         "WAHA_STUDIO_DATABASE_URL": "postgresql://user:pass@db/app",
+        "GPG_KEY": "base-image-key",
         "PATH": "/usr/bin",
     }
 

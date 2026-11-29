@@ -14,10 +14,9 @@ from waha_emulator.workflow_config import (
 )
 
 # 画面の「環境変数から選ぶ」に出す名前の末尾。接続の設定に使いそうなものだけに絞る
-# （エミュレーターの内部の設定（WAHA_* の URL など）まで並べないため）
+# （エミュレーターの内部の設定（WAHA_* の URL など）や、ベースイメージの GPG_KEY まで並べないため）
 ENV_VAR_SUFFIXES = (
     "_API_KEY",
-    "_KEY",
     "_TOKEN",
     "_SECRET",
     "_PASSWORD",
