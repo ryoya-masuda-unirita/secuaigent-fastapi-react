@@ -3,6 +3,7 @@ import uuid
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.library_title import LOCAL_TITLE_MARKER
 from app.core.search import escape_like_pattern
 from app.models.group import GroupUser
 from app.models.library import (
@@ -89,6 +90,7 @@ class LibraryRepository:
         sort_by: str,
         sort_dir: str,
         session: AsyncSession,
+        local_library_ids: list[uuid.UUID] | None = None,
     ) -> tuple[list[Library], int]:
         """自身が作成または所属グループに共有されたライブラリをページング・絞り込み付きで取得する。
 
@@ -116,6 +118,9 @@ class LibraryRepository:
             ソート方向（"asc"以外は"desc"扱い）。
         session : AsyncSession
             非同期DBセッション。
+        local_library_ids : list[uuid.UUID] | None
+            secuaigent-server-local でタイトルが ``title`` に一致したライブラリID。
+            タイトルがローカルにある（目印の）ライブラリは、このIDでだけ一致させる。
 
         Returns
         -------
@@ -134,12 +139,17 @@ class LibraryRepository:
             | (Library.id.in_(visible_group_ids_subquery)),
         ]
 
-        if title:
-            conditions.append(
-                func.lower(Library.title).like(
-                    escape_like_pattern(title.lower()), escape="\\"
+        if title and title.strip():
+            # 目印の文字列自体はクラウドの部分一致の対象にしない（NAW-1471）
+            cloud_title_matches = (Library.title != LOCAL_TITLE_MARKER) & func.lower(
+                Library.title
+            ).like(escape_like_pattern(title.lower()), escape="\\")
+            if local_library_ids:
+                conditions.append(
+                    cloud_title_matches | Library.id.in_(local_library_ids)
                 )
-            )
+            else:
+                conditions.append(cloud_title_matches)
 
         if created_by:
             created_by_subquery = select(User.id).where(
@@ -179,6 +189,39 @@ class LibraryRepository:
         )
         result = await session.execute(stmt)
         return list(result.scalars().all()), total
+
+    @staticmethod
+    async def find_visible_stored_locally(
+        tenant_id: str, current_user_id: uuid.UUID, session: AsyncSession
+    ) -> list[Library]:
+        """利用者に見えるライブラリのうち、タイトルがローカルにある（目印の）ものを取得する。
+
+        Parameters
+        ----------
+        tenant_id : str
+            テナントID。
+        current_user_id : uuid.UUID
+            現在のログインユーザーID。
+        session : AsyncSession
+            非同期DBセッション。
+
+        Returns
+        -------
+        list[Library]
+            タイトルが目印のライブラリ一覧。
+        """
+        stmt = select(Library).where(
+            Library.tenant_id == tenant_id,
+            Library.title == LOCAL_TITLE_MARKER,
+            (Library.user_id == current_user_id)
+            | (
+                Library.id.in_(
+                    _visible_library_ids_subquery(tenant_id, current_user_id)
+                )
+            ),
+        )
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
 
     @staticmethod
     async def find_by_room_id_and_tenant_id(

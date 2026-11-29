@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.clients.waha_client import ResultStatus
 from app.core.config import Settings
-from app.models import MessageContent
+from app.models import LibraryContent, MessageContent
 from app.schemas.message import CreateMessageContentCommand, UploadedFile
 from app.services.message_content_stream_service import (
     MessageContentStreamService,
@@ -307,7 +307,7 @@ async def test_naw_stream_library_flow(
     fake_naw: FakeNawApiClient,
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    """ライブラリ作成時はスタブ作成・ID 通知・途中経過中継・本文保存・タイトル更新を行うこと"""
+    """ライブラリ作成時はスタブ作成・ID 通知・途中経過中継を行い、タイトルは本文と一緒にローカルに保存して NAW には目印だけを伝えること"""
     fake_waha.on_execute_with_stream_file = write_stream(
         [
             'data:{"type":"library_title_delta","text":" 議事録"}\n\n',
@@ -334,16 +334,79 @@ async def test_naw_stream_library_flow(
     assert fake_naw.calls == [
         ("create_library_stub", ("msg-1", "token-abc", "tenant-1")),
         (
-            "update_library_title",
-            ("library-1", "議事録まとめ", "token-abc", "tenant-1"),
+            "mark_library_title_stored_locally",
+            ("library-1", "token-abc", "tenant-1"),
         ),
     ]
     library = await client.get("/api/libraries/library-1/content")
     assert library.json() == {"data": "# 見出し\n本文"}
+    async with session_factory() as session:
+        entity = await session.get(LibraryContent, "library-1")
+        assert entity is not None
+        assert entity.title == "議事録まとめ"
     text_data = json.loads(
         next(u for u in fake_waha.uploads if u.slot == "textdata").content
     )
     assert text_data["createLibrary"] is True
+
+
+async def _run_library_stream(
+    client: httpx.AsyncClient, fake_waha: FakeWahaClient, title_deltas: list[str]
+) -> None:
+    """指定したタイトルの途中経過でライブラリを作る回答を流す。
+
+    Parameters
+    ----------
+    client : httpx.AsyncClient
+        テスト用の HTTP クライアント。
+    fake_waha : FakeWahaClient
+        Waha! の代わり。
+    title_deltas : list[str]
+        ``library_title_delta`` で流すテキスト。
+    """
+    lines = [
+        f"data:{json.dumps({'type': 'library_title_delta', 'text': t})}\n\n"
+        for t in title_deltas
+    ]
+    lines.append('data:{"type":"library_content_delta","text":"本文"}\n\n')
+    fake_waha.on_execute_with_stream_file = write_stream(lines)
+    await client.post(
+        CONTENT_URL, files=multipart_files({**TEXT_DATA, "createLibrary": True})
+    )
+
+
+async def test_naw_stream_library_blank_title(
+    client: httpx.AsyncClient,
+    fake_waha: FakeWahaClient,
+    fake_naw: FakeNawApiClient,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """生成したタイトルが空のとき、本文はローカルに保存し NAW には何も伝えないこと"""
+    await _run_library_stream(client, fake_waha, ["  "])
+    assert [name for name, _ in fake_naw.calls] == ["create_library_stub"]
+    async with session_factory() as session:
+        entity = await session.get(LibraryContent, "library-1")
+        assert entity is not None
+        assert entity.title is None
+        assert entity.content == "本文"
+
+
+@pytest.mark.parametrize("length", [255, 256])
+async def test_naw_stream_library_long_title(
+    client: httpx.AsyncClient,
+    fake_waha: FakeWahaClient,
+    fake_naw: FakeNawApiClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    length: int,
+) -> None:
+    """生成したタイトルが 255 文字を超えても 255 文字に収めて本文を欠かさず保存し、目印を伝えること"""
+    await _run_library_stream(client, fake_waha, ["あ" * length])
+    assert fake_naw.calls[-1][0] == "mark_library_title_stored_locally"
+    async with session_factory() as session:
+        entity = await session.get(LibraryContent, "library-1")
+        assert entity is not None
+        assert entity.title == "あ" * 255
+        assert entity.content == "本文"
 
 
 async def test_naw_stream_library_stub_failure(

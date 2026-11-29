@@ -5,6 +5,9 @@ import httpx
 
 LIBRARIES_PATH = "/api/libraries"
 TENANT_HEADER = "X-Tenant-ID"
+# 定義元は server の ``app.core.library_title.LOCAL_TITLE_MARKER``。
+# 値を変えるときは server・client と同時に変える（NAW-1471）
+LOCAL_TITLE_MARKER = "__SECURE_LOCAL_TITLE__"
 
 
 class NawApiError(Exception):
@@ -71,21 +74,21 @@ class NawApiClient:
             raise NawApiError("NAW のライブラリスタブ作成応答に id がありません")
         return library_id
 
-    async def update_library_title(
+    async def mark_library_title_stored_locally(
         self,
         library_id: str,
-        title: str,
         access_token: str | None,
         tenant_id: str | None,
     ) -> None:
-        """NAW 本体のライブラリのタイトルを、生成したタイトルで更新する。
+        """NAW 本体のライブラリのタイトルを、タイトルがローカルにあることを示す目印にする。
+
+        タイトル自体はローカルにだけ保存し、NAW には送らない（NAW-1471）。
+        目印が入ると、NAW はそのライブラリを「完成」として一覧に出す。
 
         Parameters
         ----------
         library_id : str
             ``create_library_stub`` で作ったライブラリの ID。
-        title : str
-            Waha! が生成したライブラリのタイトル。
         access_token : str | None
             NAW 本体の API に渡すアクセストークン（Bearer）。
         tenant_id : str | None
@@ -99,7 +102,7 @@ class NawApiClient:
         await self._exchange(
             "PATCH",
             f"{LIBRARIES_PATH}/{library_id}/title",
-            {"title": title},
+            {"title": LOCAL_TITLE_MARKER},
             access_token,
             tenant_id,
         )

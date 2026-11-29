@@ -57,6 +57,8 @@ logger = logging.getLogger(__name__)
 
 TEXT_DATA_FILENAME = "textData.json"
 STREAM_FILE_SUFFIX = ".txt"
+# ローカルの library_contents.title の長さ（NAW の libraries.title と同じ）
+LIBRARY_TITLE_MAX_LENGTH = 255
 
 # NAW 互換モードでクライアントへ中継するストリームファイルのイベント
 FORWARD_EVENT_TYPES = frozenset(
@@ -103,6 +105,25 @@ class StreamSession:
     message_content_id: str
     message_id: str
     stream_file_path: Path
+
+
+def _truncate_library_title(title: str) -> str:
+    """生成したタイトルを、ローカルの ``library_contents.title`` の長さに切り詰める。
+
+    タイトルと本文を同じ行に保存するため、長すぎるタイトルで本文まで保存できなく
+    ならないよう、NAW の生成処理と同じく切り詰める。
+
+    Parameters
+    ----------
+    title : str
+        生成したタイトル。
+
+    Returns
+    -------
+    str
+        255 文字以内のタイトル。
+    """
+    return title[:LIBRARY_TITLE_MAX_LENGTH]
 
 
 @dataclass
@@ -1088,11 +1109,13 @@ class MessageContentStreamService:
         return create_message_content_response(content, files[content.id])
 
     async def _persist_generated_library(self, runtime: StreamRuntime) -> None:
-        """ストリームで受け取ったライブラリの本文を保存し、NAW のタイトルを更新する。
+        """ストリームで受け取ったライブラリのタイトルと本文をローカルに保存する。
 
-        ライブラリを作っていなければ何もしない。タイトルが空なら NAW は更新しない。
-        ライブラリの保存失敗で回答全体を失敗にはしない（移植元どおり）ため、
-        例外はログに出して握りつぶす。
+        タイトルは NAW に送らず、NAW にはタイトルがローカルにあることを示す目印だけを
+        送る（NAW-1471）。ライブラリを作っていなければ何もしない。タイトルが空なら
+        NAW には何も伝えず、NAW の一覧に出さない（タイトルが null のライブラリは
+        「生成中・失敗」の扱い）。ライブラリの保存失敗で回答全体を失敗にはしない
+        （移植元どおり）ため、例外はログに出して握りつぶす。
 
         Parameters
         ----------
@@ -1102,15 +1125,17 @@ class MessageContentStreamService:
         if not runtime.library_id or not runtime.library_id.strip():
             return
         try:
+            title = _truncate_library_title("".join(runtime.library_title).strip())
             async with self._session_factory() as session:
-                await library_content_service.save_content(
-                    session, runtime.library_id, "".join(runtime.library_content)
-                )
-            title = "".join(runtime.library_title).strip()
-            if title:
-                await self._naw.update_library_title(
+                await library_content_service.save_generated_library(
+                    session,
                     runtime.library_id,
-                    title,
+                    title or None,
+                    "".join(runtime.library_content),
+                )
+            if title:
+                await self._naw.mark_library_title_stored_locally(
+                    runtime.library_id,
                     runtime.command.access_token,
                     runtime.command.tenant_id,
                 )

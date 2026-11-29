@@ -12,6 +12,10 @@ class LibraryContent(SQLModel, table=True):
     __tablename__ = "library_contents"
 
     library_id: str = Field(sa_column=Column(String(36), primary_key=True))
+    # セキュアアシスタントのライブラリのタイトルは NAW に送らずここにだけ持つ（NAW-1471）
+    title: str | None = Field(
+        default=None, sa_column=Column(String(255), nullable=True)
+    )
     content: str = Field(sa_column=Column(Text, nullable=False))
     created_at: datetime = Field(
         default_factory=utcnow,

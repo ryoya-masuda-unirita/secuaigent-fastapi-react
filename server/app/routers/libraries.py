@@ -14,7 +14,9 @@ from app.schemas.library import (
     LibraryCreateRequest,
     LibraryGetResponse,
     LibraryListItemResponse,
+    LibraryAssistantResponse,
     LibraryPageResponse,
+    LibrarySearchRequest,
     LibraryUpdateRequest,
     LibraryUpdateResponse,
 )
@@ -64,6 +66,44 @@ async def create_library(
     """ライブラリスタブ作成（ローカルサーバー生成用のメタデータ）"""
     result = await LibraryService.create_library_stub(
         x_tenant_id, current_user, req.messageId, session
+    )
+    return {"data": result}
+
+
+@library_router.post("/search")
+async def search_libraries(
+    req: LibrarySearchRequest,
+    x_tenant_id: str = Depends(get_verified_tenant_id),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, LibraryPageResponse]:
+    """ライブラリ検索（`GET /api/libraries`と同じ条件。検索語・ローカルで一致したIDを本文で受け取る）"""
+    result = await LibraryService.get_libraries(
+        x_tenant_id,
+        current_user,
+        req.page,
+        req.size,
+        req.title,
+        req.createdBy,
+        req.excludeCreatedBy,
+        req.tagIds,
+        req.sortBy,
+        req.sortDir,
+        session,
+        req.localLibraryIds,
+    )
+    return {"data": result}
+
+
+@library_router.get("/local-title-sources")
+async def get_local_title_sources(
+    x_tenant_id: str = Depends(get_verified_tenant_id),
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_session),
+) -> dict[str, list[LibraryAssistantResponse]]:
+    """ローカルのタイトルの問い合わせ先（見える目印のライブラリのアシスタント）取得"""
+    result = await LibraryService.get_local_title_sources(
+        x_tenant_id, current_user, session
     )
     return {"data": result}
 

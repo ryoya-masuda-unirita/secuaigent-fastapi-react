@@ -23,6 +23,7 @@ from app.models.room import Room
 from app.models.tenant import Tenant
 from app.models.tenant_endpoint import EndpointType, TenantEndpoint
 from app.models.user import User, UserRole
+from app.core.library_title import LOCAL_TITLE_MARKER
 from app.repositories.library_repository import LibraryRepository
 from typing import Any
 
@@ -713,7 +714,9 @@ class TestListLibrariesByRoom:
 
         assert response.status_code == 200
         body = response.json()["data"]
-        assert body == [{"id": str(library.id), "title": library.title}]
+        assert body == [
+            {"id": str(library.id), "title": library.title, "assistant": None}
+        ]
 
     async def test_list_by_room_as_shared_group_member(
         self,
@@ -1191,9 +1194,18 @@ class TestUpdateLibraryTitle:
     """PATCH /api/libraries/{libraryId}/title"""
 
     async def test_update_title_makes_stub_visible_in_list(
-        self, client: AsyncClient, owner_headers: dict[str, str], stub_library: Library
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        owner_headers: dict[str, str],
+        stub_library: Library,
+        message: Message,
+        assistant: Assistant,
     ) -> None:
-        """スタブのタイトルを更新でき、一覧に出るようになること"""
+        """セキュアでないアシスタントのスタブのタイトルを更新でき、一覧に出るようになること"""
+        message.assistant_id = assistant.id
+        session.add(message)
+        await session.commit()
         async with client as c:
             response = await c.patch(
                 f"/api/libraries/{stub_library.id}/title",
@@ -1655,3 +1667,341 @@ class TestDeleteLibrary:
             )
 
         assert response.status_code == 404
+
+
+async def _secure_assistant(session: AsyncSession, tenant_id: str) -> Assistant:
+    """LOCAL_SERVER のエンドポイントを持つセキュアアシスタントを作る。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        非同期DBセッション。
+    tenant_id : str
+        テナントID。
+
+    Returns
+    -------
+    Assistant
+        作ったセキュアアシスタント。
+    """
+    secure = Assistant(
+        tenant_id=tenant_id,
+        type=AssistantType.SECURE,
+        name="Secure",
+        include_history=False,
+    )
+    local = TenantEndpoint(
+        tenant_id=tenant_id,
+        type=EndpointType.LOCAL_SERVER,
+        endpoint_name="local",
+        endpoint="http://local",
+        api_key="local-key",
+    )
+    session.add_all([secure, local])
+    await session.commit()
+    session.add(
+        AssistantEndpoint(
+            assistant_id=secure.id,
+            endpoint_id=local.id,
+            tenant_id=tenant_id,
+            model="local-model",
+        )
+    )
+    await session.commit()
+    return secure
+
+
+async def _library_with(
+    session: AsyncSession,
+    room: Room,
+    user: User,
+    title: str | None,
+    assistant_id: str | None,
+) -> Library:
+    """指定したアシスタントのメッセージに紐づくライブラリを作る。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        非同期DBセッション。
+    room : Room
+        メッセージのルーム。
+    user : User
+        ライブラリの作成者。
+    title : str | None
+        ライブラリのタイトル。
+    assistant_id : str | None
+        メッセージのアシスタントID。
+
+    Returns
+    -------
+    Library
+        作ったライブラリ。
+    """
+    m = Message(
+        tenant_id=room.tenant_id,
+        room_id=room.id,
+        is_create_library=True,
+        assistant_id=assistant_id,
+    )
+    session.add(m)
+    await session.commit()
+    lib = Library(
+        tenant_id=room.tenant_id, message_id=m.id, user_id=user.id, title=title
+    )
+    session.add(lib)
+    await session.commit()
+    await session.refresh(lib)
+    return lib
+
+
+@pytest.mark.asyncio
+class TestSecureLibraryTitle:
+    """セキュアアシスタントのライブラリのタイトル（NAW-1471）"""
+
+    async def test_patch_title_rejects_plain_title_for_secure_assistant(
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        owner_headers: dict[str, str],
+        room: Room,
+        owner_user: User,
+    ) -> None:
+        """セキュアアシスタントのライブラリに平文のタイトルを PATCH すると 400 で、目印は保存できること"""
+        secure = await _secure_assistant(session, room.tenant_id)
+        lib = await _library_with(session, room, owner_user, None, secure.id)
+        async with client as c:
+            plain = await c.patch(
+                f"/api/libraries/{lib.id}/title",
+                json={"title": "議事録"},
+                headers=owner_headers,
+            )
+            marker = await c.patch(
+                f"/api/libraries/{lib.id}/title",
+                json={"title": LOCAL_TITLE_MARKER},
+                headers=owner_headers,
+            )
+        assert plain.status_code == 400
+        assert plain.json()["message"] == (
+            "セキュアアシスタントのライブラリのタイトルは保存できません。"
+        )
+        assert marker.status_code == 200
+        await session.refresh(lib)
+        assert lib.title == LOCAL_TITLE_MARKER
+
+    async def test_patch_title_treats_missing_assistant_as_local(
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        owner_headers: dict[str, str],
+        room: Room,
+        owner_user: User,
+    ) -> None:
+        """アシスタントが無いライブラリはタイトルをローカルに置くものとして平文を 400 にすること"""
+        lib = await _library_with(session, room, owner_user, None, None)
+        async with client as c:
+            response = await c.patch(
+                f"/api/libraries/{lib.id}/title",
+                json={"title": "議事録"},
+                headers=owner_headers,
+            )
+        assert response.status_code == 400
+
+    async def test_patch_title_rejects_marker_for_non_secure_assistant(
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        owner_headers: dict[str, str],
+        room: Room,
+        owner_user: User,
+        assistant: Assistant,
+    ) -> None:
+        """セキュアでないアシスタントのライブラリに目印を PATCH すると 400 になること"""
+        lib = await _library_with(session, room, owner_user, None, assistant.id)
+        async with client as c:
+            response = await c.patch(
+                f"/api/libraries/{lib.id}/title",
+                json={"title": LOCAL_TITLE_MARKER},
+                headers=owner_headers,
+            )
+        assert response.status_code == 400
+        assert response.json()["message"] == "この名前は使えません。"
+
+    @pytest.mark.parametrize(
+        ("current_title", "secure", "new_name"),
+        [
+            (LOCAL_TITLE_MARKER, True, "平文の名前"),
+            ("クラウドの名前", False, LOCAL_TITLE_MARKER),
+            (None, True, "平文の名前"),
+        ],
+    )
+    async def test_put_rejects_name_that_changes_placement(
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        owner_headers: dict[str, str],
+        room: Room,
+        owner_user: User,
+        assistant: Assistant,
+        library_tag: LibraryTag,
+        current_title: str | None,
+        secure: bool,
+        new_name: str,
+    ) -> None:
+        """置き場所が変わる名前の PUT は 400 で、タイトル・タグを変えないこと"""
+        assistant_id = (
+            (await _secure_assistant(session, room.tenant_id)).id
+            if secure
+            else assistant.id
+        )
+        lib = await _library_with(
+            session, room, owner_user, current_title, assistant_id
+        )
+        async with client as c:
+            response = await c.put(
+                f"/api/libraries/{lib.id}",
+                json={"name": new_name, "tags": [library_tag.id]},
+                headers=owner_headers,
+            )
+        assert response.status_code == 400
+        await session.refresh(lib)
+        assert lib.title == current_title
+        assert await _mapped_tag_ids(session, lib.id) == []
+
+    async def test_put_accepts_marker_for_marker_library(
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        owner_headers: dict[str, str],
+        room: Room,
+        owner_user: User,
+        library_tag: LibraryTag,
+    ) -> None:
+        """目印のライブラリに目印を PUT すると、タグを更新できること"""
+        secure = await _secure_assistant(session, room.tenant_id)
+        lib = await _library_with(
+            session, room, owner_user, LOCAL_TITLE_MARKER, secure.id
+        )
+        async with client as c:
+            response = await c.put(
+                f"/api/libraries/{lib.id}",
+                json={"name": LOCAL_TITLE_MARKER, "tags": [library_tag.id]},
+                headers=owner_headers,
+            )
+        assert response.status_code == 200
+        assert await _mapped_tag_ids(session, lib.id) == [library_tag.id]
+
+    async def test_lists_include_assistant(
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        owner_headers: dict[str, str],
+        room: Room,
+        owner_user: User,
+    ) -> None:
+        """一覧（ページ・ルーム）の各行に詳細と同じ形のアシスタントが入り、目印のまま返ること"""
+        secure = await _secure_assistant(session, room.tenant_id)
+        lib = await _library_with(
+            session, room, owner_user, LOCAL_TITLE_MARKER, secure.id
+        )
+        async with client as c:
+            page = await c.get("/api/libraries", headers=owner_headers)
+            by_room = await c.get(
+                f"/api/libraries/{room.id}/list", headers=owner_headers
+            )
+            detail = await c.get(f"/api/libraries/{lib.id}", headers=owner_headers)
+        page_item = page.json()["data"]["content"][0]
+        room_item = by_room.json()["data"][0]
+        assert page_item["title"] == LOCAL_TITLE_MARKER
+        assert page_item["assistant"] == detail.json()["assistant"]
+        assert room_item["assistant"] == detail.json()["assistant"]
+        assert page_item["assistant"]["endpoints"] == [
+            {
+                "type": "LOCAL_SERVER",
+                "destination": "http://local",
+                "apiKey": "local-key",
+            }
+        ]
+
+    async def test_search_matches_local_ids_only_within_visible_range(
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        owner_headers: dict[str, str],
+        room: Room,
+        owner_user: User,
+        unrelated_user: User,
+        assistant: Assistant,
+    ) -> None:
+        """検索で目印は部分一致せず、ローカルで一致した ID は見える範囲の中でだけ一致に入ること"""
+        secure = await _secure_assistant(session, room.tenant_id)
+        local_hit = await _library_with(
+            session, room, owner_user, LOCAL_TITLE_MARKER, secure.id
+        )
+        await _library_with(session, room, owner_user, LOCAL_TITLE_MARKER, secure.id)
+        cloud_hit = await _library_with(
+            session, room, owner_user, "SECURE 議事録", assistant.id
+        )
+        others = await _library_with(
+            session, room, unrelated_user, LOCAL_TITLE_MARKER, secure.id
+        )
+        async with client as c:
+            response = await c.post(
+                "/api/libraries/search",
+                json={
+                    "title": "SECURE",
+                    "localLibraryIds": [str(local_hit.id), str(others.id)],
+                },
+                headers=owner_headers,
+            )
+            without_local = await c.post(
+                "/api/libraries/search", json={"title": "LOCAL"}, headers=owner_headers
+            )
+        assert response.status_code == 200
+        ids = {item["id"] for item in response.json()["data"]["content"]}
+        assert ids == {str(local_hit.id), str(cloud_hit.id)}
+        assert without_local.json()["data"]["content"] == []
+
+    async def test_search_rejects_too_many_local_ids(
+        self, client: AsyncClient, owner_headers: dict[str, str]
+    ) -> None:
+        """localLibraryIds が 10,000 件を超えると 400 になること"""
+        async with client as c:
+            response = await c.post(
+                "/api/libraries/search",
+                json={
+                    "title": "x",
+                    "localLibraryIds": [str(uuid4()) for _ in range(10_001)],
+                },
+                headers=owner_headers,
+            )
+        assert response.status_code == 400
+        assert response.json()["message"] == (
+            "検索に一致するライブラリが多すぎます。検索語を変えてください"
+        )
+
+    async def test_local_title_sources_returns_unique_assistants(
+        self,
+        session: AsyncSession,
+        client: AsyncClient,
+        owner_headers: dict[str, str],
+        room: Room,
+        owner_user: User,
+        unrelated_user: User,
+        assistant: Assistant,
+    ) -> None:
+        """見えるライブラリのうち目印のもののアシスタントを重複なく返すこと"""
+        secure = await _secure_assistant(session, room.tenant_id)
+        hidden_secure = await _secure_assistant(session, room.tenant_id)
+        await _library_with(session, room, owner_user, LOCAL_TITLE_MARKER, secure.id)
+        await _library_with(session, room, owner_user, LOCAL_TITLE_MARKER, secure.id)
+        await _library_with(session, room, owner_user, "クラウド", assistant.id)
+        await _library_with(
+            session, room, unrelated_user, LOCAL_TITLE_MARKER, hidden_secure.id
+        )
+        async with client as c:
+            response = await c.get(
+                "/api/libraries/local-title-sources", headers=owner_headers
+            )
+        assert response.status_code == 200
+        assert [a["id"] for a in response.json()["data"]] == [secure.id]
