@@ -4,6 +4,7 @@ from uuid import UUID
 from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.credit_quota import enforce_within_quota
 from app.core.room_access import require_viewable_room
 from app.models.assistant import Assistant
 from app.models.room import Room, RoomPin, RoomRating
@@ -350,8 +351,11 @@ class RoomService:
         Raises
         ------
         HTTPException
+            当月のクレジット利用量が上限に達している場合（429）、
             アシスタントが存在しない場合（400）。
         """
+        # 移植元 RoomService.createRoom と同じく、他の検証より先に上限を判定する
+        await enforce_within_quota(tenant_id, session)
         await RoomService._validate_assistant_or_400(
             req.assistantId, tenant_id, session
         )
