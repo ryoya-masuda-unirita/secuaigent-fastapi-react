@@ -4,12 +4,17 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.library_tag_id import normalize_library_tag_ids
+from app.core.library_title import (
+    TitleCheck,
+    check_generated_title,
+    check_rename,
+)
 from app.core.room_access import (
     can_view_room,
     require_owned_room,
     require_viewable_room,
 )
-from app.models.assistant import AssistantType
+from app.models.assistant import Assistant, AssistantType
 from app.models.library import Library
 from app.models.tenant_endpoint import EndpointType
 from app.models.user import User
@@ -40,6 +45,11 @@ from app.schemas.library import (
     LibraryUpdateResponse,
 )
 from app.schemas.message import EndpointResponse
+
+_MARKER_REQUIRED_MESSAGE = (
+    "セキュアアシスタントのライブラリのタイトルは保存できません。"
+)
+_MARKER_NOT_ALLOWED_MESSAGE = "この名前は使えません。"
 
 
 def _parse_library_id(library_id: str) -> uuid.UUID:
@@ -151,6 +161,7 @@ class LibraryService:
         sort_by: str,
         sort_dir: str,
         session: AsyncSession,
+        local_library_ids: list[uuid.UUID] | None = None,
     ) -> LibraryPageResponse:
         """自身が作成または所属グループに共有されたライブラリ一覧をページング付きで取得する。
 
@@ -178,6 +189,8 @@ class LibraryService:
             ソート方向。
         session : AsyncSession
             非同期DBセッション。
+        local_library_ids : list[uuid.UUID] | None
+            secuaigent-server-local でタイトルが一致したライブラリID（NAW-1471）。
 
         Returns
         -------
@@ -196,6 +209,7 @@ class LibraryService:
             sort_by,
             sort_dir,
             session,
+            local_library_ids,
         )
 
         library_ids = [lib.id for lib in libraries]
@@ -208,6 +222,9 @@ class LibraryService:
             await ShareLibraryRepository.find_groups_grouped_by_library_ids(
                 library_ids, tenant_id, session
             )
+        )
+        assistants_by_message_id = await LibraryService._build_assistants_by_message_id(
+            libraries, tenant_id, session
         )
 
         content = [
@@ -225,6 +242,7 @@ class LibraryService:
                     LibrarySharedGroupInfo(id=group_id, name=group_name)
                     for group_id, group_name in groups_by_library_id.get(lib.id, [])
                 ],
+                assistant=assistants_by_message_id.get(lib.message_id),
             )
             for lib in libraries
         ]
@@ -253,7 +271,7 @@ class LibraryService:
         Returns
         -------
         list[LibraryListItemResponse]
-            ルームに紐づくライブラリ一覧（id・titleのみ）。
+            ルームに紐づくライブラリ一覧（id・title・アシスタント）。
 
         Raises
         ------
@@ -265,8 +283,15 @@ class LibraryService:
         libraries = await LibraryRepository.find_by_room_id_and_tenant_id(
             room_id, tenant_id, session
         )
+        assistants_by_message_id = await LibraryService._build_assistants_by_message_id(
+            libraries, tenant_id, session
+        )
         return [
-            LibraryListItemResponse(id=str(lib.id), title=lib.title)
+            LibraryListItemResponse(
+                id=str(lib.id),
+                title=lib.title,
+                assistant=assistants_by_message_id.get(lib.message_id),
+            )
             for lib in libraries
         ]
 
@@ -353,8 +378,34 @@ class LibraryService:
         )
         if assistant is None:
             return None
+        return await LibraryService._to_assistant_response(
+            tenant_id, assistant, session
+        )
+
+    @staticmethod
+    async def _to_assistant_response(
+        tenant_id: str, assistant: Assistant, session: AsyncSession
+    ) -> LibraryAssistantResponse:
+        """アシスタントとそのエンドポイントから、ライブラリの応答のアシスタント情報を作る。
+
+        詳細・一覧で同じ形にするため、ライブラリの応答はすべてこの形を使う。
+
+        Parameters
+        ----------
+        tenant_id : str
+            テナントID。
+        assistant : Assistant
+            対象のアシスタント。
+        session : AsyncSession
+            非同期DBセッション。
+
+        Returns
+        -------
+        LibraryAssistantResponse
+            アシスタント情報。
+        """
         pairs = await AssistantEndpointRepository.find_with_tenant_endpoints_by_assistant_id(
-            assistant_id, tenant_id, session
+            assistant.id, tenant_id, session
         )
         endpoints = [
             EndpointResponse(
@@ -376,6 +427,175 @@ class LibraryService:
             model=pairs[0][0].model if pairs else None,
             endpoints=endpoints,
         )
+
+    @staticmethod
+    async def _find_assistants_by_message_id(
+        libraries: list[Library], tenant_id: str, session: AsyncSession
+    ) -> dict[str, Assistant]:
+        """ライブラリのメッセージIDから、そのメッセージのアシスタントへの対応を作る。
+
+        アシスタントを削除したメッセージは`assistant_id`が null になる（ON DELETE
+        SET NULL）ため除く。その行のアシスタントは含めない。
+
+        Parameters
+        ----------
+        libraries : list[Library]
+            対象のライブラリ一覧。
+        tenant_id : str
+            テナントID。
+        session : AsyncSession
+            非同期DBセッション。
+
+        Returns
+        -------
+        dict[str, Assistant]
+            メッセージIDからアシスタントへの対応。
+        """
+        message_ids = list({lib.message_id for lib in libraries})
+        messages = await MessageRepository.find_by_tenant_id_and_ids(
+            tenant_id, message_ids, session
+        )
+        messages = [m for m in messages if m.assistant_id is not None]
+        assistant_ids = list({m.assistant_id for m in messages if m.assistant_id})
+        assistants = await AssistantRepository.find_by_ids_and_tenant_id(
+            assistant_ids, tenant_id, session
+        )
+        assistants_by_id = {a.id: a for a in assistants}
+        return {
+            m.id: assistants_by_id[m.assistant_id]
+            for m in messages
+            if m.assistant_id in assistants_by_id
+        }
+
+    @staticmethod
+    async def _build_assistants_by_message_id(
+        libraries: list[Library], tenant_id: str, session: AsyncSession
+    ) -> dict[str, LibraryAssistantResponse]:
+        """一覧の各行に載せるアシスタント情報を、メッセージIDごとにまとめて作る。
+
+        同じアシスタントのエンドポイントは1回だけ引く。
+
+        Parameters
+        ----------
+        libraries : list[Library]
+            対象のライブラリ一覧。
+        tenant_id : str
+            テナントID。
+        session : AsyncSession
+            非同期DBセッション。
+
+        Returns
+        -------
+        dict[str, LibraryAssistantResponse]
+            メッセージIDからアシスタント情報への対応。
+        """
+        assistants_by_message_id = await LibraryService._find_assistants_by_message_id(
+            libraries, tenant_id, session
+        )
+        responses: dict[str, LibraryAssistantResponse] = {}
+        for assistant in assistants_by_message_id.values():
+            if assistant.id not in responses:
+                responses[assistant.id] = await LibraryService._to_assistant_response(
+                    tenant_id, assistant, session
+                )
+        return {
+            message_id: responses[assistant.id]
+            for message_id, assistant in assistants_by_message_id.items()
+        }
+
+    @staticmethod
+    async def get_local_title_sources(
+        tenant_id: str, current_user: User, session: AsyncSession
+    ) -> list[LibraryAssistantResponse]:
+        """見えるライブラリのうち、タイトルがローカルにあるもののアシスタントを返す。
+
+        client はこの接続先で secuaigent-server-local にタイトルを検索する（NAW-1471）。
+
+        Parameters
+        ----------
+        tenant_id : str
+            テナントID。
+        current_user : User
+            認証済みユーザー。
+        session : AsyncSession
+            非同期DBセッション。
+
+        Returns
+        -------
+        list[LibraryAssistantResponse]
+            アシスタント情報（重複なし、アシスタントID昇順）。
+        """
+        libraries = await LibraryRepository.find_visible_stored_locally(
+            tenant_id, current_user.id, session
+        )
+        assistants_by_message_id = await LibraryService._find_assistants_by_message_id(
+            libraries, tenant_id, session
+        )
+        unique = {a.id: a for a in assistants_by_message_id.values()}
+        return [
+            await LibraryService._to_assistant_response(
+                tenant_id, unique[assistant_id], session
+            )
+            for assistant_id in sorted(unique)
+        ]
+
+    @staticmethod
+    async def _title_must_be_stored_locally(
+        library: Library, tenant_id: str, session: AsyncSession
+    ) -> bool:
+        """ライブラリのタイトルをローカルに置くべきかを返す。
+
+        セキュアでないアシスタントのライブラリだと確かめられたときだけ False。
+        アシスタントが消えていれば平文をクラウドに残さない側に倒して True にする。
+
+        Parameters
+        ----------
+        library : Library
+            対象のライブラリ。
+        tenant_id : str
+            テナントID。
+        session : AsyncSession
+            非同期DBセッション。
+
+        Returns
+        -------
+        bool
+            ローカルに置くべきなら True。
+        """
+        message = await MessageRepository.find_by_tenant_id_and_id(
+            tenant_id, library.message_id, session
+        )
+        if message is None or message.assistant_id is None:
+            return True
+        assistant = await AssistantRepository.find_by_id_and_tenant_id(
+            message.assistant_id, tenant_id, session
+        )
+        return assistant is None or assistant.type == AssistantType.SECURE
+
+    @staticmethod
+    def _require_title_placement(check: TitleCheck) -> None:
+        """タイトルの置き場所の判定が OK でなければ 400 にする。
+
+        Parameters
+        ----------
+        check : TitleCheck
+            判定結果。
+
+        Raises
+        ------
+        HTTPException
+            置き場所に合わないタイトルの場合400。
+        """
+        if check == TitleCheck.MARKER_REQUIRED:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=_MARKER_REQUIRED_MESSAGE,
+            )
+        if check == TitleCheck.MARKER_NOT_ALLOWED:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=_MARKER_NOT_ALLOWED_MESSAGE,
+            )
 
     @staticmethod
     async def get_library(
@@ -556,13 +776,22 @@ class LibraryService:
         Raises
         ------
         HTTPException
-            ライブラリ・紐づくメッセージが存在しない場合404、所有者でない場合403を返す。
+            ライブラリ・紐づくメッセージが存在しない場合404、所有者でない場合403、
+            タイトルの置き場所に合わないタイトルの場合400を返す。
         """
         library = await LibraryService._get_library_or_404(
             library_id, tenant_id, session
         )
         await LibraryService._require_owned_room_for_library(
             tenant_id, current_user, library, session
+        )
+        LibraryService._require_title_placement(
+            check_generated_title(
+                await LibraryService._title_must_be_stored_locally(
+                    library, tenant_id, session
+                ),
+                title,
+            )
         )
         library.title = title
         saved = await LibraryRepository.save(library, session)
@@ -603,13 +832,25 @@ class LibraryService:
         HTTPException
             ライブラリ・紐づくルームが存在しない場合404、所有者で
             ない場合403、指定グループ・タグの一部が存在しない場合、またはタグIDが
-            ハイフンなし32桁・UUID標準形式のどちらでもない場合400。
+            ハイフンなし32桁・UUID標準形式のどちらでもない場合、タイトルの置き場所に
+            合わない名前の場合400。
         """
         library = await LibraryService._get_library_or_404(
             library_id, tenant_id, session
         )
         await LibraryService._require_owned_room_for_library(
             tenant_id, current_user, library, session
+        )
+
+        # タイトルがあるときは置き場所がタイトルから分かるため、アシスタントを引かない
+        title_must_be_stored_locally = (
+            library.title is None
+            and await LibraryService._title_must_be_stored_locally(
+                library, tenant_id, session
+            )
+        )
+        LibraryService._require_title_placement(
+            check_rename(library.title, title_must_be_stored_locally, req.name)
         )
 
         library.title = req.name

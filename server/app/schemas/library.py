@@ -1,3 +1,4 @@
+import uuid
 from datetime import datetime
 from typing import Annotated
 
@@ -12,6 +13,8 @@ _NAME_REQUIRED_MESSAGE = "ライブラリ名は必須です"
 _MESSAGE_ID_REQUIRED_MESSAGE = "メッセージIDは必須です"
 PAGE_SIZE_MIN = 1
 PAGE_SIZE_MAX = 100
+DEFAULT_PAGE_SIZE = 20
+LOCAL_LIBRARY_IDS_MAX = 10_000
 
 # ライブラリ一覧のクエリパラメータ。移植元`LibraryListPageRequest`の制約と文言。
 LibraryPageNumber = Annotated[
@@ -70,6 +73,41 @@ class LibraryUpdateRequest(RequestModel):
         if not value.strip():
             raise ValueError(_NAME_REQUIRED_MESSAGE)
         return value
+
+
+class LibrarySearchRequest(RequestModel):
+    """ライブラリ検索リクエスト（移植元`LibrarySearchRequest`、NAW-1471）。
+
+    絞り込み条件は`GET /api/libraries`と同じで、secuaigent-server-local でタイトルが
+    一致したIDを加える。検索語をURLに載せないため本文で受け取る。
+    """
+
+    page: Annotated[
+        int,
+        Field(ge=0),
+        ValidationMessages(min_value="ページ番号は0以上である必要があります"),
+    ] = 0
+    size: Annotated[
+        int,
+        Field(ge=PAGE_SIZE_MIN, le=PAGE_SIZE_MAX),
+        ValidationMessages(
+            min_value=f"ページサイズは{PAGE_SIZE_MIN}以上である必要があります",
+            max_value=f"ページサイズは{PAGE_SIZE_MAX}以下である必要があります",
+        ),
+    ] = DEFAULT_PAGE_SIZE
+    title: str | None = None
+    localLibraryIds: Annotated[
+        list[uuid.UUID] | None,
+        Field(max_length=LOCAL_LIBRARY_IDS_MAX),
+        ValidationMessages(
+            size="検索に一致するライブラリが多すぎます。検索語を変えてください"
+        ),
+    ] = None
+    createdBy: str | None = None
+    excludeCreatedBy: str | None = None
+    tagIds: list[uuid.UUID] | None = None
+    sortBy: str = "updatedAt"
+    sortDir: str = "desc"
 
 
 class LibraryCreateRequest(RequestModel):
@@ -155,6 +193,16 @@ class LibrarySharedGroupInfo(BaseModel):
     name: str
 
 
+class LibraryAssistantResponse(BaseModel):
+    """ライブラリ詳細の本文の取得先を決めるためのアシスタント情報。"""
+
+    id: str
+    type: str
+    includeHistory: bool
+    model: str | None
+    endpoints: list[EndpointResponse]
+
+
 class LibraryPageItemResponse(BaseModel):
     """ライブラリ一覧（ページ）の1件分のレスポンス。"""
 
@@ -166,6 +214,8 @@ class LibraryPageItemResponse(BaseModel):
     updatedAt: datetime
     tags: list[LibraryTagInfo]
     sharedGroups: list[LibrarySharedGroupInfo]
+    # タイトルが目印のとき、client はこの接続先にタイトルを問い合わせる（NAW-1471）
+    assistant: LibraryAssistantResponse | None = None
 
 
 class LibraryPageResponse(BaseModel):
@@ -182,16 +232,8 @@ class LibraryListItemResponse(BaseModel):
 
     id: str
     title: str | None
-
-
-class LibraryAssistantResponse(BaseModel):
-    """ライブラリ詳細の本文の取得先を決めるためのアシスタント情報。"""
-
-    id: str
-    type: str
-    includeHistory: bool
-    model: str | None
-    endpoints: list[EndpointResponse]
+    # タイトルが目印のとき、client はこの接続先にタイトルを問い合わせる（NAW-1471）
+    assistant: LibraryAssistantResponse | None = None
 
 
 class LibraryGetResponse(BaseModel):

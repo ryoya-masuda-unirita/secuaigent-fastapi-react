@@ -571,10 +571,19 @@ class TestCreateLibraryStub:
 class TestUpdateLibraryTitle:
     """LibraryService.update_library_title のテスト"""
 
+    @patch(
+        f"{_MODULE}.LibraryService._title_must_be_stored_locally",
+        new_callable=AsyncMock,
+        return_value=False,
+    )
     @patch(f"{_MODULE}.LibraryRepository.save", new_callable=AsyncMock)
     @patch(f"{_MODULE}.require_owned_room", new_callable=AsyncMock)
     async def test_updates_title(
-        self, mock_require_owned_room: MagicMock, mock_save: MagicMock, mocks: _Mocks
+        self,
+        mock_require_owned_room: MagicMock,
+        mock_save: MagicMock,
+        _mock_must_be_local: MagicMock,
+        mocks: _Mocks,
     ) -> None:
         """所有者確認のうえ、タイトルだけを更新してIDを返すこと"""
         library = _library(title=None)
