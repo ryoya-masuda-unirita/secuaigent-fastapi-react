@@ -27,6 +27,8 @@ interface ButtonProps {
   className?: string;
   /** 内部の `<button>` に付ける data-testid */
   dataTestid?: string;
+  /** 内部の `<button>` に付ける data-variant（テストで危険色かを見分ける） */
+  dataVariant?: string;
   onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
 }
 
@@ -86,6 +88,7 @@ export function Button({
   classProps = '',
   className,
   dataTestid,
+  dataVariant,
   onClick,
 }: ButtonProps) {
   const cursorClass = loading ? 'cursor-wait' : disabled ? 'cursor-not-allowed!' : 'cursor-pointer';
@@ -120,6 +123,7 @@ export function Button({
       <button
         type={type}
         data-testid={dataTestid}
+        data-variant={dataVariant}
         className={buttonClass}
         style={style}
         disabled={disabled || loading}

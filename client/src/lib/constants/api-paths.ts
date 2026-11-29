@@ -156,6 +156,10 @@ export const API_PATHS = {
     FILE: (id: string, fileId: string) => `${API_PREFIX}/admin/indexes/${id}/files/${fileId}`,
     ADDITIONAL_LEARNING: (indexId: string) =>
       `${API_PREFIX}/admin/indexes/${indexId}/additionalLearning`,
+    ADDITIONAL_LEARNING_OPERATION: (indexId: string, operationId: string) =>
+      `${API_PREFIX}/admin/indexes/${indexId}/additionalLearning/operations/${operationId}`,
+    ADDITIONAL_LEARNING_OPERATION_CLOSE: (indexId: string, operationId: string) =>
+      `${API_PREFIX}/admin/indexes/${indexId}/additionalLearning/operations/${operationId}/close`,
   },
 
   // ─── ローカル用サーバー（ローカルの学習先フォルダのファイル操作）────────
@@ -168,6 +172,14 @@ export const API_PATHS = {
     SYNC: (indexId: string) => `api/admin/indexes/${indexId}/sync`,
     // ローカル用サーバーの受け口の綴り（Leaning）に合わせる
     ADDITIONAL_LEARNING: (indexId: string) => `api/admin/indexes/${indexId}/additionalLeaning`,
+    FEEDBACK_LEARNING_ADDITION: (indexId: string, operationId: string) =>
+      `api/admin/indexes/${indexId}/additionalLeaning/operations/${operationId}`,
+    FEEDBACK_LEARNING_FILES: (indexId: string) =>
+      `api/admin/indexes/${indexId}/feedback-learning-files`,
+    FEEDBACK_LEARNING_FILE_DELETION: (indexId: string, fileId: string) =>
+      `api/admin/indexes/${indexId}/feedback-learning-files/${fileId}/deletion`,
+    FILE_DELETION_STATUS: (indexId: string, fileId: string) =>
+      `api/admin/indexes/${indexId}/files/${fileId}/deletion-status`,
   },
 
   // ─── User: Glossary ───────────────────────────────────────
@@ -254,6 +266,13 @@ export const API_PATHS = {
     },
     LEARNING_FOLDERS: {
       LIST: `${API_PREFIX}/admin/learning-folders`,
+    },
+    FEEDBACK_LEARNING_FILES: {
+      LIST: `${API_PREFIX}/admin/feedback-learning-files`,
+      FILE: (indexId: string, fileId: string) =>
+        `${API_PREFIX}/admin/feedback-learning-files/${indexId}/${fileId}`,
+      LOCAL: (indexId: string, fileId: string) =>
+        `${API_PREFIX}/admin/feedback-learning-files/${indexId}/${fileId}/local`,
     },
     LIBRARY: {
       LIST: `${API_PREFIX}/libraries`,

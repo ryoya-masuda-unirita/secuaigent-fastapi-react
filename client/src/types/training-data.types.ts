@@ -113,3 +113,27 @@ export interface TrainingDataApiResponse {
 
 /** 追加学習の対象。回答精度タブは `feedbackId`、満足度タブは `roomId` のどちらか一方だけ送る */
 export type AdditionalLearningTarget = { feedbackId: string } | { roomId: string };
+
+/** フィードバックの追加学習で作った学習ファイル（移植元 `FeedbackLearningFile`） */
+export interface FeedbackLearningFile {
+  id: string;
+  indexId: string;
+  createdAt: string;
+  status?: 'ENABLE' | 'DISABLE';
+  /** ローカル用サーバーが返す、追加学習の操作 ID */
+  operationId?: string;
+}
+
+/**
+ * ローカル用サーバーへ送った接続先（移植元 `LocalLearningConnection`）。
+ * 操作の途中で接続先・サービスが変わったら、別の送り先として扱うために残す
+ */
+export interface LocalLearningConnection {
+  endpointId: string;
+  url: string;
+  add?: string;
+  delete?: string;
+}
+
+/** 追加学習のリクエストを送る直前に、操作の排他を取ってから送るための関数（移植元 `LearningRequestDispatch`） */
+export type LearningRequestDispatch = <T>(send: () => Promise<T>) => Promise<T>;

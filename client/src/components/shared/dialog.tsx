@@ -316,6 +316,7 @@ function DialogOverlay({
                             {showConfirm && (
                               <Button
                                 variant={confirmDanger ? 'danger' : 'solid'}
+                                dataVariant={confirmDanger ? 'destructive' : 'primary'}
                                 size="largePcDefault"
                                 heightPx={54}
                                 iconPosition={confirmIcon ? 'left' : 'right'}

@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CircularLoading } from '@/components/shared/circular-loading';
@@ -10,7 +11,8 @@ import { TableList, TableListItem } from '@/components/shared/table-list';
 import { useToastStore } from '@/components/shared/toast-store';
 import type { SelectOption } from '@/components/shared/types';
 import {
-  useAddAdditionalLearning,
+  createAddLearning,
+  feedbackListQueryKey,
   useFeedbackAssistants,
   useFeedbackRooms,
   useLearningFolders,
@@ -35,6 +37,7 @@ import {
   fetchRoomCloudContents,
 } from './feedback-learning-source';
 import { FolderModal } from './folder-modal';
+import { invalidateLearningFolders } from '@/hooks/use-training-data';
 import { fetchRoomContents, RoomLearningError } from './room-learning-contents';
 
 const SORT_FIELD_OPTIONS: SortOption[] = [
@@ -60,10 +63,8 @@ export function SatisfactionTab() {
 
   const assistantsQuery = useFeedbackAssistants();
   const foldersQuery = useLearningFolders();
-  const addMutation = useAddAdditionalLearning();
+  const queryClient = useQueryClient();
   const toast = useToastStore();
-  const [isFetchingContents, setIsFetchingContents] = useState(false);
-  const isAddingLearning = isFetchingContents || addMutation.isPending;
 
   const satisfactionQuery = useFeedbackRooms({
     assistantId: toFilterParam(selectedAssistant),
@@ -129,43 +130,39 @@ export function SatisfactionTab() {
     setCurrentPage(1);
   };
 
-  const submitLearning = async (folderId: string) => {
-    if (!learningItem?.roomId) return;
-    setIsFetchingContents(true);
-    try {
-      const item = learningItem;
-      const roomId = learningItem.roomId;
-      await addMutation.mutateAsync({
-        indexId: folderId,
-        target: { roomId },
-        // ルームのやり取り（画面に表示中の版）の本文を、送信先が決まってから取る。
-        // クラウドへは管理サーバーの原文と一対一で対応する通常の回答だけを送る（NAW-1462）
-        buildContent: async (destination) => {
+  // 確定時に送る追加学習。ルームのやり取り（画面に表示中の版）の本文を、送信先が決まってから取る。
+  // クラウドへは管理サーバーの原文と一対一で対応する通常の回答だけを送る（NAW-1462）
+  const addLearningFor = (item: SatisfactionFeedbackItem, roomId: string) =>
+    createAddLearning({
+      target: { roomId },
+      buildContent: async (destination) => {
+        try {
           const contents =
             destination === 'LOCAL'
               ? await fetchRoomContents(roomId)
               : await fetchRoomCloudContents(roomId);
           return buildSatisfactionAdditionalLearningContent(item, contents);
-        },
-      });
-      setLearningItem(null);
-    } catch (error) {
-      // 送れない理由は、ここでトーストを出す。ダイアログは開いたままにする（移植元と同じ）。
-      // 追加学習の送信自体の失敗は、api-client の共通エラートーストが出す
-      if (error instanceof RoomLearningError) {
-        toast.error(
-          t(
-            error.reason === 'empty'
-              ? 'FEEDBACK.ADD_LEARNING_ROOM_EMPTY'
-              : 'FEEDBACK.ADD_LEARNING_CONTENT_MISSING',
-          ),
-        );
-      } else if (error instanceof CloudSourceError) {
-        toast.error(t(cloudSourceErrorKey(error)));
-      }
-    } finally {
-      setIsFetchingContents(false);
-    }
+        } catch (error) {
+          // 送れない理由は、ここでトーストを出す。送信自体の失敗は api-client の共通エラートーストが出す
+          if (error instanceof RoomLearningError) {
+            toast.error(
+              t(
+                error.reason === 'empty'
+                  ? 'FEEDBACK.ADD_LEARNING_ROOM_EMPTY'
+                  : 'FEEDBACK.ADD_LEARNING_CONTENT_MISSING',
+              ),
+            );
+          } else if (error instanceof CloudSourceError) {
+            toast.error(t(cloudSourceErrorKey(error)));
+          }
+          throw error;
+        }
+      },
+    });
+
+  const reloadAfterLearning = () => {
+    void queryClient.invalidateQueries({ queryKey: feedbackListQueryKey({ roomId: '' }) });
+    invalidateLearningFolders(queryClient);
   };
 
   return (
@@ -378,23 +375,14 @@ export function SatisfactionTab() {
         </div>
       )}
 
-      {learningItem && (
+      {learningItem?.roomId && (
         <FolderModal
           initialFolderId={learningItem.indexId ?? null}
-          isAdding={isAddingLearning}
-          onConfirm={(folderId) => void submitLearning(folderId)}
-          // 取得・送信中に閉じると、あとで別のルームのダイアログを閉じてしまうため、終わるまで閉じさせない
-          onClose={() => {
-            if (!isAddingLearning) setLearningItem(null);
-          }}
-          sourceKey={`satisfaction:${learningItem.id}`}
-          checkCloudSource={() =>
-            learningItem.roomId
-              ? fetchRoomCloudContents(learningItem.roomId)
-              : Promise.reject(
-                  new CloudSourceError('unconfirmed', 'ルームが無いため確認できません'),
-                )
-          }
+          target={{ roomId: learningItem.roomId }}
+          add={addLearningFor(learningItem, learningItem.roomId)}
+          onReload={reloadAfterLearning}
+          onClose={() => setLearningItem(null)}
+          checkCloudSource={() => fetchRoomCloudContents(learningItem.roomId!)}
         />
       )}
     </>
