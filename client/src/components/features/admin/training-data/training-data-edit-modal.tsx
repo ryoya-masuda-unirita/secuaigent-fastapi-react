@@ -29,6 +29,10 @@ interface TrainingDataEditModalProps {
   showReplacementChunkSizeHint?: boolean;
   /** ローカルの差し替えで分割長が不正。保存を押した後にエラーを出す（NAW-1478） */
   invalidReplacementChunkSize?: boolean;
+  /**
+   * チャンク分割を参照表示にするときの現在値（NAW-1476）。undefined は操作可、null は現在値を取得できなかった状態
+   */
+  readOnlyChunkSize?: string | null;
   onChange: (values: EditFileValues) => void;
   onEditFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
   onRemoveUploadFile: () => void;
@@ -45,6 +49,7 @@ export function TrainingDataEditModal({
   fileLocked,
   showReplacementChunkSizeHint = false,
   invalidReplacementChunkSize = false,
+  readOnlyChunkSize,
   onChange,
   onEditFileChange,
   onRemoveUploadFile,
@@ -173,18 +178,31 @@ export function TrainingDataEditModal({
             </p>
           )}
         </div>
-        <ChunkSelect
-          placeholder={t('LEARNING_DATA.EDIT_DATA_CHUNK_SIZE_PLACEHOLDER')}
-          size="lg"
-          className="w-full"
-          value={values.chunkSize || null}
-          error={chunkSizeError ? ' ' : ''}
-          onValueChange={(chunkSize) => onChange({ ...values, chunkSize: chunkSize ?? '' })}
-        />
-        {chunkSizeError && (
-          <span className="text-xs text-status-error" data-testid="training-data-edit-chunk-size-error">
-            {chunkSizeError}
-          </span>
+        {readOnlyChunkSize === undefined ? (
+          <>
+            <ChunkSelect
+              placeholder={t('LEARNING_DATA.EDIT_DATA_CHUNK_SIZE_PLACEHOLDER')}
+              size="lg"
+              className="w-full"
+              value={values.chunkSize || null}
+              error={chunkSizeError ? ' ' : ''}
+              onValueChange={(chunkSize) => onChange({ ...values, chunkSize: chunkSize ?? '' })}
+            />
+            {chunkSizeError && (
+              <span className="text-xs text-status-error" data-testid="training-data-edit-chunk-size-error">
+                {chunkSizeError}
+              </span>
+            )}
+          </>
+        ) : (
+          <>
+            <p data-testid="training-data-edit-chunk-size-readonly">
+              {readOnlyChunkSize ?? t('LEARNING_DATA.EDIT_DATA_CHUNK_SIZE_UNKNOWN')}
+            </p>
+            <p className="fieldset-support-text">
+              {t('LEARNING_DATA.EDIT_DATA_CHUNK_SIZE_REPLACEMENT_ONLY')}
+            </p>
+          </>
         )}
       </fieldset>
 

@@ -332,7 +332,7 @@ export function useDeleteTrainingFiles(id: string, folder?: TrainingDataApiItem)
 interface UpdateTrainingFileVariables {
   fileId: string;
   data: Partial<TrainingDataFile>;
-  /** 更新前の行。チャンク分割が変わったとき（とローカルの差し替え）だけ `splitLength` を送るために使う */
+  /** 更新前の行。クラウドでチャンク分割が変わったときだけ `splitLength` を送るために使う */
   currentFile: TrainingDataFile | undefined;
   /** 既定のチャンク分割（行にチャンク分割が無いときの比較用） */
   defaultChunkSize: string;
@@ -354,14 +354,17 @@ export function useUpdateTrainingFile(id: string, folder?: TrainingDataApiItem) 
       const chunkSizeChanged =
         data.chunkSize !== undefined &&
         data.chunkSize !== (currentFile?.chunkSize || defaultChunkSize);
-      // ローカルの差し替えは作り直しになるため、分割長が変わっていなくても送る（NAW-1478）
-      const replacingLocalFile = isLocalFolder(folder) && (uploadFile?.size ?? 0) > 0;
+      // ローカル用サーバーは差し替えのときだけ分割長を使う。差し替えは作り直しになるため変わっていなくても送り（NAW-1478）、
+      // 添付なし・空の添付では変えていても送らない（NAW-1476）
+      const sendSplitLength = isLocalFolder(folder)
+        ? (uploadFile?.size ?? 0) > 0
+        : chunkSizeChanged;
       return patch(
         fileId,
         {
           displayName: data.displayName,
           reference: data.reference,
-          ...(chunkSizeChanged || replacingLocalFile ? { splitLength: data.chunkSize } : {}),
+          ...(sendSplitLength ? { splitLength: data.chunkSize } : {}),
         },
         uploadFile,
       );

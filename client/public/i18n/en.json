@@ -772,6 +772,8 @@
     "EDIT_DATA_LINK_NAME_SUPPORT": "Used as a reference material link in chat.",
     "EDIT_DATA_SPLIT_LENGTH_HINT": "For a custom chunk size, enter a whole number from 100 to 10,000.",
     "EDIT_DATA_INVALID_SPLIT_LENGTH": "Select a valid chunk size before replacing the file.",
+    "EDIT_DATA_CHUNK_SIZE_UNKNOWN": "The current chunk size is unknown.",
+    "EDIT_DATA_CHUNK_SIZE_REPLACEMENT_ONLY": "Select a replacement file to change the chunk size.",
     "EDIT_DATA_CHUNK_SIZE_LABEL": "Chunking Complexity",
     "EDIT_DATA_CHUNK_SIZE_SUPPORT": "Choose a chunk size based on the type of document. The default setting works well in most cases.",
     "EDIT_DATA_CHUNK_SIZE_PLACEHOLDER": "Select chunk size",
