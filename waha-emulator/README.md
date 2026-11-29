@@ -244,46 +244,44 @@ RAG・回答本文だけの出力・Azure OpenAI などを使い分けるとき�
 - 学習・削除・同期は、まだ設定ファイルの定義で動く
 - 失敗理由には、失敗したノードの名前が付く（例: `FAILURE: ノード「検索」: 検索アダプタの実行に失敗しました: …`）
 
-#### 版 2（自由なつなぎ方。Issue #530）
+#### 版 3（線を引けば値が流れる。Issue #629）
 
-`version` を `2` にすると、ノードを自由につなぎ、前のノードの出力を、あとのプロンプトで使えるワークフローを組める。版 1 は、これまでどおり動く（同じ保存先に共存する）。
+`version` を `3` にすると、ノードを自由につなぎ、**線でつながった前のノードの出力が、そのまま次のノードに渡る**ワークフローを組める。利用者は `{{…}}` を書かない。画面（`ui/`）が保存するのはこの形式。
 
-- 画面（`ui/`）は版 2 に対応している。「＋ 生成AI」「＋ 検索」「＋ 条件分岐」などでノードを足し、線を引いて組む
-- 画面の下の「試し実行」から、保存したワークフローに質問を送れる（`POST /admin/workflows/{id}/run`、本文 `{"question": "..."}`。質問は 4000 文字・実行は 120 秒まで）
-- 版 1 のワークフローは、画面で開くと版 2 に変換される（保存するまで、保存先は変わらない）
+- 版 1 は、これまでどおり動く（同じ保存先に共存する）。画面で開くと版 3 に変換して開き、保存すると版 3 になる
+- **版 2（`{{ノードID.text}}` で値を渡す形式。#530）は #629 で読み込みをやめた**。保存先に残っていても起動は止めず、警告ログを出して読み飛ばし、一覧（`GET /admin/workflows`）に `unsupported`（理由）付きで出す。開けない（404）が、削除（`DELETE`）はできる。画面で版 3 として作り直す
+- 試し実行（`POST /admin/workflows/{id}/run`、本文 `{"question": "..."}`。質問は 4000 文字・実行は 120 秒まで）は、`{"output": …, "error": …, "steps": […]}` を返す。`steps` はノードごとの `inputs`（受け取ったもの）・`outputs`（渡したもの）。ノードが失敗しても 200 で、`error` と、失敗したノードまでの `steps` を返す（版 1 は `steps` が空）
 
-| ノード | `config` | 役割 |
-|---|---|---|
-| `start` | なし | 質問（`{{question}}`）・会話履歴（`{{history}}`）を持つ |
-| `llm` | `prompt`（必須）・`properties`（接続）・`outputType`（0 か 2。既定 0）・`inheritContext`（既定 false） | プロンプトを埋めて、生成AI を 1 回呼ぶ。出力は `{{ノードID.text}}` |
-| `template` | `text`（必須） | 変数を埋めた文字列を作る。出力は `{{ノードID.text}}` |
-| `retrieval` | `properties`（検索アダプターの接続。`VDB_*` など）・`query`（検索語のテンプレート。既定 `{{question}}`） | 検索し、引用資料の本文を `{{ノードID.contexts_text}}`（空行で区切ってつないだ文字列）にする |
-| `branch` | `variable`（調べる変数。`judge.text` など）・`operator`（`contains`・`equals`・`empty`）・`value`（`empty` では書かない） | 条件に合えば「はい」（`true`）、合わなければ「いいえ」（`false`）の線をたどる |
-| `end` | `output`（必須） | 回答にする文字列（`{{...}}` を埋め込める）。**複数置ける**（たどり着いた終了が、回答になる） |
+| ノード | `config` | 受け取るもの（入力） | 渡すもの（出力） |
+|---|---|---|---|
+| `start` | なし | server-local からの質問・添付ファイル・会話履歴・textData | 質問（文章）。添付・会話履歴は生成AI のチェックで使う。textData は生成AI・検索にいつも渡る |
+| `llm` | `instruction`（指示。空可）・`properties`（接続）・`includeQuestion`・`includeHistory`・`includeAttachment`（既定 false）・`source` | 文章（＋上流に検索があれば資料） | 答え（文章） |
+| `retrieval` | `properties`（検索アダプターの接続。`VDB_*` など）・`source` | 文章（これで検索する） | 資料と、受け取った文章 |
+| `branch` | `operator`（`contains`・`equals`・`empty`）・`value`（`empty` では書かない）・`source` | 文章 | 受け取った文章を、条件に合えば「はい」（`true`）、合わなければ「いいえ」（`false`）の線へ |
+| `end` | `source` か `fixedText`（決まった文）のどちらか、または空 | 文章 | 回答（server-local に返す JSON）。**複数置ける**（たどり着いた終了が回答になる） |
 
-- 変数は `{{question}}`・`{{history}}`・`{{ノードID.text}}`（生成AI・テンプレート）・`{{ノードID.contexts_text}}`（検索）。**そのノードより前に動くノードの出力だけ**使える（保存の時点で、使えない参照は、どのノードのどの項目かを示して 400 になる）
-- `outputType` が 2 のノードは、回答の本文をそのまま、0 のノードは、回答の JSON の `answer` を、`{{ノードID.text}}` にする。途中のノードは 2 がおすすめ
-- `inheritContext` が true のノードにだけ、会話履歴と添付ファイルを渡す（textData は、いつも渡す）
-- `branch` の `value` は、そのままの文字列で、`{{...}}` は展開しない。大文字小文字は区別しない。`contains`・`equals` は、`value` の前後の空白を無視する
-- `end` の出力が `{{生成AIノード.text}}` 1 つだけなら、そのノードの出力を、そのまま返す（出力モード 0 なら、引用元つきの回答の JSON、2 なら本文だけ）。文字が混ざるときは、埋めた文字列を `answer` にした JSON にする。**server-local が読むのは回答の JSON なので、最後の生成AI は、出力モード 0 にする**
-- 生成AI ノードに `retrieval`（検索ノードの ID）を書くと、その検索の結果を引用資料に、RAG（出力モード 1。`outputType` は書けない）で回答する。回答の `references` に、引用元が入る
-- 線は、条件分岐から出る 2 本に `sourceHandle`（`true`・`false`）を付ける。条件分岐は 2 本とも必要で、ほかのノードの線には付けない
-- **合流（複数の線が入る）・並列・ループは、まだ作れない**。ノードは 50 個まで
+- **生成AI に送る文章**: `指示` と前から来た文章を空行でつなぐ（指示が空なら文章だけ）。`includeQuestion` が true のときは、`【元の質問】` と `【前のノードの出力】` の見出しで分けて送る（入力が開始ノードそのもののときは付けない）。`includeHistory`・`includeAttachment` が true のときだけ、会話履歴・添付ファイルも送る
+- **資料**: 線の上流に検索ノードがあれば、生成AI はその資料を引用資料にして RAG（出力モード 1）で答える。回答の `references` に引用元が入る。資料は線に沿って引き継がれる（根拠チェックの判定にも渡る）
+- **`source`**: 線でつながった直前ではなく、それより前のノードの出力を入力にしたいときだけ書く。上流の `start`（質問）か `llm`（答え）の ID だけ書ける（後ろのノード・別の枝のノードは 400）
+- **終了の回答**: 受け取った文章が生成AI の答えなら、その回答の JSON（引用元つき）をそのまま返す。それ以外（開始の質問、決まった文）は `{"answer": 文章, "filepaths": [], "references": [], "imageExplanations": []}` にする。server-local に返る形は版 1 と同じ
+- 生成AI は出力モード 0（回答の JSON）で動かし、答えの本文を取り出して次に渡す（版 2 の `outputType` はない）
+- 条件分岐の `value` は大文字小文字を区別せず、`contains`・`equals` は前後の空白を無視する
+- 線は、条件分岐から出る 2 本に `sourceHandle`（`true`・`false`）を付ける。**合流（複数の線が入る）・並列・ループは作れない**。ノードは 50 個まで
 
-例（下書き → 推敲）。
+例（下書き → 推敲）。1 つ目の答えが、線で 2 つ目に渡る。
 
 ```json
 {
-  "version": 2, "id": "polish", "name": "推敲", "serviceIds": ["polish"],
+  "version": 3, "id": "polish", "name": "推敲", "serviceIds": ["polish"],
   "nodes": [
     {"id": "start", "type": "start", "position": {"x": 0, "y": 0}},
     {"id": "draft", "type": "llm", "name": "下書き", "position": {"x": 280, "y": 0},
-     "config": {"prompt": "{{question}} に回答してください", "outputType": 2,
+     "config": {"instruction": "次の質問に回答してください", "includeHistory": true,
                 "properties": {"VENDOR": "Echo", "URL": "http://echo.invalid", "API_KEY": "echo", "MODEL_NAME": "echo"}}},
     {"id": "polish", "type": "llm", "name": "推敲", "position": {"x": 560, "y": 0},
-     "config": {"prompt": "次の下書きの誤りを直してください:\n{{draft.text}}",
+     "config": {"instruction": "次の下書きの誤りを直してください", "includeQuestion": true,
                 "properties": {"VENDOR": "Echo", "URL": "http://echo.invalid", "API_KEY": "echo", "MODEL_NAME": "echo"}}},
-    {"id": "end", "type": "end", "position": {"x": 840, "y": 0}, "config": {"output": "{{polish.text}}"}}
+    {"id": "end", "type": "end", "position": {"x": 840, "y": 0}}
   ],
   "edges": [{"source": "start", "target": "draft"}, {"source": "draft", "target": "polish"}, {"source": "polish", "target": "end"}]
 }
@@ -295,21 +293,24 @@ RAG・回答本文だけの出力・Azure OpenAI などを使い分けるとき�
 curl -X POST http://127.0.0.1:8091/admin/workflows -H 'content-type: application/json' --data @polish.json
 ```
 
-`Echo` は質問（プロンプト）をそのまま返すため、2 回目の回答に、1 回目の回答が入って見える。
+**根拠チェック付きの RAG**（検索 → 回答 → 判定 → 条件分岐）は、次のように組む（画面のひな形「根拠チェック付き RAG」と同じ。定義の全体は `tests/studio_support.py` の `rag_check_flow_data`）。
 
-**根拠チェック付きの RAG**（検索 → 回答 → 判定 → 条件分岐）は、次のように組む。定義の全体は `tests/studio_support.py` の `rag_check_flow_data`。
-
-- `start → ret`（検索）`→ answer`（生成AI。`retrieval: ret`）`→ judge`（生成AI。`outputType: 2`。プロンプトに `{{ret.contexts_text}}` と `{{answer.text}}`）`→ check`（条件分岐。`judge.text` が `OK` を含むか）
-- はい: `end-ok`（`{{answer.text}}`）／いいえ: `end-ng`（固定の文）
+- `start → ret`（検索）`→ answer`（生成AI。資料を引用して答える）`→ judge`（生成AI。指示「前のノードの回答が、資料に書いてあれば OK、なければ NG とだけ答えてください」）`→ check`（条件分岐。OK を含むか）
+- はい: `end-ok`（`source: answer`。回答の JSON を引用元つきで返す）／いいえ: `end-ng`（`fixedText` に固定の文）
 
 ### ワークフローエディター（画面）
 
-`ui/`（React + React Flow）は、管理用 API を使って、ノードと線でワークフローを組む画面（Issue #522）。左に一覧、中央にキャンバス、右にプロパティを置く。デプロイは対象外で、開発サーバーで動かす。起動手順は「やりたいこと別の手順」の「画面でワークフローを組む」。
+`ui/`（React + React Flow）は、管理用 API を使って、ノードと線でワークフローを組む画面（Issue #522・#629）。左に一覧、中央にキャンバス、右にノードの設定、下に試し実行を置く。起動手順は「やりたいこと別の手順」の「画面でワークフローを組む」。
 
-- `/admin` は、開発サーバーがエミュレーター（既定は `http://127.0.0.1:8091`。環境変数 `WAHA_URL` で変える）へ中継する。エミュレーターに CORS の設定は要らない
-- 操作: 一覧から開く・`＋ 新規` で作成 → 検索ノードの追加（`＋ 検索ノード`。1 つまで）→ ノードの出力から入力へ線を引く（Delete で消す）→ 右のパネルで名前・プロパティを編集 → `検証`・`保存`（Ctrl/Cmd + S）
-- 線は、開始 →（検索 →）生成AI → 終了の 1 本の鎖だけ引ける。反する線は、引いた時点で理由を出して拒否する（最終判断は保存時のサーバーの検証）
-- プロパティ名は、アダプターの候補（`GET /admin/property-catalog`）から選ぶ。API キー・パスワードは入力中の文字を隠し、保存済みの値は `********` で伏せて「保存済みの値を使います」と表示する（「入れ直す」で変えられる）
+- `/admin` は、開発サーバー（または nginx）がエミュレーターへ中継する。エミュレーターに CORS の設定は要らない
+- 作る: 左の「＋ 新規」で ID・名前・サービス ID（SecuAiGent のアシスタントの「サービスID」に同じ値を入れると、このワークフローが呼ばれる）・ひな形（普通のチャット／RAG チャット／根拠チェック付き RAG）を選ぶ
+- 組む: 上の「＋ 生成AI」「＋ 検索」「＋ 条件分岐」「＋ 終了」でノードを足し、ノードの右の点から次のノードの左の点へ線を引く（線を選んで Delete で消す）。線には何が流れるか（「質問」「答え」「はい: 文章」など）が出る
+- 各ノードのカードと右のパネルに「入力」「出力」が出る。開始ノードは、質問・添付ファイル・会話履歴・textData の 4 つを説明付きで出す
+- 生成AI の設定: 入力にする文章（既定は線でつながった前のノード）、「元の質問も渡す」「会話履歴を渡す」「添付ファイルを渡す」、指示、接続先（Echo・Bedrock・Azure OpenAI のひな形から選ぶと接続のプロパティが埋まる。細かい値は「接続の詳細（プロパティ）」で直す）。送る内容のプレビューが出る
+- 終了の設定: 回答にするもの（前のノードの出力／上流の開始・生成AI／決まった文）
+- 保存（Ctrl/Cmd + S）して、下の「試し実行」に質問を入れると、回答と、ノードごとの「受け取ったもの → 渡したもの」が出る
+- API キー・パスワードは入力中の文字を隠し、保存済みの値は `********` で伏せて「保存済みの値を使います」と表示する
+- 版 2 のワークフローは一覧に「開けません」と理由付きで出る（削除だけできる）
 - 未保存の変更があると、移動・閉じる前に確認を出す
 - 画面の検査コマンド: `npm run lint`・`npm run type-check`・`npm test`・`npm run build`
 - 学習・削除・同期のノードは、まだない

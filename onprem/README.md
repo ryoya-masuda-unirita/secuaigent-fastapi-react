@@ -55,7 +55,7 @@ curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
 ## 画面で組んだワークフローを、server-local から呼ぶ
 
 1. http://127.0.0.1:18092 を開く。ノードと線でワークフローを組む画面
-2. `＋ 新規` で ID・名前・サービス ID（例: `my-chat`）を入れて作成し、`保存` する。検索ノードや、生成AI のプロパティも、画面で編集できる
+2. `＋ 新規` で ID・名前・サービス ID（例: `my-chat`）・ひな形（普通のチャットなど）を選んで作成する。生成AI ノードを選び、右のパネルで「接続先」を `Bedrock` にし、指示を書いて `保存` する。線を引けば前のノードの出力が次に渡る（`{{…}}` は書かない）。下の「試し実行」で、ノードごとの入力・出力を見られる
 3. server-local の `assistantId` に、そのサービス ID を指定して呼ぶ。保存したワークフローは、再起動なしで、そのサービス ID で動く
 
 ```bash
@@ -67,6 +67,7 @@ curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
 - 保存したワークフローは、オンプレの DB（`secuaigent-onprem-db` の `waha` スキーマ）に入る（#644）。エミュレーターを作り直しても残る。`docker compose down -v` は DB の volume も消すので消える。下の「ワークフローの保存先（DB）」
 - 設定ファイル（`WAHA_WORKFLOWS_FILE`）と同じサービス ID を保存すると、保存したほうが優先される。削除すると、設定ファイルの定義に戻る。詳細は [waha-emulator の README](../waha-emulator/README.md#ノードと線で組んだワークフロー管理用-api)
 - エミュレーターを作り直しても（`docker compose up -d --build waha-emulator` など）、画面の再起動は要らない
+- 版 2（`{{…}}` で値を渡す形式。#629 より前に画面で保存したもの）は読み込まれない。画面の一覧に「開けません」と出るので、削除して版 3 で作り直す（消す前の定義は `waha.workflow_history` に残る）
 
 ### ワークフローの保存先（DB）
 
