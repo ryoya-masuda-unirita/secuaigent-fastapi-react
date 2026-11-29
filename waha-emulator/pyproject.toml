@@ -13,6 +13,8 @@ dependencies = [
     "naw-retrieval-adapter",
     # 埋め込みアダプタ（同じワークスペース。ベクトルDB への登録・削除）
     "naw-embedding-adapter",
+    # 画面で組んだワークフローの保存先を DB にするとき（#644）。core 経由でも入るが、直接使うため明示する
+    "psycopg[binary]>=3.2.0",
 ]
 
 [tool.uv.sources]

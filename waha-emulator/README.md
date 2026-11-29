@@ -208,6 +208,8 @@ RAG・回答本文だけの出力・Azure OpenAI などを使い分けるとき�
 - サービス ID が設定ファイル（`WAHA_WORKFLOWS_FILE`）の定義と同じなら、**保存したワークフローが優先**される。削除すると、設定ファイルの定義に戻る
 - `WAHA_STUDIO_DIR` が未設定なら管理用 API は載らず、設定ファイルだけで動く
 - 認証はない（検証用の道具）。保存先は 1 ワークフロー = 1 つの JSON ファイル（`<id>.json`）
+- `WAHA_STUDIO_DATABASE_URL` を設定すると、保存先が PostgreSQL（`WAHA_STUDIO_DB_SCHEMA` のスキーマ。既定 `waha`）になる（#644）。表（ワークフロー・サービス ID の一意制約・変更履歴）は起動時になければ作る。`WAHA_STUDIO_DIR` も設定すると、起動時にそこの JSON のうち DB にない id を取り込む。表の構成と DB クライアントでの確認は [onprem/README.md](../onprem/README.md#ワークフローの保存先db)
+- DB 保存では、秘密のプロパティ（名前が `API_KEY`・`PASSWORD`・`SECRET`・`TOKEN` で終わる）に平文を書くと 400。`${環境変数}` の参照だけを書く（`VENDOR` が `Echo` のノードの `API_KEY` はダミーのため平文でよい）。ファイル保存は従来どおり平文も保存できる
 
 | API | 内容 |
 |---|---|
@@ -405,7 +407,9 @@ Docker では、公開ポート・認証キー・ストリームファイルの�
 | `STREAM_ALLOWED_DIR` | 未設定（Docker では `/app/data/stream-output`） | 設定すると `streamfilepath` をこのディレクトリの中だけに制限する。未設定だと、セッションを開ければ（authkey を知っていれば）任意の既存ファイルに追記できるため、ホストで動かすときも設定する |
 | `SESSION_IDLE_TIMEOUT_SECONDS` | `3600` | この時間使われていないセッション（実行中のジョブがないもの）を、次の `startsession` で破棄する。server-local は失敗時に `endsession` を呼ばない経路がある（学習データの同期など）ため |
 | `WAHA_WORKFLOWS_FILE` | 未設定 | サービス ID → ワークフローの JSON（上の「ワークフローの設定」）。空文字列は未設定。Docker では `/app/config/workflows.example.json` など |
-| `WAHA_STUDIO_DIR` | 未設定 | ノードと線で組んだワークフローの保存先。設定すると管理用 API（`/admin/workflows`）が有効になる。空文字列は未設定 |
+| `WAHA_STUDIO_DIR` | 未設定 | ノードと線で組んだワークフローの保存先。設定すると管理用 API（`/admin/workflows`）が有効になる。空文字列は未設定。`WAHA_STUDIO_DATABASE_URL` と一緒に設定すると、DB への取り込み元になる |
+| `WAHA_STUDIO_DATABASE_URL` | 未設定（`onprem/` の compose では `secuaigent-onprem-db` の `secuaigent_onprem`） | 設定すると、ワークフローの保存先を DB にし、管理用 API を有効にする（`postgresql://user:pass@host:port/db`）。空文字列は未設定。DB につながらなければ起動を失敗させる |
+| `WAHA_STUDIO_DB_SCHEMA` | `waha` | DB 保存の表を置くスキーマ。英小文字・数字・`_` のみ |
 | `LLM_PROVIDER` | `echo` | `WAHA_WORKFLOWS_FILE` がないときの既定。`echo` / `azure_openai` |
 | `AZURE_OPENAI_ENDPOINT` / `AZURE_OPENAI_API_KEY` / `AZURE_OPENAI_DEPLOYMENT` | 空 | `azure_openai` のとき必須。デプロイ名は chat completions の URL のモデル名になる |
 | `TIKA_SERVER_JAR` | Docker では `/opt/tika-server.jar`。ホストでは未設定 | Apache Tika のサーバーの jar。設定があると、旧形式の Office（`.doc`・`.xls`・`.ppt`）・RTF・HTML・EPUB・HWP など（専用のプロセッサが読まない形式）の取り出しに、必要になったとき（遅延起動）に起動して使う。未設定ならテキスト系の形式だけを自前で読む。詳細は [generative-ai-adapter の README](../generative-ai-adapter/README.md#apache-tika-の呼び方移植元との違い) |
@@ -424,6 +428,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run mypy
 ```
 
+- `tests/test_studio_db_store.py`（ワークフローの DB 保存の実 DB テスト）は、`WAHA_STUDIO_TEST_DATABASE_URL` を設定したときだけ動く（未設定なら skip）。テストごとに `waha_test_<hex>` のスキーマを作って最後に消す。onprem の DB なら `WAHA_STUDIO_TEST_DATABASE_URL=postgresql://secuaigent_onprem:secuaigent_onprem_password@127.0.0.1:15432/secuaigent_onprem uv run pytest tests/test_studio_db_store.py`
 - `tests/test_server_local_roundtrip.py` は、リポジトリの `secuaigent-server-local/` を読み込み、server-local の `WahaClient` とアプリ（SSE・同期 API）から ASGI でエミュレーターを呼ぶ。server-local の Waha! の呼び方が変わったら、ここで食い違いが分かる
 - チャット 1 回でどの部品がどの順に動いたかのログの読み方と、Docker での通しの確認手順は [generative-ai-adapter/README.md](../generative-ai-adapter/README.md)
 
