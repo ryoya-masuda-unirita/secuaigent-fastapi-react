@@ -41,7 +41,7 @@ export function UserListMenu({ onEdit, onDelete, isSelf = false }: UserListMenuP
             {!isSelf && (
               <>
                 <hr className="border-border-weak" />
-  
+
                 <div className="flex flex-col gap-1">
                   <button
                     role="menuitem"
