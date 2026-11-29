@@ -5,10 +5,12 @@ import { AppMatIcon } from '@/components/shared/icons/app-mat-icon';
 interface UserListMenuProps {
   onEdit: () => void;
   onDelete: () => void;
+  /** 自分自身の行では削除を出さない（自分自身は削除できない） */
+  isSelf?: boolean;
 }
 
 /** 移植元 user-list-menu.component。行の右端の「編集・削除」メニュー */
-export function UserListMenu({ onEdit, onDelete }: UserListMenuProps) {
+export function UserListMenu({ onEdit, onDelete, isSelf = false }: UserListMenuProps) {
   const { t } = useTranslation();
 
   return (
@@ -36,24 +38,28 @@ export function UserListMenu({ onEdit, onDelete }: UserListMenuProps) {
               </button>
             </div>
 
-            <hr className="border-border-weak" />
-
-            <div className="flex flex-col gap-1">
-              <button
-                role="menuitem"
-                type="button"
-                data-testid="admin-users-delete-button"
-                className="flex items-center gap-2 h-9 px-2 py-1 rounded-lg hover:bg-bg-error transition-colors w-full text-left"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  onDelete();
-                  close();
-                }}
-              >
-                <AppMatIcon icon="delete" className="text-status-error shrink-0 text-[20px]! leading-none!" />
-                <span className="text-label text-status-error truncate">{t('COMMON.DELETE')}</span>
-              </button>
-            </div>
+            {!isSelf && (
+              <>
+                <hr className="border-border-weak" />
+  
+                <div className="flex flex-col gap-1">
+                  <button
+                    role="menuitem"
+                    type="button"
+                    data-testid="admin-users-delete-button"
+                    className="flex items-center gap-2 h-9 px-2 py-1 rounded-lg hover:bg-bg-error transition-colors w-full text-left"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onDelete();
+                      close();
+                    }}
+                  >
+                    <AppMatIcon icon="delete" className="text-status-error shrink-0 text-[20px]! leading-none!" />
+                    <span className="text-label text-status-error truncate">{t('COMMON.DELETE')}</span>
+                  </button>
+                </div>
+              </>
+            )}
           </>
         )}
       />

@@ -236,6 +236,41 @@ describe('ユーザー管理一覧', () => {
       );
       expect(screen.getByTestId('dialog-confirm-button')).toBeInTheDocument();
     });
+
+    test('自分の行のメニューには削除を出さず、他人の行には出すこと', async () => {
+      setAuthUser({ ...FIXTURE_TENANT_ADMIN, id: 'taro' });
+      const user = await renderList();
+
+      await openRowMenu(user, 0);
+      expect(await screen.findByTestId('admin-users-edit-button')).toBeInTheDocument();
+      expect(screen.queryByTestId('admin-users-delete-button')).not.toBeInTheDocument();
+
+      await user.keyboard('{Escape}');
+      await openRowMenu(user, 1);
+      expect(await screen.findByTestId('admin-users-delete-button')).toBeInTheDocument();
+    });
+
+    test('まとめて削除に自分が含まれるときは削除せず、理由のトーストを出すこと', async () => {
+      setAuthUser({ ...FIXTURE_TENANT_ADMIN, id: 'taro' });
+      const deleted: string[] = [];
+      server.use(
+        http.delete(detailPath, ({ params }) => {
+          deleted.push(String(params.loginId));
+          return new HttpResponse(null, { status: 204 });
+        })
+      );
+      const user = await renderList();
+
+      await user.click(screen.getAllByTestId('admin-users-list-row')[0]);
+      await user.click(screen.getAllByTestId('admin-users-list-row')[1]);
+      await user.click(screen.getByText('COMMON.DELETE'));
+
+      expect(useToastStore.getState().toasts.map((toast) => toast.message)).toContain(
+        'ADMIN.USER_MANAGEMENT.DELETE_SELF_NOT_ALLOWED'
+      );
+      expect(screen.queryByTestId('dialog-confirm-button')).not.toBeInTheDocument();
+      expect(deleted).toEqual([]);
+    });
   });
 
   describe('ユーザーの追加', () => {
