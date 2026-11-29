@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import type { ApiRequestOptions } from '@/lib/api-client';
 import { useMessagesStore } from '@/store/messages-store';
 import { useRoomsStore } from '@/store/rooms-store';
 import { useAssistants } from '@/hooks/use-assistants';
@@ -37,8 +38,8 @@ export function useChatActions() {
   }, [assistants, setAssistantCatalog]);
 
   const createNewRoom = useCallback(
-    (assistantId: string) =>
-      useRoomsStore.getState().createNewRoom(assistantId, assistants ?? []),
+    (assistantId: string, options?: Pick<ApiRequestOptions, 'skipGlobalErrorToastStatuses'>) =>
+      useRoomsStore.getState().createNewRoom(assistantId, assistants ?? [], options),
     [assistants],
   );
 

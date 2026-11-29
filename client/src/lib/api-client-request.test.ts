@@ -193,6 +193,25 @@ describe('apiClient のリクエスト', () => {
       expect(handler.mock.calls[0][0].error.status).toBe(400);
     });
 
+    test('指定したステータスの失敗だけ、共通トーストを抑止するとエラーハンドラーに渡ること', async () => {
+      const handler = vi.fn<(context: ApiErrorContext) => void>();
+      setApiErrorHandler(handler);
+      let status = 429;
+      server.use(http.post('*/api/rooms', () => HttpResponse.json({}, { status })));
+
+      await apiClient.post('/api/rooms', {}, { skipGlobalErrorToastStatuses: [429] }).catch(() => undefined);
+      status = 500;
+      await apiClient.post('/api/rooms', {}, { skipGlobalErrorToastStatuses: [429] }).catch(() => undefined);
+      status = 429;
+      await apiClient.post('/api/rooms', {}).catch(() => undefined);
+
+      expect(handler.mock.calls.map(([context]) => [context.error.status, context.skipGlobalErrorToast])).toEqual([
+        [429, true],
+        [500, false],
+        [429, false],
+      ]);
+    });
+
     test('呼び出し側が中断したら、通信エラーにせず元の理由のまま投げること', async () => {
       const handler = vi.fn<(context: ApiErrorContext) => void>();
       setApiErrorHandler(handler);

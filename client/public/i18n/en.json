@@ -555,8 +555,8 @@
       "SAVE_TO_LIBRARY": "Save to library",
       "DELETE_USER_TITLE": "Delete selected message",
       "DELETE_ASSISTANT_TITLE": "Delete selected response",
-      "ERROR_TITLE": "Credit limit reached. Chat usage is restricted.",
-      "ERROR_DESC": "Your usage limit will reset on your next reset date. Please try again after that.",
+      "ERROR_TITLE": "Your workspace has reached its credit limit. Chat usage is restricted.",
+      "ERROR_DESC": "The restriction will be reset on the next renewal date.",
       "ALERT_TITLE": "You have used 80% of your daily credit limit.",
       "ALERT_DESC": "Once you reach the limit, you won't be able to use chat until your next reset date. Please manage your usage carefully."
     },

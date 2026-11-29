@@ -11,6 +11,7 @@ import {
   resolveAssistantModel,
 } from '@/lib/chat/message-content-endpoint';
 import { fetchMessageContents, type ContentFetchFailure } from '@/lib/chat/message-contents-api';
+import { CREDIT_QUOTA_EXCEEDED_STATUS } from '@/lib/chat/credit-quota';
 import { streamMessageContent, type ContentStreamTarget } from '@/lib/chat/message-content-stream';
 import {
   adjustActiveVersionIndexAfterDelete,
@@ -28,6 +29,7 @@ import {
 import { parseReasoningText } from '@/lib/utils/reasoning-text';
 import { buildFirstMessageRenameName } from '@/lib/utils/room-name';
 import { useToastStore } from '@/components/shared/toast-store';
+import { useCreditQuotaNoticeStore } from '@/store/credit-quota-notice-store';
 import { useRoomsStore } from '@/store/rooms-store';
 import type { Assistant } from '@/types/chat/assistant.type';
 import type { FileAttachment } from '@/types/chat/file-attachment.type';
@@ -476,8 +478,10 @@ export const useMessagesStore = create<MessagesStore>((set, get) => {
         isLibrary ? { ...baseHandlers, ...library.handlers } : baseHandlers,
         streamContext.target,
       );
+      useCreditQuotaNoticeStore.getState().clear();
     } catch (error) {
       console.error('Resend message failed', error);
+      useCreditQuotaNoticeStore.getState().showIfExceeded(error);
       patchMessages((msgs) =>
         msgs.map((m) => (m.id === messageContentId ? { ...m, status: 'ERROR' } : m)),
       );
@@ -635,9 +639,11 @@ export const useMessagesStore = create<MessagesStore>((set, get) => {
             messageText: content,
             ...sentMetadata,
           },
-          { responseType: 'text' },
+          // クレジット上限の 429 は共通トーストではなく入力欄の上の表示で知らせる
+          { responseType: 'text', skipGlobalErrorToastStatuses: [CREDIT_QUOTA_EXCEEDED_STATUS] },
         );
         const createdMessageId = parseCreateMessageId(createResponse);
+        useCreditQuotaNoticeStore.getState().clear();
 
         patchMessages((msgs) =>
           msgs.map((m) => {
@@ -697,6 +703,7 @@ export const useMessagesStore = create<MessagesStore>((set, get) => {
         );
       } catch (error) {
         console.error('Send message failed', error);
+        useCreditQuotaNoticeStore.getState().showIfExceeded(error);
         patchMessages((messages) =>
           messages.map((m) => (m.id === pendingAssistantId ? { ...m, status: 'ERROR' } : m)),
         );
@@ -833,9 +840,11 @@ export const useMessagesStore = create<MessagesStore>((set, get) => {
             promptTemplateContent: editedMessage.promptTemplateContent ?? undefined,
             isCreateLibrary: editedMessage.isCreateLibrary,
           },
-          { responseType: 'text' },
+          // クレジット上限の 429 は共通トーストではなく入力欄の上の表示で知らせる
+          { responseType: 'text', skipGlobalErrorToastStatuses: [CREDIT_QUOTA_EXCEEDED_STATUS] },
         );
         const createdMessageId = parseCreateMessageId(createResponse);
+        useCreditQuotaNoticeStore.getState().clear();
 
         patchMessages((msgs) =>
           msgs.map((m) => {
@@ -896,6 +905,7 @@ export const useMessagesStore = create<MessagesStore>((set, get) => {
         );
       } catch (error) {
         console.error('Edit message failed', error);
+        useCreditQuotaNoticeStore.getState().showIfExceeded(error);
         restore();
         library.abort();
       } finally {

@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { apiClient } from '@/lib/api-client';
+import { apiClient, type ApiRequestOptions } from '@/lib/api-client';
 import { API_PATHS } from '@/lib/constants/api-paths';
 import { mapRoomListApiItemToChatRoom, mapRoomListApiResponse } from '@/lib/utils/room-list-mapper';
 import type { Assistant } from '@/types/chat/assistant.type';
@@ -56,7 +56,11 @@ interface RoomsState {
 interface RoomsActions {
   updateRoom: (roomId: string, partial: Partial<ChatRoom>) => void;
   /** 新しいルームを作り、その ID を返す。ID が取れなければ null */
-  createNewRoom: (assistantId: string, assistants: Assistant[]) => Promise<string | null>;
+  createNewRoom: (
+    assistantId: string,
+    assistants: Assistant[],
+    options?: Pick<ApiRequestOptions, 'skipGlobalErrorToastStatuses'>,
+  ) => Promise<string | null>;
   renameRoom: (roomId: string, newName: string) => Promise<void>;
   togglePinRoom: (room: { id: string; isPinned: boolean }) => Promise<void>;
   bulkUpdateRoomPins: (rooms: RoomPinUpdate[]) => Promise<void>;
@@ -260,7 +264,7 @@ export const useRoomsStore = create<RoomsStore>((set, get) => {
       setSearch(updater);
     },
 
-    createNewRoom: async (assistantId, assistants) => {
+    createNewRoom: async (assistantId, assistants, options) => {
       const assistant = assistantId ? assistants.find((a) => a.id === assistantId) : undefined;
       const body: CreateRoomRequest = { name: assistant?.name ?? '', assistantId };
       set({ isCreatingRoom: true });
@@ -268,6 +272,7 @@ export const useRoomsStore = create<RoomsStore>((set, get) => {
         const response = await apiClient.post<CreateRoomResponse | RoomListApiItem>(
           API_PATHS.ROOMS.CREATE,
           body,
+          options,
         );
         const newRoom = mapCreateRoomResponse(response, assistantId);
         if (!newRoom.id) {

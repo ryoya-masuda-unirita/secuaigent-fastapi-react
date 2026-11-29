@@ -7,6 +7,8 @@ import { API_PATHS } from '@/lib/constants/api-paths';
 import { mockPath } from '@/mocks/utils';
 import { setLibraryStreamBridge, type LibraryStreamBridge } from '@/lib/chat/library-stream-bridge';
 import { useToastStore } from '@/components/shared/toast-store';
+import { apiClient } from '@/lib/api-client';
+import { useCreditQuotaNoticeStore } from '@/store/credit-quota-notice-store';
 import { useRoomsStore } from '@/store/rooms-store';
 import type {
   MessageContentApiItem,
@@ -104,6 +106,7 @@ beforeEach(() => {
   useMessagesStore.setState({ assistantCatalog: [], assistants: [NAW_ASSISTANT] });
   useRoomsStore.getState().reset();
   useToastStore.getState().clear();
+  useCreditQuotaNoticeStore.getState().clear();
   setLibraryStreamBridge(null);
 });
 
@@ -616,4 +619,126 @@ describe('古い読み込みの応答', () => {
   });
 });
 
+});
+
+describe('クレジット上限での拒否', () => {
+  const QUOTA_EXCEEDED = 429;
+
+  function exceeded() {
+    return useCreditQuotaNoticeStore.getState().exceeded;
+  }
+
+  async function loadOneTurn() {
+    mockListAndContents(
+      { assistants: [NAW_ASSISTANT], messages: [buildRecord('m1', null)] },
+      [buildContent('m1', '元の回答', 'c1')],
+    );
+    await state().loadMessagesForRoom(ROOM_ID);
+  }
+
+  beforeEach(() => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  });
+
+  test('回答生成が 429 で拒否されたら上限到達のお知らせを出し、assistant を ERROR にすること', async () => {
+    server.use(
+      http.post(mockPath(API_PATHS.MESSAGES.CREATE), () => HttpResponse.text('m-new')),
+      http.post(mockPath(API_PATHS.MESSAGES.CONTENT), () => new HttpResponse(null, { status: QUOTA_EXCEEDED })),
+    );
+
+    await state().sendMessage('こんにちは', undefined, ROOM_ID, []);
+
+    expect(exceeded()).toBe(true);
+    expect(state().messages.find((m) => m.role === 'assistant')?.status).toBe('ERROR');
+    expect(useToastStore.getState().toasts).toEqual([]);
+  });
+
+  test('メッセージ作成が 429 で拒否されたらお知らせを出し、作成は 429 の共通トーストを抑止して送ること', async () => {
+    const post = vi.spyOn(apiClient, 'post');
+    server.use(
+      http.post(mockPath(API_PATHS.MESSAGES.CREATE), () => new HttpResponse(null, { status: QUOTA_EXCEEDED })),
+    );
+
+    await state().sendMessage('こんにちは', undefined, ROOM_ID, []);
+
+    expect(exceeded()).toBe(true);
+    expect(post).toHaveBeenCalledWith(
+      API_PATHS.MESSAGES.CREATE,
+      expect.anything(),
+      expect.objectContaining({ skipGlobalErrorToastStatuses: [QUOTA_EXCEEDED] }),
+    );
+  });
+
+  test('上限以外の失敗ではお知らせを出さず、出ているお知らせも消さないこと', async () => {
+    server.use(
+      http.post(mockPath(API_PATHS.MESSAGES.CREATE), () => new HttpResponse(null, { status: 500 })),
+    );
+
+    await state().sendMessage('こんにちは', undefined, ROOM_ID, []);
+    expect(exceeded()).toBe(false);
+
+    useCreditQuotaNoticeStore.setState({ exceeded: true });
+    await state().sendMessage('もう一度', undefined, ROOM_ID, []);
+    expect(exceeded()).toBe(true);
+  });
+
+  test('次の送信が受け付けられたらお知らせを消すこと', async () => {
+    useCreditQuotaNoticeStore.setState({ exceeded: true });
+    mockSendHandlers('m-new', [{ type: 'message_content', data: buildContent('m-new', '回答', 'c-new') }]);
+
+    await state().sendMessage('こんにちは', undefined, ROOM_ID, []);
+
+    expect(exceeded()).toBe(false);
+  });
+
+  test('編集が 429 で拒否されたらお知らせを出し、編集前の状態に戻すこと', async () => {
+    await loadOneTurn();
+    const before = state().messages;
+    server.use(
+      http.post(mockPath(API_PATHS.MESSAGES.CREATE), () => new HttpResponse(null, { status: QUOTA_EXCEEDED })),
+    );
+
+    await state().editMessage('m1', '編集後の質問', ROOM_ID);
+
+    expect(exceeded()).toBe(true);
+    expect(state().messages).toEqual(before);
+  });
+
+  test('再生成が 429 で拒否されたらお知らせを出し、受け付けられたら消すこと', async () => {
+    await loadOneTurn();
+    server.use(
+      http.post(mockPath(API_PATHS.MESSAGES.CONTENT), () => new HttpResponse(null, { status: QUOTA_EXCEEDED })),
+    );
+
+    await state().regenerateMessage('c1');
+    expect(exceeded()).toBe(true);
+    expect(state().messages.find((m) => m.id === 'c1')?.status).toBe('ERROR');
+
+    server.use(
+      http.post(mockPath(API_PATHS.MESSAGES.CONTENT), () =>
+        sse([{ type: 'message_content', data: buildContent('m1', '新しい回答', 'c1') }]),
+      ),
+    );
+    await state().retryMessage('c1');
+    expect(exceeded()).toBe(false);
+  });
+
+  test('ローカルサーバーの 429 ではお知らせを出さないこと', async () => {
+    useMessagesStore.setState({ assistants: [SECURE_ASSISTANT] });
+    let localCalled = false;
+    server.use(
+      http.post(mockPath(API_PATHS.MESSAGES.CREATE), () => HttpResponse.text('m-new')),
+      http.get(mockPath(API_PATHS.AUTH.SESSION), () => HttpResponse.json({ token: 'waha-token' })),
+      http.post('https://local.test/api/messages/content', () => {
+        localCalled = true;
+        return new HttpResponse(null, { status: QUOTA_EXCEEDED });
+      }),
+    );
+
+    await state().sendMessage('こんにちは', undefined, ROOM_ID, [], { assistantId: SECURE_ASSISTANT.id });
+
+    expect(localCalled).toBe(true);
+    expect(exceeded()).toBe(false);
+    expect(state().messages.find((m) => m.role === 'assistant')?.status).toBe('ERROR');
+  });
 });
