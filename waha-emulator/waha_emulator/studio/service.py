@@ -11,6 +11,7 @@ from http import HTTPStatus
 from typing import Any
 
 from waha_emulator.sessions import SLOT_QUESTION, SlotFile
+from waha_emulator.studio.db_store import ServiceIdConflictError
 from waha_emulator.studio.flow import (
     FLOW_VERSION,
     FlowDefinition,
@@ -22,7 +23,7 @@ from waha_emulator.studio.graph import (
     compile_graph,
     parse_graph,
 )
-from waha_emulator.studio.store import GraphStore
+from waha_emulator.studio.store import ChangeAction, GraphStore, WorkflowStore
 from waha_emulator.studio.validation import GraphError
 from waha_emulator.workflow_config import WorkflowDefinition
 from waha_emulator.workflows.base import Workflow, WorkflowError, WorkflowRequest
@@ -39,6 +40,10 @@ MASK = "********"
 SECRET_NAME_SUFFIXES = ("API_KEY", "PASSWORD", "SECRET", "TOKEN")
 # 値が環境変数の参照 1 つだけのときは、秘密そのものではないので伏せない
 ENV_REFERENCE_ONLY = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
+# Echo の API_KEY は外部に送られないダミー（エディターの新規ノードの既定値が echo）。
+# DB 保存でも平文を許す。Echo のノードでも、検索の VDB_PASSWORD などは許さない
+ECHO_VENDOR = "echo"
+ECHO_DUMMY_SECRET_NAME = "API_KEY"
 
 # 版 1（鎖）と版 2（自由なつなぎ方）のどちらの定義か。id・name・service_ids を持つ
 Definition = GraphDefinition | FlowDefinition
@@ -163,6 +168,41 @@ def mask_secrets(data: Mapping[str, Any]) -> dict[str, Any]:
     return masked
 
 
+def find_plaintext_secrets(data: Any) -> list[tuple[str, str]]:
+    """定義の中の、平文の秘密の値（`${環境変数}` の参照でないもの）を探す。
+
+    VENDOR が Echo のノードの API_KEY は、外部に送られないダミーのため除く。
+    定義の形が不正なときは、見つかった分だけを返す（形の誤りは parse が 400 にする）。
+
+    Parameters
+    ----------
+    data : Any
+        定義（JSON の値）。
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        （ノードの ID、プロパティの名前）。値は含めない。
+    """
+    found: list[tuple[str, str]] = []
+    nodes = data.get("nodes") if isinstance(data, dict) else None
+    if not isinstance(nodes, list):
+        return found
+    for node in nodes:
+        node_id = str(node.get("id")) if isinstance(node, dict) else "?"
+        for path in PROPERTY_PATHS:
+            properties = _property_map(node, path)
+            if properties is None:
+                continue
+            is_echo = str(properties.get("VENDOR", "")).strip().lower() == ECHO_VENDOR
+            for name, value in properties.items():
+                if is_echo and name.upper() == ECHO_DUMMY_SECRET_NAME:
+                    continue
+                if _is_secret_value(name, value):
+                    found.append((node_id, name))
+    return found
+
+
 def restore_masked_values(data: Any, stored: Mapping[str, Any]) -> Any:
     """`********` のまま送られた値を、保存済みの値に戻す。
 
@@ -224,7 +264,7 @@ class StudioService:
 
     def __init__(
         self,
-        store: GraphStore,
+        store: WorkflowStore,
         registry: WorkflowRegistry,
         workflow_factory: WorkflowFactory,
         environ: Mapping[str, str] | None = None,
@@ -233,8 +273,8 @@ class StudioService:
 
         Parameters
         ----------
-        store : GraphStore
-            保存場所。
+        store : WorkflowStore
+            保存場所（ファイルか DB）。
         registry : WorkflowRegistry
             サービス ID → ワークフローの対応。
         workflow_factory : WorkflowFactory
@@ -383,7 +423,9 @@ class StudioService:
             サービス ID が、他のワークフローと重なるとき。
         """
         with self._lock:
-            graph, _ = self._build(self._resolve_masked(data))
+            resolved = self._resolve_masked(data)
+            self._check_plaintext_secrets(resolved)
+            graph, _ = self._build(resolved)
             self._check_service_ids(graph)
 
     def create(self, data: Any) -> dict[str, Any]:
@@ -409,13 +451,14 @@ class StudioService:
         with self._lock:
             # 作成では引き継ぐ保存済みの値がないため、伏せた値のままの定義は弾く
             checked = restore_masked_values(data, {})
+            self._check_plaintext_secrets(checked)
             graph, definition = self._build(checked)
             if graph.id in self._graphs or self._store.exists(graph.id):
                 raise StudioConflictError(f"id「{graph.id}」は、すでにあります")
             self._check_service_ids(graph)
             # 失敗しうる処理（ワークフローの組み立て・保存）を、登録を変える前に済ませる
             workflow = self._factory(graph, definition)
-            self._store.write(graph.id, checked)
+            self._write(graph.id, checked)
             self._activate(graph, workflow, checked)
             return mask_secrets(checked)
 
@@ -447,6 +490,7 @@ class StudioService:
             if graph_id not in self._graphs:
                 raise StudioNotFoundError(graph_id)
             restored = restore_masked_values(data, self._raw[graph_id])
+            self._check_plaintext_secrets(restored)
             graph, definition = self._build(restored)
             if graph.id != graph_id:
                 raise GraphError("本文の id が、パスの id と違います")
@@ -454,7 +498,7 @@ class StudioService:
             # 失敗しうる処理（ワークフローの組み立て・保存）を、登録を変える前に済ませる。
             # 途中で失敗しても、元の保存と登録が残る
             workflow = self._factory(graph, definition)
-            self._store.write(graph_id, restored)
+            self._write(graph_id, restored)
             self._deactivate(graph_id)
             self._activate(graph, workflow, restored)
             return mask_secrets(restored)
@@ -477,6 +521,99 @@ class StudioService:
                 raise StudioNotFoundError(graph_id)
             self._store.delete(graph_id)
             self._deactivate(graph_id)
+
+    def import_files(self, source: GraphStore) -> int:
+        """JSON ファイルのワークフローのうち、保存場所にまだない ID のものを取り込む。
+
+        DB に切り替える前に保存したファイルを移すために使う（何度呼んでも重複しない）。
+        不正な定義・平文の秘密を含む定義・サービス ID が重なる定義は、警告ログを出して
+        読み飛ばす（元のファイルは消さないので、直してから再起動すれば取り込める）。
+        `load()` の前に呼ぶ。
+
+        Parameters
+        ----------
+        source : GraphStore
+            取り込み元のディレクトリ。
+
+        Returns
+        -------
+        int
+            取り込んだ数。
+        """
+        imported = 0
+        with self._lock:
+            for graph_id, data in source.load_all():
+                if self._store.exists(graph_id):
+                    logger.info(
+                        "Workflow import skipped (already saved): id=%s", graph_id
+                    )
+                    continue
+                try:
+                    self._check_plaintext_secrets(data)
+                    graph, definition = self._build(data)
+                    if graph.id != graph_id:
+                        raise GraphError(
+                            f"id（{graph.id}）がファイル名（{graph_id}）と違います"
+                        )
+                    self._factory(graph, definition)
+                    self._write(graph_id, data, action=ChangeAction.IMPORT)
+                except (GraphError, StudioConflictError) as e:
+                    logger.warning(
+                        "Workflow import skipped: id=%s, error=%s", graph_id, e
+                    )
+                    continue
+                imported += 1
+        logger.info("Workflow files imported: count=%d", imported)
+        return imported
+
+    def _check_plaintext_secrets(self, data: Any) -> None:
+        """保存場所が平文の秘密を拒むとき、定義に平文の秘密がないことを確かめる。
+
+        Parameters
+        ----------
+        data : Any
+            定義（伏せた値を戻した後のもの）。
+
+        Raises
+        ------
+        GraphError
+            平文の秘密があるとき（ノードとプロパティの名前を示す。値は示さない）。
+        """
+        if not self._store.rejects_plaintext_secrets:
+            return
+        found = find_plaintext_secrets(data)
+        if found:
+            where = "、".join(
+                f"ノード「{node_id}」の {name}" for node_id, name in found
+            )
+            raise GraphError(
+                f"{where} は平文です。DB には秘密の値を保存しないため、"
+                "${環境変数} の参照で書いてください"
+            )
+
+    def _write(
+        self, graph_id: str, data: dict[str, Any], *, action: ChangeAction | None = None
+    ) -> None:
+        """保存場所に書く。DB の一意制約によるサービス ID の重なりは 409 にする。
+
+        Parameters
+        ----------
+        graph_id : str
+            ワークフローの ID。
+        data : dict[str, Any]
+            定義。
+        action : ChangeAction | None
+            変更履歴に残す操作。None なら保存場所が決める。
+
+        Raises
+        ------
+        StudioConflictError
+            サービス ID が、別のワークフローと重なるとき。
+        """
+        try:
+            self._store.write(graph_id, data, action=action)
+        except ServiceIdConflictError as e:
+            raise StudioConflictError(str(e)) from e
 
     def _resolve_masked(self, data: Any) -> Any:
         """検証のとき、伏せた値を保存済みの値に戻す（保存済みのものがあれば）。

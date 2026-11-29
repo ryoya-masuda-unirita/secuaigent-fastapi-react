@@ -13,11 +13,12 @@ from waha_emulator.config import Settings, get_settings
 from waha_emulator.errors import register_exception_handlers
 from waha_emulator.routers import admin, servicerun
 from waha_emulator.sessions import SessionStore
+from waha_emulator.studio.db_store import DbGraphStore
 from waha_emulator.studio.engine import FlowWorkflow
 from waha_emulator.studio.flow import FlowDefinition
 from waha_emulator.studio.graph_workflow import GraphWorkflow
 from waha_emulator.studio.service import Definition, Plan, StudioService
-from waha_emulator.studio.store import GraphStore
+from waha_emulator.studio.store import GraphStore, WorkflowStore
 from waha_emulator.workflow_config import (
     ADAPTER_EMBEDDING,
     WorkflowConfig,
@@ -238,9 +239,9 @@ def create_app(
     app.state.workflow_registry = registry
     register_exception_handlers(app)
     app.include_router(servicerun.router)
-    if settings.studio_dir is not None:
+    if settings.studio_enabled:
         app.state.studio = _build_studio(
-            settings.studio_dir,
+            settings,
             registry,
             chat_runtime_factory,
             retrieval_runtime_factory,
@@ -251,17 +252,20 @@ def create_app(
 
 
 def _build_studio(
-    directory: Path,
+    settings: Settings,
     registry: WorkflowRegistry,
     chat_runtime_factory: ChatRuntimeFactory | None,
     retrieval_runtime_factory: Callable[[], CoreRetrievalRuntime] | None,
 ) -> StudioService:
     """保存したワークフローの管理を作り、保存済みのものをレジストリに登録する。
 
+    DB の接続先があれば DB に保存し、保存先ディレクトリの JSON のうち DB にないものを
+    取り込む。なければ従来どおり保存先ディレクトリの JSON に保存する。
+
     Parameters
     ----------
-    directory : Path
-        ワークフローの保存先。
+    settings : Settings
+        設定（保存先ディレクトリ・DB の接続先のどちらかがある）。
     registry : WorkflowRegistry
         サービス ID → ワークフロー。
     chat_runtime_factory : ChatRuntimeFactory | None
@@ -273,6 +277,13 @@ def _build_studio(
     -------
     StudioService
         ワークフローの管理。
+
+    Raises
+    ------
+    ValueError
+        保存先がどちらも設定されていないとき。
+    psycopg.Error
+        DB につながらない・表を作れないとき（保存できないまま起動させない）。
     """
 
     def workflow_factory(definition: Definition, plan: Plan) -> Workflow:
@@ -307,7 +318,16 @@ def _build_studio(
             definition, plan, chat_runtime_factory, retrieval_runtime_factory
         )
 
-    studio = StudioService(GraphStore(directory), registry, workflow_factory)
+    store: WorkflowStore
+    if settings.studio_database_url is not None:
+        store = DbGraphStore(settings.studio_database_url, settings.studio_db_schema)
+    elif settings.studio_dir is not None:
+        store = GraphStore(settings.studio_dir)
+    else:
+        raise ValueError("ワークフローの保存先が設定されていません")
+    studio = StudioService(store, registry, workflow_factory)
+    if settings.studio_database_url is not None and settings.studio_dir is not None:
+        studio.import_files(GraphStore(settings.studio_dir))
     studio.load()
     return studio
 

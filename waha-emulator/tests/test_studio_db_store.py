@@ -1,0 +1,171 @@
+"""ワークフローの DB 保存（PostgreSQL）の実 DB テスト（#644）。
+
+`WAHA_STUDIO_TEST_DATABASE_URL` を設定したときだけ動かす（未設定なら skip）。
+テストごとに専用のスキーマ（`waha_test_<hex>`）を作り、最後に消す。
+
+    WAHA_STUDIO_TEST_DATABASE_URL=postgresql://secuaigent_onprem:secuaigent_onprem_password@127.0.0.1:15432/secuaigent_onprem \\
+        uv run python -m pytest tests/test_studio_db_store.py
+"""
+
+import os
+import uuid
+from collections.abc import Iterator
+from typing import Any
+
+import psycopg
+import pytest
+from psycopg import sql
+
+from tests.conftest import make_settings, running_emulator
+from tests.studio_support import flow_data, graph_data
+from waha_emulator.studio.db_store import DbGraphStore, ServiceIdConflictError
+from waha_emulator.studio.store import ChangeAction
+
+DATABASE_URL = os.environ.get("WAHA_STUDIO_TEST_DATABASE_URL", "")
+ADMIN = "/admin/workflows"
+
+pytestmark = pytest.mark.skipif(
+    not DATABASE_URL, reason="WAHA_STUDIO_TEST_DATABASE_URL が未設定"
+)
+
+
+@pytest.fixture
+def schema() -> Iterator[str]:
+    """テスト専用のスキーマ名を返し、終わったらスキーマを消す。
+
+    Yields
+    ------
+    str
+        スキーマ名。
+    """
+    name = f"waha_test_{uuid.uuid4().hex[:12]}"
+    yield name
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute(
+            sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(sql.Identifier(name))
+        )
+
+
+def _rows(schema: str, query: str) -> list[tuple[Any, ...]]:
+    """スキーマ名を埋めた SQL を流し、行を返す。
+
+    Parameters
+    ----------
+    schema : str
+        スキーマ名。
+    query : str
+        `{schema}` を含む SQL。
+
+    Returns
+    -------
+    list[tuple[Any, ...]]
+        行。
+    """
+    with psycopg.connect(DATABASE_URL) as conn:
+        return conn.execute(
+            sql.SQL(query).format(schema=sql.Identifier(schema))
+        ).fetchall()
+
+
+def test_write_inserts_rows_and_history(schema: str) -> None:
+    """作成すると、ワークフロー（版 1）・サービス ID・履歴（create）が入り、読み直せること"""
+    store = DbGraphStore(DATABASE_URL, schema)
+
+    store.write("wf-1", graph_data("wf-1", service_ids=["a", "b"]))
+
+    assert store.exists("wf-1")
+    assert store.load_all() == [("wf-1", graph_data("wf-1", service_ids=["a", "b"]))]
+    assert _rows(schema, "SELECT id, name, revision FROM {schema}.workflows") == [
+        ("wf-1", "ワークフロー wf-1", 1)
+    ]
+    assert _rows(
+        schema,
+        "SELECT service_id, workflow_id FROM {schema}.workflow_service_ids"
+        " ORDER BY service_id",
+    ) == [("a", "wf-1"), ("b", "wf-1")]
+    assert _rows(
+        schema, "SELECT workflow_id, revision, action FROM {schema}.workflow_history"
+    ) == [("wf-1", 1, "create")]
+
+
+def test_update_increments_revision_and_replaces_service_ids(schema: str) -> None:
+    """更新すると、版が増え、サービス ID が入れ替わり、履歴（update）が足されること"""
+    store = DbGraphStore(DATABASE_URL, schema)
+    store.write("wf-1", graph_data("wf-1", service_ids=["a"]))
+
+    store.write("wf-1", graph_data("wf-1", service_ids=["b"]))
+
+    assert _rows(schema, "SELECT revision FROM {schema}.workflows") == [(2,)]
+    assert _rows(schema, "SELECT service_id FROM {schema}.workflow_service_ids") == [
+        ("b",)
+    ]
+    assert _rows(
+        schema,
+        "SELECT revision, action, definition->'serviceIds'"
+        " FROM {schema}.workflow_history ORDER BY history_id",
+    ) == [(1, "create", ["a"]), (2, "update", ["b"])]
+
+
+def test_delete_keeps_history(schema: str) -> None:
+    """削除すると、行とサービス ID が消え、履歴（delete）は残ること。なくても失敗しないこと"""
+    store = DbGraphStore(DATABASE_URL, schema)
+    store.write("wf-1", graph_data("wf-1"), action=ChangeAction.IMPORT)
+
+    store.delete("wf-1")
+    store.delete("wf-1")
+
+    assert not store.exists("wf-1")
+    assert _rows(schema, "SELECT count(*) FROM {schema}.workflow_service_ids") == [(0,)]
+    assert _rows(
+        schema, "SELECT action FROM {schema}.workflow_history ORDER BY history_id"
+    ) == [("import",), ("delete",)]
+
+
+def test_duplicate_service_id_is_rejected_by_unique_constraint(schema: str) -> None:
+    """別のワークフローと同じサービス ID を書くと一意制約で弾かれ、何も書かれないこと"""
+    store = DbGraphStore(DATABASE_URL, schema)
+    store.write("wf-1", graph_data("wf-1", service_ids=["shared"]))
+
+    with pytest.raises(ServiceIdConflictError):
+        store.write("wf-2", graph_data("wf-2", service_ids=["shared"]))
+
+    assert [graph_id for graph_id, _ in store.load_all()] == ["wf-1"]
+    assert _rows(schema, "SELECT count(*) FROM {schema}.workflow_history") == [(1,)]
+
+
+def test_ensure_schema_keeps_existing_rows(schema: str) -> None:
+    """表があるときに作り直しても、データが残ること"""
+    DbGraphStore(DATABASE_URL, schema).write("wf-1", graph_data("wf-1"))
+
+    store = DbGraphStore(DATABASE_URL, schema)
+
+    assert store.exists("wf-1")
+
+
+def test_repr_does_not_show_database_url(schema: str) -> None:
+    """表現に接続先（パスワード）が出ないこと"""
+    store = DbGraphStore(DATABASE_URL, schema)
+
+    assert DATABASE_URL not in repr(store)
+
+
+async def test_admin_api_saves_to_db_and_survives_restart(schema: str) -> None:
+    """管理用 API で作成したワークフローが DB に入り、エミュレーターを作り直しても残って呼べること"""
+    settings = make_settings(
+        WAHA_STUDIO_DATABASE_URL=DATABASE_URL, WAHA_STUDIO_DB_SCHEMA=schema
+    )
+    async with running_emulator(settings) as (_, client):
+        created = await client.post(ADMIN, json=flow_data("polish"))
+        assert created.status_code == 201
+        conflict = await client.post(
+            ADMIN, json=graph_data("other", service_ids=["polish"])
+        )
+        assert conflict.status_code == 409
+
+    async with running_emulator(settings) as (_, client):
+        listed = await client.get(ADMIN)
+        run = await client.post(f"{ADMIN}/polish/run", json={"question": "こんにちは"})
+
+    assert [w["id"] for w in listed.json()] == ["polish"]
+    assert run.status_code == 200
+    assert _rows(schema, "SELECT id FROM {schema}.workflows") == [("polish",)]

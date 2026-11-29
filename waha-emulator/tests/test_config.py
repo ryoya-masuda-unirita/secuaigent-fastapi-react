@@ -54,3 +54,25 @@ def test_studio_dir_is_unset_by_default_and_blank_is_unset() -> None:
     assert make_settings(WAHA_STUDIO_DIR="/data/workflows").studio_dir == Path(
         "/data/workflows"
     )
+
+
+def test_studio_database_url_is_unset_by_default_and_blank_is_unset() -> None:
+    """DB の接続先は既定で未設定、空文字も未設定。どちらかの保存先で管理用 API が有効になること"""
+    assert make_settings().studio_database_url is None
+    assert make_settings(WAHA_STUDIO_DATABASE_URL=" ").studio_database_url is None
+    assert not make_settings().studio_enabled
+
+    settings = make_settings(WAHA_STUDIO_DATABASE_URL="postgresql://u:p@db/x")
+
+    assert settings.studio_enabled
+    assert settings.studio_db_schema == "waha"
+    assert "u:p" not in repr(settings)
+
+
+def test_studio_db_schema_rejects_unsafe_name() -> None:
+    """スキーマ名に SQL に使えない文字があれば、起動時にエラーにすること"""
+    assert make_settings(WAHA_STUDIO_DB_SCHEMA=" waha_test ").studio_db_schema == (
+        "waha_test"
+    )
+    with pytest.raises(ValidationError, match="WAHA_STUDIO_DB_SCHEMA"):
+        make_settings(WAHA_STUDIO_DB_SCHEMA='waha"; DROP SCHEMA public; --')

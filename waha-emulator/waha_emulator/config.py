@@ -1,4 +1,5 @@
 import logging
+import re
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
@@ -9,6 +10,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # server-local の SSE のタイムアウト（既定 10 分）より十分長くする
 DEFAULT_SESSION_IDLE_TIMEOUT_SECONDS = 3600.0
+# ワークフローを DB に保存するときのスキーマ（onprem の DB の waha スキーマ。#645）
+DEFAULT_STUDIO_DB_SCHEMA = "waha"
+# スキーマ名は SQL に埋め込むため、安全な形だけを許す
+DB_SCHEMA_PATTERN = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 
 
 class LlmProvider(StrEnum):
@@ -45,7 +50,11 @@ class Settings(BaseSettings):
     )
 
     @field_validator(
-        "workflows_file", "source_allowed_dir", "studio_dir", mode="before"
+        "workflows_file",
+        "source_allowed_dir",
+        "studio_dir",
+        "studio_database_url",
+        mode="before",
     )
     @classmethod
     def blank_path_is_unset(cls, v: object) -> object:
@@ -54,7 +63,8 @@ class Settings(BaseSettings):
         Parameters
         ----------
         v : object
-            WAHA_WORKFLOWS_FILE・SOURCE_ALLOWED_DIR・WAHA_STUDIO_DIR のいずれかの値。
+            WAHA_WORKFLOWS_FILE・SOURCE_ALLOWED_DIR・WAHA_STUDIO_DIR・
+            WAHA_STUDIO_DATABASE_URL のいずれかの値。
 
         Returns
         -------
@@ -74,6 +84,50 @@ class Settings(BaseSettings):
     # ノードと線で組んだワークフローの保存先。設定すると管理用 API（/admin/workflows）が
     # 有効になる。未設定なら管理用 API を載せず、設定ファイルだけで動く
     studio_dir: Path | None = Field(default=None, alias="WAHA_STUDIO_DIR")
+    # 設定すると、ワークフローの保存先を JSON ファイルから DB に替える（#644）。
+    # WAHA_STUDIO_DIR も設定すると、起動時にそこの JSON のうち DB にないものを取り込む
+    studio_database_url: str | None = Field(
+        default=None, alias="WAHA_STUDIO_DATABASE_URL", repr=False
+    )
+    studio_db_schema: str = Field(
+        default=DEFAULT_STUDIO_DB_SCHEMA, alias="WAHA_STUDIO_DB_SCHEMA"
+    )
+
+    @field_validator("studio_db_schema")
+    @classmethod
+    def validate_studio_db_schema(cls, v: str) -> str:
+        """スキーマ名が SQL に埋め込んでよい形かを、起動時に確かめる。
+
+        Parameters
+        ----------
+        v : str
+            WAHA_STUDIO_DB_SCHEMA の値。
+
+        Returns
+        -------
+        str
+            前後の空白を除いたスキーマ名。
+
+        Raises
+        ------
+        ValueError
+            英小文字・数字・`_` 以外を含むとき。
+        """
+        schema = v.strip()
+        if DB_SCHEMA_PATTERN.fullmatch(schema) is None:
+            raise ValueError(f"WAHA_STUDIO_DB_SCHEMA が不正です: {v}")
+        return schema
+
+    @property
+    def studio_enabled(self) -> bool:
+        """管理用 API（ワークフローの保存）を有効にするかを返す。
+
+        Returns
+        -------
+        bool
+            保存先（ディレクトリか DB）のどちらかが設定されていれば True。
+        """
+        return self.studio_dir is not None or self.studio_database_url is not None
 
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
