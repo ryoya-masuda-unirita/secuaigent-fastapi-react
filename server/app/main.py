@@ -16,6 +16,7 @@ from app.routers import (
     auth,
     credit_usage,
     feedback,
+    feedback_learning_files,
     files,
     groups,
     health,
@@ -104,6 +105,7 @@ app.include_router(library_tags.admin_library_tag_router)
 # 登録されると/api/libraries/tagsへのリクエストがそちらにマッチしてしまう。
 app.include_router(libraries.library_router)
 app.include_router(feedback.router)
+app.include_router(feedback_learning_files.admin_router)
 app.include_router(token_usage.admin_router)
 app.include_router(credit_usage.router)
 app.include_router(llm.router)

@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core import credit_quota, file_creation, index_visibility
 from app.core.file_storage import FileStorage
 from app.core.sort import SortOrder
-from app.models.file import FileStatus
+from app.models.file import File, FileStatus
 from app.models.index import Index, IndexType
 from app.models.user import User, is_tenant_admin
 from app.repositories.file_repository import FileRepository
@@ -583,7 +583,7 @@ class IndexService:
         upload: UploadFile,
         storage: FileStorage,
         session: AsyncSession,
-    ) -> None:
+    ) -> File:
         """インデックスへ追加学習用のファイルを登録する。
 
         移植元`FileService.additionalLearning`相当。`feedbackId`指定時は特定の質問回答
@@ -611,6 +611,11 @@ class IndexService:
             ファイルストレージ。
         session : AsyncSession
             非同期DBセッション。
+
+        Returns
+        -------
+        File
+            追加学習で作成したファイル。
 
         Raises
         ------
@@ -675,7 +680,7 @@ class IndexService:
             name = f"追加学習_ルーム_{room_id}.md"
             reference = f"フィードバック_{room_id}"
 
-        await file_creation.create_file_record(
+        learned_file = await file_creation.create_file_record(
             index,
             name,
             "フィードバック学習",
@@ -692,3 +697,4 @@ class IndexService:
         if feedback is not None:
             feedback.index_id = index_id
             await MessageFeedbackRepository.save(feedback, session)
+        return learned_file

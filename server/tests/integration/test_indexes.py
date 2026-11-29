@@ -1532,6 +1532,31 @@ class TestIndexRouter:
             # 移植元同様、roomId指定時もreferenceの接頭辞は「フィードバック_」のまま
             assert created.reference == f"フィードバック_{room_id}"
 
+        async def test_include_file_returns_learned_file(
+            self,
+            client: AsyncClient,
+            admin_headers: dict[str, str],
+            saas_index: Index,
+            feedback_room: Room,
+            override_index_file_storage: None,
+        ) -> None:
+            """includeFile=true のとき、追加学習したファイルの情報を200で返すこと"""
+            files = {"content": ("learn.md", b"content", "text/markdown")}
+            async with client as c:
+                response = await c.post(
+                    f"/api/admin/indexes/{saas_index.id}/additionalLearning",
+                    params={"includeFile": "true"},
+                    files=files,
+                    data={"roomId": feedback_room.id},
+                    headers=admin_headers,
+                )
+
+            assert response.status_code == 200
+            body = response.json()
+            assert set(body) == {"id", "indexId", "createdAt", "status"}
+            assert body["indexId"] == saas_index.id
+            assert body["status"] == "ENABLE"
+
         async def test_nonexistent_feedback_id_raises_404(
             self,
             client: AsyncClient,
