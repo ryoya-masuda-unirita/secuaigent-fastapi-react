@@ -323,6 +323,7 @@ export function SelectWithSearch<T = string>({
         {(searchQuery || selectedOption) && (
           <button
             type="button"
+            data-testid={testidPrefix ? `${testidPrefix}-clear-button` : undefined}
             aria-label={t('COMMON.CLEAR')}
             className="shrink-0 flex items-center justify-center h-4 w-4 ml-2 cursor-pointer text-white bg-text-default rounded-full"
             onClick={(event) => {

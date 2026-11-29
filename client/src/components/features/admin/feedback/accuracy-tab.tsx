@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CircularLoading } from '@/components/shared/circular-loading';
@@ -10,7 +11,8 @@ import { TableList, TableListItem } from '@/components/shared/table-list';
 import { useToastStore } from '@/components/shared/toast-store';
 import type { SelectOption } from '@/components/shared/types';
 import {
-  useAddAdditionalLearning,
+  createAddLearning,
+  feedbackListQueryKey,
   useFeedbackAssistants,
   useFeedbackMessages,
   useLearningFolders,
@@ -33,6 +35,7 @@ import {
   type AccuracyLearningSource,
 } from './feedback-learning-source';
 import { FolderModal } from './folder-modal';
+import { invalidateLearningFolders } from '@/hooks/use-training-data';
 
 function toAccuracySource(item: FeedbackItem): AccuracyLearningSource {
   return {
@@ -71,7 +74,7 @@ export function AccuracyTab() {
 
   const assistantsQuery = useFeedbackAssistants();
   const foldersQuery = useLearningFolders();
-  const addMutation = useAddAdditionalLearning();
+  const queryClient = useQueryClient();
   const toast = useToastStore();
 
   const accuracyQuery = useFeedbackMessages({
@@ -145,26 +148,27 @@ export function AccuracyTab() {
     setCurrentPage(1);
   };
 
-  const submitLearning = async (folderId: string) => {
-    if (!learningItem) return;
-    const item = learningItem;
-    try {
-      await addMutation.mutateAsync({
-        indexId: folderId,
-        target: { feedbackId: learningItem.id },
-        buildContent: async (destination) => {
-          if (destination === 'LOCAL') return buildAccuracyAdditionalLearningContent(item);
+  // 確定時に送る追加学習（移植元 `openFolderModal` の add）
+  const addLearningFor = (item: FeedbackItem) =>
+    createAddLearning({
+      target: { feedbackId: item.id },
+      buildContent: async (destination) => {
+        if (destination === 'LOCAL') return buildAccuracyAdditionalLearningContent(item);
+        try {
           // クラウドへは、確定時に取り直した管理サーバーの原文だけを送る（NAW-1462）
           const content = await fetchAccuracyCloudContent(toAccuracySource(item));
           return buildAccuracyAdditionalLearningContent(item, content);
-        },
-      });
-      setLearningItem(null);
-    } catch (error) {
-      // 送れない理由はここで出す。通信の失敗は api-client の共通エラートーストが出す。
-      // ダイアログは開いたままにする（移植元と同じ）
-      if (error instanceof CloudSourceError) toast.error(t(cloudSourceErrorKey(error)));
-    }
+        } catch (error) {
+          // 送れない理由はここで出す。通信の失敗は api-client の共通エラートーストが出す
+          if (error instanceof CloudSourceError) toast.error(t(cloudSourceErrorKey(error)));
+          throw error;
+        }
+      },
+    });
+
+  const reloadAfterLearning = () => {
+    void queryClient.invalidateQueries({ queryKey: feedbackListQueryKey({ feedbackId: '' }) });
+    invalidateLearningFolders(queryClient);
   };
 
   return (
@@ -369,10 +373,10 @@ export function AccuracyTab() {
       {learningItem && (
         <FolderModal
           initialFolderId={learningItem.indexId ?? null}
-          isAdding={addMutation.isPending}
-          onConfirm={(folderId) => void submitLearning(folderId)}
+          target={{ feedbackId: learningItem.id }}
+          add={addLearningFor(learningItem)}
+          onReload={reloadAfterLearning}
           onClose={() => setLearningItem(null)}
-          sourceKey={`accuracy:${learningItem.id}`}
           checkCloudSource={() => fetchAccuracyCloudContent(toAccuracySource(learningItem))}
         />
       )}

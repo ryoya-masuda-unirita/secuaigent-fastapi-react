@@ -6,11 +6,20 @@ import { API_PATHS } from '@/lib/constants/api-paths';
 import { mockPath } from '@/mocks/utils';
 import { FIXTURE_TENANT_ADMIN, setAuthUser } from '@/test/render-app';
 import { server } from '@/test/setup';
-import { addIfLocalFolder } from './feedback-local-learning';
+import { LocalLearningResultUnknownError } from '@/components/features/admin/training-data/local-training-api';
+import { addIfLocalFolder, LocalLearningReflectionError } from './feedback-local-learning';
 
 const LOCAL_ENDPOINT = 'http://local-server.test/secuaigent';
 const API_KEY = 'local-key';
-const LOCAL_URL = `${LOCAL_ENDPOINT}/api/admin/indexes/i1/additionalLeaning`;
+const OPERATION_ID = '0123456789abcdef0123456789abcdef';
+const LOCAL_URL = `${LOCAL_ENDPOINT}/api/admin/indexes/i1/additionalLeaning/operations/${OPERATION_ID}`;
+const FIXTURE_RECEIPT = {
+  id: 'file-1',
+  indexId: 'i1',
+  createdAt: '2026-11-23T09:00:00',
+  status: 'ENABLE',
+  operationId: OPERATION_ID,
+};
 
 interface Received {
   headers: Headers;
@@ -33,22 +42,26 @@ async function readFields(request: Request): Promise<Map<string, string>> {
 }
 
 let localRequests: Received[];
+let recorded: unknown[];
 let cloudRequests: number;
-let detailLookups: number;
-let endpointLookups: number;
 
 interface FolderOverrides {
   type?: string;
-  endpointId?: string | null;
-  endpoint?: { endpoint?: string; apiKey?: string };
+  receipt?: unknown;
+  localStatus?: number;
+  recordStatus?: number;
 }
 
-/** 学習先フォルダの取得（クラウド）と接続先の取得、ローカル用サーバー・クラウドの追加学習を差し替える */
-function mockFolder({ type = 'LOCAL', endpointId = 'e1', endpoint }: FolderOverrides = {}) {
+/** 学習先フォルダ・接続先の取得と、ローカル用サーバーの追加学習・クラウドへの記録を差し替える */
+function mockFolder({
+  type = 'LOCAL',
+  receipt = FIXTURE_RECEIPT,
+  localStatus = 200,
+  recordStatus = 204,
+}: FolderOverrides = {}) {
   server.use(
-    http.get(mockPath(API_PATHS.INDEXES.DETAIL(':id')), ({ params }) => {
-      detailLookups += 1;
-      return HttpResponse.json({
+    http.get(mockPath(API_PATHS.INDEXES.DETAIL(':id')), ({ params }) =>
+      HttpResponse.json({
         id: String(params.id),
         tenantId: 'tenant',
         type,
@@ -57,24 +70,26 @@ function mockFolder({ type = 'LOCAL', endpointId = 'e1', endpoint }: FolderOverr
         add: 'svc-add',
         delete: 'svc-delete',
         get: 'svc-get',
-        tenantEndpoints: endpointId ? [{ type: 'LOCAL_SERVER', id: endpointId }] : [],
+        tenantEndpoints: [{ type: 'LOCAL_SERVER', id: 'e1' }],
         groupIds: [],
         createdAt: '2026-11-01T09:00:00',
         updatedAt: '2026-11-01T09:00:00',
-      });
-    }),
-    http.get(mockPath(API_PATHS.LOCAL_SERVER.ENDPOINT(':endpointId')), () => {
-      endpointLookups += 1;
-      return HttpResponse.json(endpoint ?? { endpoint: LOCAL_ENDPOINT, apiKey: API_KEY });
-    }),
+      }),
+    ),
+    http.get(mockPath(API_PATHS.LOCAL_SERVER.ENDPOINT(':endpointId')), () =>
+      HttpResponse.json({ endpoint: LOCAL_ENDPOINT, apiKey: API_KEY }),
+    ),
     http.post(LOCAL_URL, async ({ request }) => {
-      localRequests.push({
-        headers: request.headers,
-        fields: await readFields(request),
-      });
-      return new HttpResponse(null, { status: 204 });
+      localRequests.push({ headers: request.headers, fields: await readFields(request) });
+      return localStatus === 200
+        ? HttpResponse.json(receipt as Record<string, unknown>)
+        : HttpResponse.json({ message: 'error' }, { status: localStatus });
     }),
-    http.post(mockPath(API_PATHS.INDEXES.ADDITIONAL_LEARNING(':id')), () => {
+    http.put(mockPath(API_PATHS.ADMIN.FEEDBACK_LEARNING_FILES.LOCAL(':indexId', ':fileId')), async ({ request }) => {
+      recorded.push(await request.json());
+      return new HttpResponse(null, { status: recordStatus });
+    }),
+    http.post(mockPath(API_PATHS.INDEXES.ADDITIONAL_LEARNING_OPERATION(':id', ':op')), () => {
       cloudRequests += 1;
       return new HttpResponse(null, { status: 204 });
     }),
@@ -82,12 +97,18 @@ function mockFolder({ type = 'LOCAL', endpointId = 'e1', endpoint }: FolderOverr
 }
 
 const CONTENT = new File(['内容'], '追加学習.md', { type: 'text/markdown' });
+const BUILD_CONTENT = () => Promise.resolve(CONTENT);
+const CONNECTION = {
+  endpointId: 'e1',
+  url: `${LOCAL_ENDPOINT}/`,
+  add: 'svc-add',
+  delete: 'svc-delete',
+};
 
 beforeEach(() => {
   localRequests = [];
+  recorded = [];
   cloudRequests = 0;
-  detailLookups = 0;
-  endpointLookups = 0;
   persistTenantId('test-tenant');
   setAuthUser(FIXTURE_TENANT_ADMIN);
   useToastStore.getState().clear();
@@ -98,106 +119,85 @@ afterEach(() => {
   useToastStore.getState().clear();
 });
 
-const BUILD_CONTENT = () => Promise.resolve(CONTENT);
-
 describe('addIfLocalFolder', () => {
-  test('sends the feedback to the local server only with feedbackId when the folder is LOCAL', async () => {
-    /** ローカルのフォルダなら、ローカル用サーバーへ feedbackId だけを（roomId なしで）送り、true を返す */
+  test('sends the feedback with the operation id to the local server and records the file', async () => {
+    /** ローカルのフォルダなら、操作 ID 付きの受け口へ feedbackId だけを送り、学習したファイルをクラウドの一覧へ記録すること */
     mockFolder();
 
-    const handled = await addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT);
+    const file = await addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT, OPERATION_ID);
 
-    expect(handled).toBe(true);
+    expect(file).toEqual(FIXTURE_RECEIPT);
     expect(localRequests).toHaveLength(1);
-    const [received] = localRequests;
-    expect(received.headers.get('X-Server-Auth-Key')).toBe(API_KEY);
-    expect(received.headers.get('X-Tenant-ID')).toBe('test-tenant');
-    expect(received.fields.get('feedbackId')).toBe('fb1');
-    expect(received.fields.has('roomId')).toBe(false);
-    expect(received.fields.get('userId')).toBe(FIXTURE_TENANT_ADMIN.id);
-    expect(received.fields.get('creationServiceName')).toBe('svc-add');
-    expect(received.fields.has('content')).toBe(true);
+    expect(localRequests[0].headers.get('X-Server-Auth-Key')).toBe(API_KEY);
+    expect(localRequests[0].fields.get('feedbackId')).toBe('fb1');
+    expect(localRequests[0].fields.has('roomId')).toBe(false);
+    expect(localRequests[0].fields.get('creationServiceName')).toBe('svc-add');
+    expect(recorded).toEqual([{ feedbackId: 'fb1', createdAt: FIXTURE_RECEIPT.createdAt }]);
     expect(cloudRequests).toBe(0);
   });
 
-  test('sends the room to the local server only with roomId when the folder is LOCAL', async () => {
-    /** 満足度タブの対象は roomId だけを（feedbackId なしで）送る */
+  test('sends the room only with roomId', async () => {
+    /** 満足度のルームは roomId だけを送ること */
     mockFolder();
 
-    await addIfLocalFolder('i1', { roomId: 'room1' }, BUILD_CONTENT);
+    await addIfLocalFolder('i1', { roomId: 'r1' }, BUILD_CONTENT, OPERATION_ID);
 
-    const [received] = localRequests;
-    expect(received.fields.get('roomId')).toBe('room1');
-    expect(received.fields.has('feedbackId')).toBe(false);
+    expect(localRequests[0].fields.get('roomId')).toBe('r1');
+    expect(localRequests[0].fields.has('feedbackId')).toBe(false);
   });
 
-  test('returns false and sends nothing to the local server when the folder is not LOCAL', async () => {
-    /** ローカル以外のフォルダは何も送らず false を返す（呼び出し側がクラウドへ送る） */
-    mockFolder({ type: 'SAAS_GLOBAL', endpointId: null });
+  test('returns null and sends nothing when the folder is not LOCAL', async () => {
+    /** クラウドのフォルダなら、ローカル用サーバーへ送らず null を返すこと */
+    mockFolder({ type: 'SAAS_GLOBAL' });
 
-    const handled = await addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT);
+    const file = await addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT, OPERATION_ID);
 
-    expect(handled).toBe(false);
+    expect(file).toBeNull();
     expect(localRequests).toHaveLength(0);
-    expect(endpointLookups).toBe(0);
   });
 
-  test('looks up the folder and the endpoint on every call', async () => {
-    /** フォルダの種類も接続先も持たず都度取る（接続先を変えた直後に古い値を使わないため） */
+  test('does not record the file while an operation with a connection is running', async () => {
+    /** 操作の途中（接続先あり）なら、追加を確かめてから操作の側で記録するため、ここでは記録しないこと */
     mockFolder();
 
-    await addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT);
-    await addIfLocalFolder('i1', { feedbackId: 'fb2' }, BUILD_CONTENT);
+    await addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT, OPERATION_ID, CONNECTION);
 
-    expect(detailLookups).toBe(2);
-    expect(endpointLookups).toBe(2);
-    expect(localRequests).toHaveLength(2);
+    expect(localRequests).toHaveLength(1);
+    expect(recorded).toHaveLength(0);
   });
 
-  test('fails without sending when the logged-in user id is missing, and shows the error', async () => {
-    /** ユーザー ID が取れないときは userId なしで送らず失敗させ、エラーを表示する */
-    mockFolder();
-    setAuthUser(null);
+  test('treats a receipt of another operation as an unknown result', async () => {
+    /** 別の操作 ID の応答は、結果不明として扱うこと */
+    mockFolder({ receipt: { ...FIXTURE_RECEIPT, operationId: 'f'.repeat(32) } });
 
-    await expect(addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT)).rejects.toThrow();
-
-    expect(localRequests).toHaveLength(0);
-    expect(cloudRequests).toBe(0);
-    expect(useToastStore.getState().toasts).toHaveLength(1);
-  });
-
-  test('fails without sending when the folder has no endpoint, and shows the error', async () => {
-    /** 接続先が登録されていないときは、クラウドにもローカル用サーバーにも送らず失敗させ、エラーを表示する */
-    mockFolder({ endpointId: null });
-
-    await expect(addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT)).rejects.toThrow();
-
-    expect(localRequests).toHaveLength(0);
-    expect(cloudRequests).toBe(0);
-    expect(useToastStore.getState().toasts).toHaveLength(1);
-  });
-
-  test('fails without sending when the endpoint has no API key, and shows the error', async () => {
-    /** 接続先の API キーが空のときも、送らず失敗させ、エラーを表示する */
-    mockFolder({ endpoint: { endpoint: LOCAL_ENDPOINT } });
-
-    await expect(addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT)).rejects.toThrow();
-
-    expect(localRequests).toHaveLength(0);
-    expect(useToastStore.getState().toasts).toHaveLength(1);
+    await expect(
+      addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT, OPERATION_ID),
+    ).rejects.toBeInstanceOf(LocalLearningResultUnknownError);
+    expect(recorded).toHaveLength(0);
   });
 
   test('rethrows an HTTP error from the local server without adding a second toast', async () => {
-    /** ローカル用サーバーの HTTP エラーは共通のエラートースト（api-client）に任せ、ここでは出さない */
-    mockFolder();
-    server.use(http.post(LOCAL_URL, () => HttpResponse.json({ message: 'ng' }, { status: 500 })));
+    /** ローカル用サーバーの HTTP エラーは、共通のトーストに任せて汎用エラーを重ねないこと */
+    mockFolder({ localStatus: 500 });
 
     await expect(
-      addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT),
-    ).rejects.toMatchObject({
-      status: 500,
-    });
-
+      addIfLocalFolder('i1', { feedbackId: 'fb1' }, BUILD_CONTENT, OPERATION_ID),
+    ).rejects.toThrow();
     expect(useToastStore.getState().toasts).toHaveLength(0);
+  });
+
+  test('keeps the receipt when recording to the cloud fails', async () => {
+    /** クラウドへの記録だけ失敗したら、記録を再試行できるよう受領したファイルを持って失敗すること */
+    mockFolder({ recordStatus: 500 });
+
+    const error = await addIfLocalFolder(
+      'i1',
+      { feedbackId: 'fb1' },
+      BUILD_CONTENT,
+      OPERATION_ID,
+    ).catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(LocalLearningReflectionError);
+    expect((error as LocalLearningReflectionError).receipt).toEqual(FIXTURE_RECEIPT);
   });
 });

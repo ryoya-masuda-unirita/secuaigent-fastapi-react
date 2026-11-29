@@ -1,12 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Button } from '@/components/shared/button';
 import { Dialog } from '@/components/shared/dialog';
 import { SvgIcon } from '@/components/shared/icons/svg-icon';
 import { SelectWithSearch } from '@/components/shared/select-with-search';
 import type { SelectOption } from '@/components/shared/types';
 import { useLearningFolders } from '@/hooks/use-feedback';
+import type { AdditionalLearningTarget } from '@/types/training-data.types';
+import type { AddLearning } from './feedback-learning-operation';
 import { isCloudAllowed } from './feedback-learning-source';
+import { useFeedbackLearningDialog, type FolderCandidates } from './use-feedback-learning-dialog';
 
 /** ダイアログの幅（移植元 `width: '800px', maxWidth: '90vw'`） */
 const DIALOG_WIDTH = 'min(800px, 90vw)';
@@ -14,34 +18,34 @@ const DIALOG_WIDTH = 'min(800px, 90vw)';
 interface FolderModalProps {
   /** 開いた行の学習先フォルダ ID（なければ未選択） */
   initialFolderId: string | null;
-  /** 追加学習の登録中か（確認ボタンのスピナー） */
-  isAdding: boolean;
-  /** 「追加学習」を押したとき。選んだフォルダ ID を渡す */
-  onConfirm: (folderId: string) => void;
+  /** 学習の対象（回答精度は評価、満足度はルーム） */
+  target: AdditionalLearningTarget;
+  /** 学習先へ追加学習を送る */
+  add: AddLearning;
+  /** 操作のあとに一覧を読み直す */
+  onReload: () => void;
   onClose: () => void;
-  /** 学習対象（評価・ルーム）の ID。クラウド可否の確認結果を対象ごとに持つ */
-  sourceKey: string;
   /** 学習する回答がすべて通常の回答と確かめる。確かめられなければ例外を投げる */
   checkCloudSource: () => Promise<unknown>;
 }
 
 /**
- * 移植元 `FolderModalComponent` を入れた `DialogComponent`。学習先フォルダを選んで追加学習する。
- * 親は開いている間だけ描画する（開くたびに選択を行の値へ戻す移植元の挙動に相当）。
+ * 移植元 `FolderModalComponent` を入れた `DialogComponent`（`FeedbackLearningDialogController` が開く）。
+ * 学習先フォルダを選んで追加・変更・解除する。親は開いている間だけ描画する（開くたびに状態を作り直す）。
  */
 export function FolderModal({
   initialFolderId,
-  isAdding,
-  onConfirm,
+  target,
+  add,
+  onReload,
   onClose,
-  sourceKey,
   checkCloudSource,
 }: FolderModalProps) {
   const { t } = useTranslation();
   const foldersQuery = useLearningFolders();
-  const [selectedFolder, setSelectedFolder] = useState<string | null>(initialFolderId);
   const folders = useMemo(() => foldersQuery.data ?? [], [foldersQuery.data]);
   const hasCloudFolder = folders.some((folder) => folder.type !== 'LOCAL');
+  const sourceKey = 'feedbackId' in target ? target.feedbackId : target.roomId;
 
   // 権限のある一覧にクラウドが無ければ、クラウド可否を調べる本文の照会をしない（NAW-1462 BF-01）
   const cloudQuery = useQuery({
@@ -50,39 +54,71 @@ export function FolderModal({
     gcTime: 0,
     queryFn: () => isCloudAllowed(checkCloudSource),
   });
-  const cloudAllowed = hasCloudFolder && cloudQuery.data === true;
 
-  const folderOptions = useMemo<SelectOption[]>(
-    () =>
-      // セキュア・出所不明の回答は、ローカルだけを追加先に出す（確認が終わるまでもローカルだけ）
-      folders
-        .filter((folder) => cloudAllowed || folder.type === 'LOCAL')
+  // セキュア・出所不明の回答は、ローカルだけを候補にする（確認が終わるまでもローカルだけ）
+  const candidates = useMemo<FolderCandidates>(() => {
+    if (!foldersQuery.data) {
+      return { ids: [], state: foldersQuery.isError ? 'failed' : 'loading' };
+    }
+    const allowCloud = hasCloudFolder && cloudQuery.data === true;
+    return {
+      ids: folders
+        .filter((folder) => folder.type === 'LOCAL' || allowCloud)
+        .map((folder) => folder.id),
+      state: hasCloudFolder && cloudQuery.isLoading ? 'loading' : 'ready',
+    };
+  }, [foldersQuery.data, foldersQuery.isError, folders, hasCloudFolder, cloudQuery.data, cloudQuery.isLoading]);
+
+  const dialog = useFeedbackLearningDialog({
+    savedIndexId: initialFolderId,
+    target,
+    add,
+    reload: onReload,
+    close: onClose,
+    candidates,
+  });
+
+  // 選び直せない学習先は、保存した操作の状態を描画ごとに読んで決める
+  const folderOptions: SelectOption[] = folders
+        .filter((folder) => dialog.allowedFolders.includes(folder.id))
         .map((folder) => ({
           value: folder.id,
           label: folder.name,
-          description: folder.description,
           category: folder.category,
-        })),
-    [folders, cloudAllowed],
-  );
-  const canConfirm =
-    selectedFolder !== null && folderOptions.some((option) => option.value === selectedFolder);
+          ...(dialog.isBlocked(folder.id)
+            ? { disabled: true, description: t('FEEDBACK.LEARNING_BLOCKED_DESTINATION') }
+            : { description: folder.description }),
+        }));
+
+  // 保存済みの学習先が候補から外れたときは、名前と「学習を解除」だけを出す（選択肢には出さない）
+  const excludedSelectedFolder =
+    !dialog.candidatesLoading &&
+    dialog.selectedFolder &&
+    dialog.selectedFolder === initialFolderId &&
+    !dialog.allowedFolders.includes(dialog.selectedFolder)
+      ? folders.find((folder) => folder.id === dialog.selectedFolder)
+      : undefined;
+
+  const uncertainFolderName = dialog.uncertainOperation
+    ? (folders.find((folder) => folder.id === dialog.uncertainOperation?.indexId)?.name ?? null)
+    : null;
 
   return (
     <Dialog
       open
       title={t('FEEDBACK.SPECIFY_FOLDER')}
       cancelText={t('COMMON.CANCEL')}
-      confirmText={t('FEEDBACK.ADD_LEARNING')}
+      confirmText={dialog.confirmText}
       showCancel
       showConfirm
       buttonAlign="right"
       dialogWidth={DIALOG_WIDTH}
-      confirmDisabled={!canConfirm}
-      confirmLoading={isAdding}
-      onConfirm={() => {
-        if (selectedFolder && canConfirm) onConfirm(selectedFolder);
-      }}
+      confirmDanger={dialog.confirmDanger}
+      confirmDisabled={dialog.confirmDisabled}
+      confirmLoading={dialog.confirmLoading}
+      confirmTestid="feedback-learning-confirm-button"
+      cancelTestid="feedback-learning-cancel-button"
+      onConfirm={dialog.confirm}
       onClose={onClose}
     >
       <div className="flex flex-col gap-4 md:gap-6">
@@ -95,19 +131,87 @@ export function FolderModal({
               {t('FEEDBACK.ACCURACY_DESCRIPTION')}
             </p>
           </div>
+          {dialog.uncertainOperation && (
+            <p
+              className="text-body-small"
+              role="status"
+              data-testid="feedback-learning-uncertain-status"
+            >
+              {uncertainFolderName
+                ? t('FEEDBACK.LEARNING_UNKNOWN_DESTINATION', { folderName: uncertainFolderName })
+                : t('FEEDBACK.LEARNING_UNKNOWN_DESTINATION_FALLBACK')}
+            </p>
+          )}
+          {dialog.chooseAgainOperationId ? (
+            <Button
+              className="self-start"
+              variant="outline"
+              disabled={dialog.isBusy}
+              dataTestid="feedback-learning-detach-button"
+              onClick={() => dialog.detach(dialog.chooseAgainOperationId!)}
+            >
+              {t(
+                dialog.uncertainOperation
+                  ? 'FEEDBACK.LEARNING_DETACH_OPERATION'
+                  : 'FEEDBACK.LEARNING_LEAVE_RECONFIRMATION',
+              )}
+            </Button>
+          ) : (
+            dialog.hasDetached &&
+            !dialog.uncertainOperation && (
+              <Button
+                className="self-start"
+                variant="outline"
+                disabled={dialog.isBusy || dialog.isReviewing}
+                dataTestid="feedback-learning-reconcile-button"
+                onClick={dialog.reviewDetached}
+              >
+                {t('FEEDBACK.LEARNING_RECONCILE_DETACHED')}
+              </Button>
+            )
+          )}
+          {dialog.statusMessage && (
+            <p className="text-body-small" role="status">
+              {dialog.statusMessage}
+            </p>
+          )}
+          {dialog.removalSummary && (
+            <p
+              className="text-body-small whitespace-pre-line"
+              role="status"
+              data-testid="feedback-learning-summary"
+            >
+              {dialog.removalSummary}
+            </p>
+          )}
         </div>
 
         <div className="flex flex-col gap-1">
           <span className="text-label text-text-strong">
             {t('FEEDBACK.FOLDER_MODAL_FOLDER_LABEL')}
           </span>
+          {excludedSelectedFolder && (
+            <>
+              <span>{excludedSelectedFolder.name}</span>
+              <Button
+                variant="outline"
+                disabled={dialog.isSelectionDisabled}
+                dataTestid="feedback-learning-folder-clear-saved-button"
+                onClick={() => dialog.setSelectedFolder(null)}
+              >
+                {t('FEEDBACK.REMOVE_LEARNING')}
+              </Button>
+            </>
+          )}
           <SelectWithSearch
             className="w-full"
             options={folderOptions}
-            value={selectedFolder}
+            value={dialog.selectedFolder}
+            disabled={dialog.candidatesLoading || dialog.isSelectionDisabled}
             placeholder={t('FEEDBACK.FOLDER_MODAL_FOLDER_PLACEHOLDER')}
             supportText={t('FEEDBACK.FOLDER_MODAL_FOLDER_SUPPORT')}
-            onValueChange={setSelectedFolder}
+            testidPrefix="feedback-learning-folder"
+            onValueChange={dialog.setSelectedFolder}
           />
         </div>
       </div>

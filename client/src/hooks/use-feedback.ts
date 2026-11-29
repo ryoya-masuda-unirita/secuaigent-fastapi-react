@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { addIfLocalFolder } from '@/components/features/admin/feedback/feedback-local-learning';
 import { LEARNING_FOLDERS_QUERY_KEY } from '@/hooks/use-training-data';
 import { apiClient } from '@/lib/api-client';
@@ -12,7 +12,11 @@ import type {
 } from '@/types/admin/feedback.types';
 import type { PagedResponse } from '@/types/api-response.type';
 import type { RoomFeedbackRating } from '@/types/chat/chat-room.type';
-import type { AdditionalLearningTarget } from '@/types/training-data.types';
+import type {
+  AdditionalLearningTarget,
+  FeedbackLearningFile,
+} from '@/types/training-data.types';
+import type { AddLearning } from '@/components/features/admin/feedback/feedback-learning-operation';
 
 // 移植元 feedback-list の FeedbackMessageApiService・FeedbackRoomService・FeedbackUserApiService・
 // FeedbackListOptionsService をまとめたもの。
@@ -153,8 +157,7 @@ interface IndexListItem {
   type: string;
 }
 
-export interface AddAdditionalLearningVariables {
-  indexId: string;
+export interface AddAdditionalLearningOptions {
   /** 回答精度タブは `feedbackId`、満足度タブは `roomId` を送る（混ぜない） */
   target: AdditionalLearningTarget;
   /**
@@ -165,26 +168,37 @@ export interface AddAdditionalLearningVariables {
 }
 
 /**
- * 追加学習の登録（移植元 `addAdditionalLearning`）。成功したら両タブの一覧を読み直す。
- * 失敗の通知は api-client の共通エラートースト（ローカル用サーバーの HTTP 以外の失敗は `viaLocalServer`）が出す
+ * 操作 ID 付きの追加学習を送る関数を作る（移植元 `addAdditionalLearning`）。学習先の操作（`execute`）から呼ばれる。
+ * ローカルの学習先はローカル用サーバーへ、クラウドは操作 ID 付きの追加学習 API へ送る。
+ * 失敗の通知は api-client の共通エラートースト（ローカル用サーバーの HTTP 以外の失敗は `addIfLocalFolder`）が出す
  */
-export function useAddAdditionalLearning() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ indexId, target, buildContent }: AddAdditionalLearningVariables) => {
-      // ローカルの学習先フォルダはローカル用サーバーへ送る（クラウドは断るため）
-      if (await addIfLocalFolder(indexId, target, () => buildContent('LOCAL'))) return;
-      // 初回・再送のどちらもここを通るため、クラウドへ渡す直前の出所の確認は buildContent('CLOUD') に置く
-      const content = await buildContent('CLOUD');
-      const body = new FormData();
-      if ('feedbackId' in target) body.append('feedbackId', target.feedbackId);
-      else body.append('roomId', target.roomId);
-      body.append('content', content);
-      return apiClient.post<void>(API_PATHS.INDEXES.ADDITIONAL_LEARNING(indexId), body);
-    },
-    onSuccess: (_data, { target }) =>
-      queryClient.invalidateQueries({
-        queryKey: [FEEDBACK_QUERY_KEY, 'feedbackId' in target ? 'accuracy' : 'satisfaction'],
-      }),
-  });
+export function createAddLearning({ target, buildContent }: AddAdditionalLearningOptions): AddLearning {
+  return async (indexId, operationId, connection, dispatch) => {
+    const local = await addIfLocalFolder(
+      indexId,
+      target,
+      () => buildContent('LOCAL'),
+      operationId,
+      connection,
+      dispatch,
+    );
+    if (local) return local;
+    // 初回・再送のどちらもここを通るため、クラウドへ渡す直前の出所の確認は buildContent('CLOUD') に置く
+    const content = await buildContent('CLOUD');
+    const body = new FormData();
+    if ('feedbackId' in target) body.append('feedbackId', target.feedbackId);
+    else body.append('roomId', target.roomId);
+    body.append('content', content);
+    const send = () =>
+      apiClient.post<FeedbackLearningFile>(
+        API_PATHS.INDEXES.ADDITIONAL_LEARNING_OPERATION(indexId, operationId),
+        body,
+      );
+    return dispatch ? dispatch(send) : send();
+  };
+}
+
+/** 追加学習のあとに読み直す一覧の key（回答精度は `accuracy`、満足度は `satisfaction`） */
+export function feedbackListQueryKey(target: AdditionalLearningTarget) {
+  return [FEEDBACK_QUERY_KEY, 'feedbackId' in target ? 'accuracy' : 'satisfaction'] as const;
 }

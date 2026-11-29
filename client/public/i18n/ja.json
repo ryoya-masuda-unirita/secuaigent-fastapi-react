@@ -796,7 +796,9 @@
     "MENU_DELETE_FOLDER": "学習フォルダを削除",
     "MENU": {
       "EDIT_SETTINGS": "学習先フォルダの設定を編集"
-    }
+    },
+    "FEEDBACK_LEARNING_DELETE_UNKNOWN": "ローカルでの削除結果を確認できません。結果を確認してから一覧へ反映します。",
+    "FEEDBACK_LEARNING_DELETE_REFLECTION_FAILED": "ローカル用サーバーでファイルは削除されましたが、一覧への反映に失敗しました。再試行してください。"
   },
   "CHAT_HISTORY": {
     "TITLE": "チャット履歴",
@@ -1297,7 +1299,32 @@
     "FOLDER_MODAL_INFO_BODY": "学習先フォルダを選択してください",
     "FOLDER_MODAL_FOLDER_LABEL": "学習先フォルダ",
     "FOLDER_MODAL_FOLDER_PLACEHOLDER": "学習先フォルダを選択",
-    "FOLDER_MODAL_FOLDER_SUPPORT": "学習先フォルダを選択してください"
+    "FOLDER_MODAL_FOLDER_SUPPORT": "学習先フォルダを選択してください",
+    "CHANGE_LEARNING_FOLDER": "学習先を変更",
+    "REMOVE_LEARNING": "学習を解除",
+    "LEARNING_REMOVE_CONFIRMATION": "{{folderName}}の学習データ{{count}}件を削除します。",
+    "LEARNING_NO_DATA_TO_REMOVE": "削除対象の学習データはありません。",
+    "LEARNING_CONTINUE_OPERATION": "前の操作を続ける",
+    "LEARNING_CLOSE_CLEANUP_AND_RESELECT": "後片付けして選び直す",
+    "LEARNING_DETACH_OPERATION": "旧データを残して選び直す",
+    "LEARNING_UNKNOWN_DESTINATION": "「{{folderName}}」への追加結果を確認できません。旧データは残っており、追加は後から完了する場合があります。",
+    "LEARNING_UNKNOWN_DESTINATION_FALLBACK": "選択した学習先への追加結果を確認できません。旧データは残っており、追加は後から完了する場合があります。",
+    "LEARNING_BLOCKED_DESTINATION": "前の追加結果が分からないため、この学習先は選べません。",
+    "LEARNING_RECONCILE_DETACHED": "終了した操作の結果確認・後片付け",
+    "LEARNING_RECONCILIATION_FAILED": "終了した操作の結果確認・後片付けを完了できませんでした。後でもう一度確認してください。",
+    "LEARNING_DETACH_FAILED": "選び直しを確定できませんでした。最新の操作状態を確認してください。",
+    "LEARNING_LEAVE_RECONFIRMATION": "残りのファイルを削除せずに選び直す",
+    "LEARNING_RECONFIRM_REMOVAL": "削除対象が変わりました。追加済みのデータを残し、削除対象をもう一度確認してください。",
+    "LEARNING_TARGET_LOADING": "削除対象の学習データを確認しています。",
+    "LEARNING_OPERATION_PENDING": "学習先の前回の操作が途中です。同じ操作をもう一度確定してください。",
+    "LEARNING_RESULT_UNKNOWN": "追加学習の結果を確認できません。もう一度確定すると結果を照合し、再試行できる場合は同じ操作 ID で再試行します。",
+    "LEARNING_CLEANUP_PENDING": "サーバー側の後片付けが未完了です。同じ操作をもう一度確定すると、処理を再開して完了後に旧データを削除します。",
+    "LEARNING_REFLECTION_RETRY": "ローカルで追加学習は完了しましたが、一覧への反映に失敗しました。もう一度確定すると反映だけを再試行します。",
+    "LEARNING_MOVE_RETRY": "追加済み・削除未完了です。もう一度確定すると残りの削除を再試行します。",
+    "LEARNING_REMOVE_RETRY": "学習の解除が未完了です。もう一度確定すると残りの削除を再試行します。",
+    "LEARNING_DATA_CHANGED": "学習データが変わりました。学習先を開き直して、最新の状態を確認してください。",
+    "LEARNING_FOLDER_CHECK_FAILED": "学習先を確認できません。フォルダの設定や接続状態を確認してください。",
+    "LEARNING_FINAL_CHECK_RETRY": "学習データの状態を確認できません。もう一度確定すると結果を照合します。"
   },
   "TEAM": {
     "ASSISTANT": {

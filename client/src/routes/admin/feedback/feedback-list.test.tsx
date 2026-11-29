@@ -9,8 +9,8 @@ import { server } from '@/test/setup';
 import { FIXTURE_TENANT_ADMIN, renderApp, setAuthUser } from '@/test/render-app';
 
 const FIXTURE_FOLDERS = [
-  { id: 'folder-1', name: 'フォルダA', type: 'SAAS_GLOBAL' },
-  { id: 'folder-2', name: 'フォルダB', type: 'SAAS_GLOBAL' },
+  { id: 'folder-1', name: 'フォルダA', type: 'SAAS_GLOBAL', tenantEndpoints: [], groupIds: [] },
+  { id: 'folder-2', name: 'フォルダB', type: 'SAAS_GLOBAL', tenantEndpoints: [], groupIds: [] },
 ];
 
 const PAGE_META = { totalElements: 12, number: 0, size: 5, totalPages: 3 };
@@ -120,6 +120,8 @@ interface RequestLog {
   users: URLSearchParams[];
   /** POST /api/messages/contents に送ったメッセージ ID */
   contentRequests: string[][];
+  /** 削除した学習ファイル（`indexId/fileId`） */
+  deleted: string[];
   learning: {
     indexId: string;
     fields: Record<string, string>;
@@ -155,6 +157,23 @@ function readText(file: File): Promise<string> {
   });
 }
 
+interface LearnedFile {
+  id: string;
+  indexId: string;
+  createdAt: string;
+  status: string;
+}
+
+function learnedFile(id: string, indexId: string): LearnedFile {
+  return { id, indexId, createdAt: '2026-11-01T09:05:00', status: 'ENABLE' };
+}
+
+/** 学習ファイルの一覧・削除で、対象（評価かルーム）を見分けるキー */
+function targetKey(params: URLSearchParams): string {
+  const feedbackId = params.get('feedbackId');
+  return feedbackId ? `feedbackId:${feedbackId}` : `roomId:${params.get('roomId')}`;
+}
+
 function mockApis(options: MockOptions = {}): RequestLog {
   const messages = options.messages ?? [{ id: 'm1', parentId: null }];
   const contents =
@@ -171,7 +190,13 @@ function mockApis(options: MockOptions = {}): RequestLog {
     users: [],
     learning: [],
     contentRequests: [],
+    deleted: [],
   };
+  // 対象ごとの学習ファイル。一覧の学習先フォルダに合わせて、旧データを 1 件ずつ持たせる
+  const learned = new Map<string, LearnedFile[]>([
+    ['feedbackId:fb1', [learnedFile('old-fb1', 'folder-1')]],
+    ['roomId:room1', [learnedFile('old-room1', 'folder-2')]],
+  ]);
   // jsdom の Blob は fetch に渡すと本文が空になるため、サーバー側では読まず、送る前の FormData への追加を記録する
   const originalAppend = FormData.prototype.append;
   vi.spyOn(FormData.prototype, 'append').mockImplementation(function (
@@ -258,17 +283,45 @@ function mockApis(options: MockOptions = {}): RequestLog {
           })),
       );
     }),
-    http.post(mockPath(API_PATHS.INDEXES.ADDITIONAL_LEARNING(':indexId')), async ({ params }) => {
-      if (options.learningFails) return HttpResponse.json({ message: 'ng' }, { status: 500 });
-      const { content, ...fields } = pending.fields;
-      log.learning.push({
-        indexId: String(params.indexId),
-        fields,
-        fileName: content ?? '',
-        text: pending.file ? await readText(pending.file) : '',
-      });
-      return new HttpResponse(null, { status: 204 });
-    }),
+    http.get(mockPath(API_PATHS.INDEXES.DETAIL(':id')), ({ params }) =>
+      HttpResponse.json({
+        ...FIXTURE_FOLDERS.find((folder) => folder.id === params.id),
+        tenantId: 't',
+        description: null,
+        createdAt: '2026-11-01T09:00:00',
+        updatedAt: '2026-11-01T09:00:00',
+      }),
+    ),
+    http.get(mockPath(API_PATHS.ADMIN.FEEDBACK_LEARNING_FILES.LIST), ({ request }) =>
+      HttpResponse.json(learned.get(targetKey(new URL(request.url).searchParams)) ?? []),
+    ),
+    http.delete(
+      mockPath(API_PATHS.ADMIN.FEEDBACK_LEARNING_FILES.FILE(':indexId', ':fileId')),
+      ({ request, params }) => {
+        const key = targetKey(new URL(request.url).searchParams);
+        learned.set(key, (learned.get(key) ?? []).filter((file) => file.id !== params.fileId));
+        log.deleted.push(`${String(params.indexId)}/${String(params.fileId)}`);
+        return new HttpResponse(null, { status: 204 });
+      },
+    ),
+    http.post(
+      mockPath(API_PATHS.INDEXES.ADDITIONAL_LEARNING_OPERATION(':indexId', ':operationId')),
+      async ({ params }) => {
+        if (options.learningFails) return HttpResponse.json({ message: 'ng' }, { status: 500 });
+        const { content, ...fields } = pending.fields;
+        log.learning.push({
+          indexId: String(params.indexId),
+          fields,
+          fileName: content ?? '',
+          text: pending.file ? await readText(pending.file) : '',
+        });
+        // クラウドは学習ファイル ID が操作 ID になる
+        const file = learnedFile(String(params.operationId), String(params.indexId));
+        const key = targetKey(new URLSearchParams(fields));
+        learned.set(key, [...(learned.get(key) ?? []), file]);
+        return HttpResponse.json(file);
+      },
+    ),
   );
   return log;
 }
@@ -280,6 +333,19 @@ afterEach(() => {
   useToastStore.getState().clear();
   vi.restoreAllMocks();
 });
+
+/** 学習先ダイアログで学習先フォルダを選ぶ */
+async function chooseFolder(name: string) {
+  await userEvent.click(await screen.findByTestId('feedback-learning-folder-trigger'));
+  await userEvent.click(await screen.findByRole('option', { name: new RegExp(name) }));
+}
+
+/** 削除対象の確認が終わって確定ボタンが押せるようになってから押す */
+async function clickConfirm() {
+  const confirm = await screen.findByTestId('feedback-learning-confirm-button');
+  await waitFor(() => expect(confirm).toBeEnabled());
+  await userEvent.click(confirm);
+}
 
 async function renderTab(tab: 'accuracy' | 'satisfaction' | 'count', waitFor: string) {
   setAuthUser(FIXTURE_TENANT_ADMIN);
@@ -403,20 +469,20 @@ describe('AdminFeedbackListPage', () => {
       ]);
     });
 
-    test('学習先フォルダを選んで追加学習すると feedbackId を送り、ダイアログを閉じること', async () => {
+    test('別の学習先フォルダを選んで変更すると feedbackId を送り、旧データを消してダイアログを閉じること', async () => {
       const log = mockApis();
       await renderTab('accuracy', '営業アシスタント');
 
       await userEvent.click(screen.getByTestId('feedback-menu-fb1'));
       await userEvent.click(await screen.findByText('FEEDBACK.SPECIFY_FOLDER'));
+      await chooseFolder('フォルダB');
 
-      // 行の学習先フォルダが初期選択される
-      const confirm = await screen.findByTestId('dialog-confirm-button');
-      expect(confirm).toBeEnabled();
-      await userEvent.click(confirm);
+      await clickConfirm();
 
       await waitFor(() => expect(log.learning).toHaveLength(1));
-      expect(log.learning[0].indexId).toBe('folder-1');
+      expect(log.learning[0].indexId).toBe('folder-2');
+      // 追加を確かめてから旧データを削除する
+      await waitFor(() => expect(log.deleted).toEqual(['folder-1/old-fb1']));
       expect(log.learning[0].fields).toEqual({ feedbackId: 'fb1' });
       expect(log.learning[0].fileName).toBe('追加学習_fb1.md');
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -431,7 +497,7 @@ describe('AdminFeedbackListPage', () => {
       await userEvent.click(screen.getByTestId('feedback-menu-fb2'));
       await userEvent.click(await screen.findByText('FEEDBACK.SPECIFY_FOLDER'));
 
-      expect(await screen.findByTestId('dialog-confirm-button')).toBeDisabled();
+      expect(await screen.findByTestId('feedback-learning-confirm-button')).toBeDisabled();
     });
 
     test('クラウドの学習先へは、管理サーバーから取り直した原文を送ること（NAW-1462）', async () => {
@@ -440,7 +506,8 @@ describe('AdminFeedbackListPage', () => {
 
       await userEvent.click(screen.getByTestId('feedback-menu-fb1'));
       await userEvent.click(await screen.findByText('FEEDBACK.SPECIFY_FOLDER'));
-      const confirm = await screen.findByTestId('dialog-confirm-button');
+      await chooseFolder('フォルダB');
+      const confirm = await screen.findByTestId('feedback-learning-confirm-button');
       await waitFor(() => expect(confirm).toBeEnabled());
       await userEvent.click(confirm);
 
@@ -470,7 +537,7 @@ describe('AdminFeedbackListPage', () => {
       await userEvent.click(screen.getByTestId('feedback-menu-fb1'));
       await userEvent.click(await screen.findByText('FEEDBACK.SPECIFY_FOLDER'));
 
-      expect(await screen.findByTestId('dialog-confirm-button')).toBeDisabled();
+      expect(await screen.findByTestId('feedback-learning-confirm-button')).toBeDisabled();
       expect(log.contentRequests).toHaveLength(0);
       expect(log.learning).toHaveLength(0);
     });
@@ -483,7 +550,7 @@ describe('AdminFeedbackListPage', () => {
       await userEvent.click(await screen.findByText('FEEDBACK.SPECIFY_FOLDER'));
 
       await waitFor(() => expect(log.contentRequests).toEqual([['m1']]));
-      expect(screen.getByTestId('dialog-confirm-button')).toBeDisabled();
+      expect(screen.getByTestId('feedback-learning-confirm-button')).toBeDisabled();
       expect(log.learning).toHaveLength(0);
     });
 
@@ -493,9 +560,10 @@ describe('AdminFeedbackListPage', () => {
 
       await userEvent.click(screen.getByTestId('feedback-menu-fb1'));
       await userEvent.click(await screen.findByText('FEEDBACK.SPECIFY_FOLDER'));
-      await userEvent.click(await screen.findByTestId('dialog-confirm-button'));
+      await chooseFolder('フォルダB');
+      await clickConfirm();
 
-      await waitFor(() => expect(screen.getByTestId('dialog-confirm-button')).toBeEnabled());
+      await waitFor(() => expect(screen.getByTestId('feedback-learning-confirm-button')).toBeEnabled());
       expect(screen.getByRole('dialog')).toBeInTheDocument();
       expect(log.learning).toHaveLength(0);
     });
@@ -557,10 +625,11 @@ describe('AdminFeedbackListPage', () => {
 
       await userEvent.click(screen.getByTestId('feedback-menu-rf1'));
       await userEvent.click(await screen.findByText('FEEDBACK.SPECIFY_FOLDER'));
-      await userEvent.click(await screen.findByTestId('dialog-confirm-button'));
+      await chooseFolder('フォルダA');
+      await clickConfirm();
 
       await waitFor(() => expect(log.learning).toHaveLength(1));
-      expect(log.learning[0].indexId).toBe('folder-2');
+      expect(log.learning[0].indexId).toBe('folder-1');
       expect(log.learning[0].fields).toEqual({ roomId: 'room1' });
       expect(log.learning[0].fileName).toBe('追加学習_ルーム_room1.md');
       // ルームのやり取り（質問と回答）が学習データの本文に入ること
@@ -568,10 +637,19 @@ describe('AdminFeedbackListPage', () => {
     });
 
     /** 追加学習の操作（メニュー → フォルダ指定 → 確定）をする */
-    async function submitLearning() {
+    /**
+     * 学習先ダイアログを開く。クラウドへ送れる回答なら、クラウドの学習先（フォルダA）へ変更して確定する
+     * （送れない回答ではクラウドが候補に出ないため、開くだけにする）
+     */
+    async function submitLearning(cloudAllowed = true) {
       await userEvent.click(screen.getByTestId('feedback-menu-rf1'));
       await userEvent.click(await screen.findByText('FEEDBACK.SPECIFY_FOLDER'));
-      await userEvent.click(await screen.findByTestId('dialog-confirm-button'));
+      if (!cloudAllowed) {
+        await waitFor(() => expect(screen.queryByText('CHAT.LOADING')).not.toBeInTheDocument());
+        return;
+      }
+      await chooseFolder('フォルダA');
+      await clickConfirm();
     }
 
     test('編集で版が分かれたルームは、最新の版のやり取りだけを学習データにすること', async () => {
@@ -600,9 +678,9 @@ describe('AdminFeedbackListPage', () => {
       const log = mockApis({ messages: [] });
       await renderTab('satisfaction', '見積相談');
 
-      await submitLearning();
+      await submitLearning(false);
 
-      expect(screen.getByTestId('dialog-confirm-button')).toBeDisabled();
+      expect(screen.getByTestId('feedback-learning-confirm-button')).toBeDisabled();
       expect(log.learning).toHaveLength(0);
     });
 
@@ -619,10 +697,10 @@ describe('AdminFeedbackListPage', () => {
       });
       await renderTab('satisfaction', '見積相談');
 
-      await submitLearning();
+      await submitLearning(false);
 
       await waitFor(() => expect(log.contentRequests).toHaveLength(1));
-      expect(screen.getByTestId('dialog-confirm-button')).toBeDisabled();
+      expect(screen.getByTestId('feedback-learning-confirm-button')).toBeDisabled();
       expect(log.learning).toHaveLength(0);
     });
 
@@ -659,10 +737,10 @@ describe('AdminFeedbackListPage', () => {
       });
       await renderTab('satisfaction', '見積相談');
 
-      await submitLearning();
+      await submitLearning(false);
 
       await waitFor(() => expect(log.contentRequests).toHaveLength(1));
-      expect(screen.getByTestId('dialog-confirm-button')).toBeDisabled();
+      expect(screen.getByTestId('feedback-learning-confirm-button')).toBeDisabled();
       expect(log.learning).toHaveLength(0);
     });
   });
