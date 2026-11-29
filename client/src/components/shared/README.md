@@ -475,7 +475,6 @@ const [role, setRole] = useState<string | null>(null);
 | `options` | `SelectOption<T>[]` | （必須） | 選択肢 |
 | `value` | `T \| null` | `null` | 選択中の値 |
 | `onValueChange` | `(value: T \| null) => void` | - | 値が変わったとき（選択・クリア・矢印キー） |
-| `onSelectionChange` | `(value: T) => void` | - | 選択肢を選んだとき（クリアでは呼ばない） |
 | `placeholder` | `string` | `'選択してください'` | 未選択時の表示（移植元のハードコードどおり） |
 | `disabled` | `boolean` | `false` | 無効 |
 | `size` | `'default' \| 'small'` | `'default'` | 高さ 48px / 36px |

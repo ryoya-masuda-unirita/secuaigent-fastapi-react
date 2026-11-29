@@ -76,7 +76,7 @@ export function UsageLimitDialog({ mode, plan, onClose }: UsageLimitDialogProps)
     setForm((prev) => (isDaily ? { ...prev, dailyLimit: numeric } : { ...prev, monthlyLimit: numeric }));
   };
 
-  const updateAlertPercentage = (value: string) =>
+  const updateAlertPercentage = (value: string | null) =>
     setForm((prev) =>
       isDaily ? { ...prev, dailyAlertPercentage: value } : { ...prev, alertPercentage: value },
     );
@@ -161,7 +161,7 @@ export function UsageLimitDialog({ mode, plan, onClose }: UsageLimitDialogProps)
                 isDaily ? 'USAGE_LIMIT.DAILY_ALERT_PLACEHOLDER' : 'USAGE_LIMIT.MONTHLY_ALERT_PLACEHOLDER',
               )}
               value={alertValue}
-              onSelectionChange={updateAlertPercentage}
+              onValueChange={updateAlertPercentage}
             />
             <span className="text-label-large text-text-strong shrink-0">{t('USAGE_LIMIT.NOTIFY_ON_REACH')}</span>
           </div>

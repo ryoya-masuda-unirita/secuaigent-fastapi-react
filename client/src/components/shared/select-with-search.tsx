@@ -53,8 +53,6 @@ export interface SelectWithSearchProps<T = string> {
   value?: T | null;
   /** 値が変わったとき（選択・クリア・モバイル入力の全削除） */
   onValueChange?: (value: T | null) => void;
-  /** 選択肢を選んだとき */
-  onSelectionChange?: (value: T) => void;
   className?: string;
 }
 
@@ -69,7 +67,6 @@ export function SelectWithSearch<T = string>({
   testidPrefix = null,
   value: valueProp = null,
   onValueChange,
-  onSelectionChange,
   className,
 }: SelectWithSearchProps<T>) {
   const { t } = useTranslation();
@@ -177,7 +174,6 @@ export function SelectWithSearch<T = string>({
   const selectOption = (option: SelectOption<T>) => {
     if (option.disabled) return;
     setValue(option.value);
-    onSelectionChange?.(option.value);
     close();
   };
 

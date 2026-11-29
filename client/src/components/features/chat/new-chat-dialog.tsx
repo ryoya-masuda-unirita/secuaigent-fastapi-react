@@ -102,7 +102,7 @@ function NewChatDialogContent({ onClose }: { onClose: () => void }) {
           value={assistantId ?? ''}
           supportText={t('CHAT.INPUT.ASSISTANT_SEARCH_HINT')}
           placeholder={t('CHAT.INPUT.NEW_CHAT_PLACEHOLDER')}
-          onSelectionChange={setAssistantId}
+          onValueChange={setAssistantId}
         />
       </div>
     </Dialog>

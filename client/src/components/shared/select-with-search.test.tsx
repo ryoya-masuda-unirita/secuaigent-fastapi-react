@@ -109,18 +109,10 @@ describe('SelectWithSearch', () => {
     test('選択肢を選ぶと値が通知されて閉じること', async () => {
       const user = userEvent.setup();
       const onValueChange = vi.fn();
-      const onSelectionChange = vi.fn();
-      render(
-        <SelectWithSearch
-          options={FIXTURE_OPTIONS}
-          onValueChange={onValueChange}
-          onSelectionChange={onSelectionChange}
-        />,
-      );
+      render(<SelectWithSearch options={FIXTURE_OPTIONS} onValueChange={onValueChange} />);
       await user.click(screen.getByRole('combobox'));
       await user.click(await screen.findByRole('option', { name: /Orange/ }));
       expect(onValueChange).toHaveBeenCalledWith('orange');
-      expect(onSelectionChange).toHaveBeenCalledWith('orange');
       await waitFor(() => expect(screen.queryByRole('listbox')).not.toBeInTheDocument());
       expect(screen.getByText('Orange')).toBeInTheDocument();
     });
