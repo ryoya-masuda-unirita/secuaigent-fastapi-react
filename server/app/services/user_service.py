@@ -41,6 +41,8 @@ from app.schemas.user import (
 
 # 移植元 SelfDeletionNotAllowedException.MESSAGE
 SELF_DELETION_NOT_ALLOWED_MESSAGE = "自分自身は削除できません"
+# 移植元 SelfRoleChangeNotAllowedException.MESSAGE
+SELF_ROLE_CHANGE_NOT_ALLOWED_MESSAGE = "自分自身の権限は変更できません"
 
 
 class UserService:
@@ -386,9 +388,14 @@ class UserService:
         user_id: str,
         req: UserUpdateRequest,
         tenant_id: str,
+        actor_login_id: str,
         session: AsyncSession,
     ) -> UserUpdateResponse:
         """ユーザー情報を更新する。resetPassword=True の場合はパスワードを再生成する。
+
+        自分の管理者権限を誤って外すと自分では戻せないため、操作者本人の権限を今と違う値に
+        変える更新は 409 で拒否する（移植元 NAW-1458 の SelfRoleChangeNotAllowedException）。
+        今と同じ権限を送る更新は許す。
 
         Parameters
         ----------
@@ -398,6 +405,8 @@ class UserService:
             ユーザー更新リクエスト。
         tenant_id : str
             テナントID。
+        actor_login_id : str
+            操作している管理者のloginId。
         session : AsyncSession
             非同期DBセッション。
 
@@ -409,9 +418,14 @@ class UserService:
         Raises
         ------
         HTTPException
-            ユーザーが存在しない場合 404 を返す。
+            ユーザーが存在しない場合 404、操作者本人の権限を変えようとした場合 409 を返す。
         """
         user = await UserService._get_user(user_id, tenant_id, session)
+        if user_id == actor_login_id and req.role is not None and req.role != user.role:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=SELF_ROLE_CHANGE_NOT_ALLOWED_MESSAGE,
+            )
 
         if req.name is not None:
             user.name = req.name

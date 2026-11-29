@@ -1055,6 +1055,54 @@ class TestUpdateUser:
         assert response.status_code == 200
         assert response.json()["initialPassword"] is not None
 
+    async def test_rejects_self_role_change(
+        self,
+        client: AsyncClient,
+        session: AsyncSession,
+        admin_headers: dict[str, str],
+        admin_user: User,
+    ) -> None:
+        """管理者が自分自身の権限を変えようとすると 409 になり、権限が変わらないこと"""
+        async with client as c:
+            response = await c.patch(
+                f"/api/admin/users/{admin_user.login_id}",
+                headers=admin_headers,
+                json={"role": "USER"},
+            )
+
+        assert response.status_code == 409
+        assert "自分自身の権限は変更できません" in response.text
+        await session.refresh(admin_user)
+        assert admin_user.role == UserRole.ADMIN
+
+    async def test_allows_self_update_with_same_role(
+        self, client: AsyncClient, admin_headers: dict[str, str], admin_user: User
+    ) -> None:
+        """管理者が自分自身を更新するとき、今と同じ権限を送るなら更新できること"""
+        async with client as c:
+            response = await c.patch(
+                f"/api/admin/users/{admin_user.login_id}",
+                headers=admin_headers,
+                json={"name": "Me", "role": "ADMIN"},
+            )
+
+        assert response.status_code == 200
+        assert response.json()["name"] == "Me"
+
+    async def test_allows_changing_other_user_role(
+        self, client: AsyncClient, admin_headers: dict[str, str], normal_user: User
+    ) -> None:
+        """他のユーザーの権限は変更できること"""
+        async with client as c:
+            response = await c.patch(
+                f"/api/admin/users/{normal_user.login_id}",
+                headers=admin_headers,
+                json={"role": "ADMIN"},
+            )
+
+        assert response.status_code == 200
+        assert response.json()["role"] == "ADMIN"
+
 
 class TestDeleteUser:
     """DELETE /api/admin/users/{userId} のテスト"""

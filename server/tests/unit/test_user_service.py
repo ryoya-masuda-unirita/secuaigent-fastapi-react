@@ -281,7 +281,9 @@ class TestUpdateUser:
         session.refresh = AsyncMock()
 
         req = UserUpdateRequest(name="Updated Name", role=UserRole.ADMIN)
-        await UserService.update_user(test_user.login_id, req, test_tenant.id, session)
+        await UserService.update_user(
+            test_user.login_id, req, test_tenant.id, "admin", session
+        )
 
         assert test_user.name == "Updated Name"
         assert test_user.role == UserRole.ADMIN
@@ -300,7 +302,11 @@ class TestUpdateUser:
         session.refresh = AsyncMock()
 
         result = await UserService.update_user(
-            test_user.login_id, UserUpdateRequest(name="N"), test_tenant.id, session
+            test_user.login_id,
+            UserUpdateRequest(name="N"),
+            test_tenant.id,
+            "admin",
+            session,
         )
 
         assert result.loginKey is None
@@ -322,6 +328,7 @@ class TestUpdateUser:
             test_user.login_id,
             UserUpdateRequest(loginKeyAction=LoginKeyAction.REISSUE),
             test_tenant.id,
+            "admin",
             session,
         )
 
@@ -345,6 +352,7 @@ class TestUpdateUser:
             test_user.login_id,
             UserUpdateRequest(loginKeyAction=LoginKeyAction.REVOKE),
             test_tenant.id,
+            "admin",
             session,
         )
 
@@ -370,7 +378,7 @@ class TestUpdateUser:
 
         with patch(f"{REPO_PATH}.save", new=AsyncMock()):
             result = await UserService.update_user(
-                test_user.login_id, req, test_tenant.id, session
+                test_user.login_id, req, test_tenant.id, "admin", session
             )
 
         assert result.initialPassword is not None
@@ -387,10 +395,64 @@ class TestUpdateUser:
 
         with pytest.raises(HTTPException) as exc_info:
             await UserService.update_user(
-                "nonexistent", UserUpdateRequest(), test_tenant.id, session
+                "nonexistent", UserUpdateRequest(), test_tenant.id, "admin", session
             )
 
         assert exc_info.value.status_code == 404
+
+    async def test_rejects_self_role_change(
+        self, test_tenant: Tenant, test_user: User
+    ) -> None:
+        """操作者本人の権限を今と違う値に変えようとすると 409 になり、更新しないこと"""
+        session = AsyncMock()
+        mock_user = MagicMock()
+        mock_user.scalars.return_value.first.return_value = test_user
+        session.execute = AsyncMock(return_value=mock_user)
+        original_role = test_user.role
+        new_role = UserRole.ADMIN if original_role != UserRole.ADMIN else UserRole.USER
+
+        with pytest.raises(HTTPException) as exc_info:
+            await UserService.update_user(
+                test_user.login_id,
+                UserUpdateRequest(name="Changed", role=new_role),
+                test_tenant.id,
+                test_user.login_id,
+                session,
+            )
+
+        assert exc_info.value.status_code == 409
+        assert exc_info.value.detail == "自分自身の権限は変更できません"
+        assert test_user.role == original_role
+        assert test_user.name != "Changed"
+        session.commit.assert_not_called()
+
+    async def test_allows_self_update_with_same_role(
+        self, test_tenant: Tenant, test_user: User
+    ) -> None:
+        """操作者本人でも、今と同じ権限を送る更新や権限を送らない更新はできること"""
+        session = AsyncMock()
+        mock_user = MagicMock()
+        mock_user.scalars.return_value.first.return_value = test_user
+        session.execute = AsyncMock(return_value=mock_user)
+        session.commit = AsyncMock()
+        session.refresh = AsyncMock()
+
+        await UserService.update_user(
+            test_user.login_id,
+            UserUpdateRequest(name="Same Role", role=test_user.role),
+            test_tenant.id,
+            test_user.login_id,
+            session,
+        )
+        await UserService.update_user(
+            test_user.login_id,
+            UserUpdateRequest(name="No Role"),
+            test_tenant.id,
+            test_user.login_id,
+            session,
+        )
+
+        assert test_user.name == "No Role"
 
 
 class TestDeleteUser:
