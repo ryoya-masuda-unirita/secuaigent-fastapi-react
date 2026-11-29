@@ -3,6 +3,7 @@
 内部 ID の順と表示名の順が逆になるデータを作り、画面に表示する値の順に並ぶことを確かめる。
 """
 
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 import pytest
@@ -13,6 +14,7 @@ from sqlmodel import col
 
 from app.core.security import create_access_token
 from app.models.assistant import Assistant, AssistantType
+from app.models.file import File, FileStatus
 from app.models.index import Index, IndexType
 from app.models.message import Message, MessageFeedback, MessageRating
 from app.models.room import Room, RoomRating
@@ -98,8 +100,13 @@ async def _add_feedback(
     assistant_id: str | None,
     index_id: str | None,
     rating: MessageRating = MessageRating.GOOD,
-) -> None:
-    """ルーム・メッセージ・フィードバックを 1 件ずつ作る。"""
+    learning: bool = True,
+) -> str:
+    """ルーム・メッセージ・フィードバックを 1 件ずつ作り、フィードバック ID を返す。
+
+    `learning` が True で `index_id` があれば、その学習先の有効な学習ファイルも作る
+    （一覧の学習先は有効な学習ファイルから決まるため）。
+    """
     user_id = await _user_id(session)
     room = Room(
         tenant_id=_TENANT_ID,
@@ -121,6 +128,36 @@ async def _add_feedback(
             index_id=index_id,
         )
     )
+    await session.commit()
+    feedback = (
+        await session.execute(
+            select(MessageFeedback).where(col(MessageFeedback.message_id) == message.id)
+        )
+    ).scalar_one()
+    if learning and index_id is not None:
+        await _add_learning_file(session, index_id, feedback.id, FileStatus.ENABLE)
+    return feedback.id
+
+
+async def _add_learning_file(
+    session: AsyncSession,
+    index_id: str,
+    feedback_id: str,
+    status: FileStatus,
+    created_at: datetime | None = None,
+) -> None:
+    """フィードバックの学習ファイルを 1 件作る。"""
+    file = File(
+        tenant_id=_TENANT_ID,
+        name="feedback.txt",
+        status=status,
+        user_id=await _user_id(session),
+        index_id=index_id,
+        feedback_id=feedback_id,
+    )
+    if created_at is not None:
+        file.created_at = created_at
+    session.add(file)
     await session.commit()
 
 
@@ -249,13 +286,43 @@ class TestFeedbackMessageSort:
     ) -> None:
         """学習先フォルダが無い・削除済みのフィードバックも一覧に残ること"""
         await _add_feedback(session, "m4", "a-1", None)
-        await _add_feedback(session, "m5", "a-1", "f-deleted")
+        await _add_feedback(session, "m5", "a-1", "f-deleted", learning=False)
 
         items = await _get_pages(
             client, admin_headers, _MESSAGE_URL, "sortField=folder&sortOrder=asc"
         )
 
         assert len(items) == 5
+
+    async def test_folder_sort_uses_active_learning_folder(
+        self,
+        client: AsyncClient,
+        session: AsyncSession,
+        admin_headers: dict[str, str],
+    ) -> None:
+        """学習先フォルダ名順は、保存済みの学習先が古くても有効な学習ファイルの学習先の名前で並ぶこと"""
+        await _add_assistants(session, {"a-1": "Assistant"})
+        await _add_folders(
+            session, {"f-old": "Apple", "f-active": "Cherry", "f-middle": "Banana"}
+        )
+        changed = await _add_feedback(session, "m1", "a-1", "f-old", learning=False)
+        middle = await _add_feedback(session, "m2", "a-1", "f-middle", learning=False)
+        now = datetime.now(timezone.utc)
+        await _add_learning_file(
+            session, "f-active", changed, FileStatus.ENABLE, now - timedelta(seconds=60)
+        )
+        await _add_learning_file(session, "f-old", changed, FileStatus.DISABLE, now)
+        await _add_learning_file(session, "f-middle", middle, FileStatus.ENABLE, now)
+
+        asc = await _get_pages(
+            client, admin_headers, _MESSAGE_URL, "sortField=folder&sortOrder=asc"
+        )
+        desc = await _get_pages(
+            client, admin_headers, _MESSAGE_URL, "sortField=folder&sortOrder=desc"
+        )
+
+        assert [i["indexId"] for i in asc] == ["f-middle", "f-active"]
+        assert [i["indexId"] for i in desc] == ["f-active", "f-middle"]
 
     async def test_add_sort_stays_in_folder_id_order(
         self, client: AsyncClient, admin_headers: dict[str, str], dataset: None

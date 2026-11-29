@@ -8,6 +8,7 @@ from app.models.index import Index
 from app.models.message import Message, MessageContent, MessageFeedback
 from app.models.room import Room, RoomRating
 from app.models.user import User
+from app.repositories.file_repository import FileRepository
 
 _RESPONSE_STATUS_HAS_RESPONSE = "has_response"
 _RESPONSE_STATUS_NO_RESPONSE = "no_response"
@@ -135,7 +136,15 @@ class MessageFeedbackRepository:
         size: int,
         session: AsyncSession,
     ) -> tuple[list[Row], int]:
-        """フィードバックメッセージ一覧を取得する。"""
+        """フィードバックメッセージ一覧を取得する。
+
+        学習先フォルダは、移植元（NAW-1416）と同じく最新の有効な学習ファイルから決め、
+        表示・絞り込み・並べ替えのすべてをその値でそろえる。
+        """
+        # フィードバック自身の index_id は学習の解除・削除で更新されず古い値が残るため使わない
+        latest = FileRepository.latest_learning_folders_subquery(
+            tenant_id, by_room=False
+        )
         stmt = (
             select(
                 MessageFeedback.id.label("feedback_id"),
@@ -146,11 +155,12 @@ class MessageFeedbackRepository:
                 MessageContent.question.label("question"),
                 MessageContent.answer.label("answer"),
                 MessageFeedback.rating.label("rating"),
-                MessageFeedback.index_id.label("index_id"),
+                latest.c.index_id.label("index_id"),
                 MessageFeedback.created_at.label("created_at"),
                 MessageFeedback.updated_at.label("updated_at"),
             )
             .select_from(MessageFeedback)
+            .outerjoin(latest, latest.c.subject_id == MessageFeedback.id)
             .outerjoin(
                 Message,
                 and_(
@@ -173,7 +183,7 @@ class MessageFeedbackRepository:
         if rating is not None:
             stmt = stmt.where(MessageFeedback.rating == rating)
         if folder_id is not None:
-            stmt = stmt.where(MessageFeedback.index_id == folder_id)
+            stmt = stmt.where(latest.c.index_id == folder_id)
 
         total = (
             await session.execute(select(func.count()).select_from(stmt.subquery()))
@@ -198,7 +208,7 @@ class MessageFeedbackRepository:
             stmt = stmt.outerjoin(
                 Index,
                 and_(
-                    Index.id == MessageFeedback.index_id,
+                    Index.id == latest.c.index_id,
                     Index.tenant_id == tenant_id,
                 ),
             )
@@ -207,7 +217,7 @@ class MessageFeedbackRepository:
             # 移植元は評価を varchar で持つため、宣言順ではなく文字列順で並べる
             order_col = enum_as_string(MessageFeedback.rating)
         elif sort_column == "index_id":
-            order_col = MessageFeedback.index_id
+            order_col = latest.c.index_id
         else:
             order_col = MessageFeedback.updated_at
 

@@ -220,8 +220,8 @@ class FeedbackService:
     ) -> FeedbackRoomListResponse:
         """テナント内の評価済みルーム一覧を取得する。
 
-        `folderId` があれば、移植元と同じく先に `files.room_id` からそのフォルダのルームIDを
-        引き、そのルームだけに絞り込む（空文字は指定なしと同じ）。
+        `folderId` があれば、移植元（NAW-1416）と同じく、最新の有効な学習ファイルの学習先が
+        そのフォルダであるルームだけに絞り込む（空文字は指定なしと同じ）。
 
         Parameters
         ----------
@@ -239,8 +239,8 @@ class FeedbackService:
         """
         sort_column = _FEEDBACK_ROOM_SORT_FIELD_TO_COLUMN[query.sortField]
         folder_room_ids = (
-            await FileRepository.find_room_ids_by_index_id(
-                tenant_id, query.folderId, session
+            await FileRepository.find_subjects_with_latest_learning_folder(
+                tenant_id, query.folderId, True, session
             )
             if query.folderId
             else None
@@ -257,8 +257,8 @@ class FeedbackService:
             room_ids=folder_room_ids,
         )
 
-        index_ids = await FileRepository.find_latest_index_ids_by_room_ids(
-            tenant_id, [row.room_id for row in rows], session
+        index_ids = await FileRepository.find_latest_learning_folders(
+            tenant_id, [row.room_id for row in rows], True, session
         )
 
         content = [
