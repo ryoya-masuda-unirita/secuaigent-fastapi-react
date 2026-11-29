@@ -1328,8 +1328,8 @@
       "REMOVE_FROM_TEAM": "チームから削除",
       "TEMPLATE_NAME": "テンプレート名",
       "SYSTEM_PROMPT": "システムプロンプト",
-      "UPDATED_AT": "更新日時",
-      "SORT_BY_ADDED": "更新日時順",
+      "ADDED_AT": "追加日時",
+      "SORT_BY_ADDED": "追加日時順",
       "NO_ITEMS": "テンプレートがありません"
     }
   },

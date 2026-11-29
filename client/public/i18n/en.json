@@ -1394,7 +1394,7 @@
       "REMOVE_FROM_TEAM": "Remove from Team",
       "TEMPLATE_NAME": "Template Name",
       "SYSTEM_PROMPT": "System Prompt",
-      "UPDATED_AT": "Updated At",
+      "ADDED_AT": "Added At",
       "SORT_BY_ADDED": "By Date Added",
       "NO_ITEMS": "No templates found"
     }
