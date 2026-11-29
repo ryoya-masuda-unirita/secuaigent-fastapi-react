@@ -483,5 +483,58 @@ describe('ユーザー管理一覧', () => {
       );
       expect(screen.getByTestId('admin-users-display-name-input')).toBeInTheDocument();
     });
+
+    test('自分自身を編集すると権限を変えられず理由を表示し、保存しても権限を送らないこと', async () => {
+      setAuthUser({ ...FIXTURE_TENANT_ADMIN, id: 'taro' });
+      let body: Record<string, unknown> = {};
+      server.use(
+        http.patch(detailPath, async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json({ ...FIXTURE_ADMIN_USER_ROWS[0], initialPassword: null, passwordExpiredAt: null });
+        })
+      );
+      const user = await renderList();
+
+      await openRowMenu(user, 0);
+      await user.click(await screen.findByTestId('admin-users-edit-button'));
+
+      expect(await screen.findByText('ADMIN.USER_MANAGEMENT.ROLE_SELF_NOT_EDITABLE')).toBeInTheDocument();
+      expect(screen.queryByText('ADMIN.USER_MANAGEMENT.SUPPORT_TEXT_ROLE')).not.toBeInTheDocument();
+      expect(screen.getByRole('radio', { name: 'ADMIN.USER_MANAGEMENT.ROLE_GENERAL' })).toBeDisabled();
+      expect(screen.getByRole('radio', { name: 'ADMIN.USER_MANAGEMENT.ROLE_ADMIN' })).toBeDisabled();
+
+      await user.click(screen.getByTestId('dialog-confirm-button'));
+
+      await waitFor(() =>
+        expect(useToastStore.getState().toasts.map((toast) => toast.message)).toContain(
+          'ADMIN.USER_MANAGEMENT.UPDATE_SUCCESS'
+        )
+      );
+      expect(body).not.toHaveProperty('role');
+      expect(body).toMatchObject({ name: '山田太郎' });
+    });
+
+    test('他のユーザーを編集すると権限を変えられ、選んだ権限を送ること', async () => {
+      setAuthUser({ ...FIXTURE_TENANT_ADMIN, id: 'taro' });
+      let body: Record<string, unknown> = {};
+      server.use(
+        http.patch(detailPath, async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>;
+          return HttpResponse.json({ ...FIXTURE_ADMIN_USER_ROWS[1], initialPassword: null, passwordExpiredAt: null });
+        })
+      );
+      const user = await renderList();
+
+      await openRowMenu(user, 1);
+      await user.click(await screen.findByTestId('admin-users-edit-button'));
+
+      expect(await screen.findByText('ADMIN.USER_MANAGEMENT.SUPPORT_TEXT_ROLE')).toBeInTheDocument();
+      const adminRadio = screen.getByRole('radio', { name: 'ADMIN.USER_MANAGEMENT.ROLE_ADMIN' });
+      expect(adminRadio).toBeEnabled();
+      await user.click(adminRadio);
+      await user.click(screen.getByTestId('dialog-confirm-button'));
+
+      await waitFor(() => expect(body).toMatchObject({ role: 'ADMIN' }));
+    });
   });
 });

@@ -22,6 +22,8 @@ const EDIT_DIALOG_WIDTH = '800px';
 
 interface UserEditDialogProps {
   user: AdminUser;
+  /** 編集中のユーザーが、ログイン中の自分自身か。自分の管理者権限を外すと自分では戻せなくなるため、自分の権限は変えられない */
+  isSelf?: boolean;
   /** 更新できたとき。初期パスワード・ログインキーの表示は呼び出し側でする */
   onUpdated: (response: UserUpdateApiResponse) => void;
   onClose: () => void;
@@ -42,7 +44,7 @@ function getPendingNoteKey(action: LoginKeyAction, hasLoginKey: boolean): string
 }
 
 /** 移植元 user-edit-dialog.component と、それを開く onEditUser / submitEditUser */
-export function UserEditDialog({ user, onUpdated, onClose }: UserEditDialogProps) {
+export function UserEditDialog({ user, isSelf = false, onUpdated, onClose }: UserEditDialogProps) {
   const { t } = useTranslation();
   const toast = useToastStore();
   const updateUser = useUpdateAdminUser();
@@ -104,10 +106,13 @@ export function UserEditDialog({ user, onUpdated, onClose }: UserEditDialogProps
       // KEEP は省略と同じなので送らない
       ...(loginKeyAction !== 'KEEP' ? { loginKeyAction } : {}),
     };
-    if (!wasSystemRole) {
-      payload.role = role.toUpperCase() as UserApiRole;
-    } else if (role === 'admin') {
-      payload.role = 'ADMIN';
+    // 自分自身の権限は API が 409 で拒否するため、送らない
+    if (!isSelf) {
+      if (!wasSystemRole) {
+        payload.role = role.toUpperCase() as UserApiRole;
+      } else if (role === 'admin') {
+        payload.role = 'ADMIN';
+      }
     }
 
     submittingRef.current = true;
@@ -179,7 +184,10 @@ export function UserEditDialog({ user, onUpdated, onClose }: UserEditDialogProps
         </div>
         <FormRadio
           label={t('ADMIN.USER_MANAGEMENT.ROLE')}
-          supportText={t('ADMIN.USER_MANAGEMENT.SUPPORT_TEXT_ROLE')}
+          supportText={t(
+            isSelf ? 'ADMIN.USER_MANAGEMENT.ROLE_SELF_NOT_EDITABLE' : 'ADMIN.USER_MANAGEMENT.SUPPORT_TEXT_ROLE'
+          )}
+          disabled={isSelf}
           value={role}
           onValueChange={setRole}
           options={roleOptions}

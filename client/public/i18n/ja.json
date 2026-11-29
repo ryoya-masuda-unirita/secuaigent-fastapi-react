@@ -1032,6 +1032,7 @@
       "WARNING_TEXT": "一度設定すると変更できません。",
       "ROLE": "権限",
       "SUPPORT_TEXT_ROLE": "選択した権限に応じて、利用できる機能が変わります。",
+      "ROLE_SELF_NOT_EDITABLE": "自分自身の権限は変更できません。",
       "PASSWORD": "パスワード",
       "PASSWORD_CONFIRM": "パスワード(確認用)",
       "DELETE_TITLE": "選択したユーザーを削除します",

@@ -372,7 +372,14 @@ export function AdminUserListPage() {
 
       {adding && <UserAddDialog onCreated={handleCreated} onClose={() => setAdding(false)} />}
 
-      {editing && <UserEditDialog user={editing} onUpdated={handleUpdated} onClose={() => setEditing(null)} />}
+      {editing && (
+        <UserEditDialog
+          user={editing}
+          isSelf={editing.userId === currentLoginId}
+          onUpdated={handleUpdated}
+          onClose={() => setEditing(null)}
+        />
+      )}
 
       <Dialog
         open={deletingLoginIds !== null}
