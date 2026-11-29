@@ -198,6 +198,9 @@ def find_plaintext_secrets(data: Any) -> list[tuple[str, str]]:
             for name, value in properties.items():
                 if is_echo and name.upper() == ECHO_DUMMY_SECRET_NAME:
                     continue
+                # 空の値は秘密を持たない（キーの要らないベンダーで空にしておく場合）
+                if value is None or not str(value).strip():
+                    continue
                 if _is_secret_value(name, value):
                     found.append((node_id, name))
     return found
@@ -526,6 +529,7 @@ class StudioService:
         """JSON ファイルのワークフローのうち、保存場所にまだない ID のものを取り込む。
 
         DB に切り替える前に保存したファイルを移すために使う（何度呼んでも重複しない）。
+        一度でも保存したことがある ID（エディターで消したものを含む）は取り込まない。
         不正な定義・平文の秘密を含む定義・サービス ID が重なる定義は、警告ログを出して
         読み飛ばす（元のファイルは消さないので、直してから再起動すれば取り込める）。
         `load()` の前に呼ぶ。
@@ -543,9 +547,11 @@ class StudioService:
         imported = 0
         with self._lock:
             for graph_id, data in source.load_all():
-                if self._store.exists(graph_id):
+                # 消したワークフローを、残ったファイルから取り込み直さない
+                if self._store.known(graph_id):
                     logger.info(
-                        "Workflow import skipped (already saved): id=%s", graph_id
+                        "Workflow import skipped (already saved or deleted): id=%s",
+                        graph_id,
                     )
                     continue
                 try:
@@ -557,7 +563,9 @@ class StudioService:
                         )
                     self._factory(graph, definition)
                     self._write(graph_id, data, action=ChangeAction.IMPORT)
-                except (GraphError, StudioConflictError) as e:
+                except ValueError as e:
+                    # 定義の不正（GraphError）・重なり（StudioConflictError）・DB に入らない値
+                    # （StoreDataError）。1 つのファイルのせいで起動できなくならないよう読み飛ばす
                     logger.warning(
                         "Workflow import skipped: id=%s, error=%s", graph_id, e
                     )

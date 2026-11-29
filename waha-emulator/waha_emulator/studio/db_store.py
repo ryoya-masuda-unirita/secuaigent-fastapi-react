@@ -27,6 +27,9 @@ WORKFLOWS_TABLE = "workflows"
 SERVICE_IDS_TABLE = "workflow_service_ids"
 HISTORY_TABLE = "workflow_history"
 FIRST_REVISION = 1
+# DB が応答しないとき、保存の API（と、同じロックを待つ処理）が長く止まらないように
+CONNECT_TIMEOUT_SECONDS = 5
+WORKFLOWS_PRIMARY_KEY = "workflows_pkey"
 
 # {schema} は sql.Identifier で埋める（スキーマ名は設定の検証も通している）
 _DDL = (
@@ -67,7 +70,11 @@ _DDL = (
 
 
 class ServiceIdConflictError(ValueError):
-    """サービス ID が、別のワークフローと重なっている（DB の一意制約で弾いた）。"""
+    """サービス ID かワークフローの id が、他と重なっている（DB の一意制約で弾いた）。"""
+
+
+class StoreDataError(ValueError):
+    """定義の値を DB に入れられない（jsonb に入らない文字など）。"""
 
 
 def _service_ids(data: dict[str, Any]) -> list[str]:
@@ -131,7 +138,9 @@ class DbGraphStore:
         psycopg.Connection[Any]
             接続。
         """
-        with psycopg.connect(self._database_url) as conn:
+        with psycopg.connect(
+            self._database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
+        ) as conn:
             yield conn
 
     def _query(self, template: str) -> sql.Composed:
@@ -175,6 +184,33 @@ class DbGraphStore:
             ).fetchone()
         return row is not None
 
+    def known(self, graph_id: str) -> bool:
+        """一度でも保存されたことがあるかを返す（消したものも含む）。
+
+        JSON の取り込みで、エディターで消したワークフローを取り込み直さないために使う。
+
+        Parameters
+        ----------
+        graph_id : str
+            ワークフローの ID。
+
+        Returns
+        -------
+        bool
+            今あるか、変更履歴に残っていれば True。
+        """
+        with self._connect() as conn:
+            row = conn.execute(
+                self._query(
+                    "SELECT 1 FROM {schema}.workflows WHERE id = %s"
+                    " UNION ALL"
+                    " SELECT 1 FROM {schema}.workflow_history WHERE workflow_id = %s"
+                    " LIMIT 1"
+                ),
+                (graph_id, graph_id),
+            ).fetchone()
+        return row is not None
+
     def load_all(self) -> list[tuple[str, Any]]:
         """保存されているワークフローを、ID の順にすべて読む。
 
@@ -208,7 +244,10 @@ class DbGraphStore:
         ValueError
             ID が安全な形でないとき。
         ServiceIdConflictError
-            サービス ID が、別のワークフローと重なるとき（何も書かない）。
+            サービス ID が別のワークフローと重なるとき、同じ id の作成が競合したとき
+            （何も書かない）。
+        StoreDataError
+            定義の値を DB に入れられないとき（何も書かない）。
         """
         if GRAPH_ID_PATTERN.fullmatch(graph_id) is None:
             raise ValueError(f"ワークフローの id が不正です: {graph_id}")
@@ -259,9 +298,15 @@ class DbGraphStore:
                     )
                 self._add_history(conn, graph_id, revision, action, data)
         except psycopg.errors.UniqueViolation as e:
+            if e.diag.constraint_name == WORKFLOWS_PRIMARY_KEY:
+                raise ServiceIdConflictError(
+                    f"id「{graph_id}」は、すでにあります"
+                ) from e
             raise ServiceIdConflictError(
                 f"サービス ID {_service_ids(data)} のどれかを、別のワークフローが使っています"
             ) from e
+        except psycopg.DataError as e:
+            raise StoreDataError(f"定義を DB に保存できません: {e.sqlstate}") from e
 
     def delete(self, graph_id: str) -> None:
         """変更履歴を残してから、ワークフローを消す（サービス ID も消える）。

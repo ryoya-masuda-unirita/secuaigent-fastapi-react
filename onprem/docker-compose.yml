@@ -46,6 +46,8 @@ services:
       # WAHA_STUDIO_DIR は DB に切り替える前の JSON の置き場所で、起動時に DB にない id だけを取り込む
       WAHA_STUDIO_DATABASE_URL: ${WAHA_STUDIO_DATABASE_URL:-postgresql://secuaigent_onprem:secuaigent_onprem_password@secuaigent-onprem-db:5432/secuaigent_onprem}
       WAHA_STUDIO_DB_SCHEMA: ${WAHA_STUDIO_DB_SCHEMA:-waha}
+      # 画面の検索ノードの VDB_PASSWORD に ${SECUAIGENT_ONPREM_DB_PASSWORD} と書くための値（DB 保存では平文を書けない）
+      SECUAIGENT_ONPREM_DB_PASSWORD: ${SECUAIGENT_ONPREM_DB_PASSWORD:-secuaigent_onprem_password}
       WAHA_STUDIO_DIR: ${WAHA_STUDIO_DIR:-/app/data/workflows}
       # サービス ID ごとの設定（/app/config の例、Bedrock の定義など）。Bedrock の拡張とは別に使う
       WAHA_WORKFLOWS_FILE: ${WAHA_WORKFLOWS_FILE:-}

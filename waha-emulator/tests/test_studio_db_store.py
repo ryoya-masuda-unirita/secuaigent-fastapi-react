@@ -18,7 +18,11 @@ from psycopg import sql
 
 from tests.conftest import make_settings, running_emulator
 from tests.studio_support import flow_data, graph_data
-from waha_emulator.studio.db_store import DbGraphStore, ServiceIdConflictError
+from waha_emulator.studio.db_store import (
+    DbGraphStore,
+    ServiceIdConflictError,
+    StoreDataError,
+)
 from waha_emulator.studio.store import ChangeAction
 
 DATABASE_URL = os.environ.get("WAHA_STUDIO_TEST_DATABASE_URL", "")
@@ -119,6 +123,29 @@ def test_delete_keeps_history(schema: str) -> None:
     assert _rows(
         schema, "SELECT action FROM {schema}.workflow_history ORDER BY history_id"
     ) == [("import",), ("delete",)]
+
+
+def test_known_includes_deleted_workflow(schema: str) -> None:
+    """消したワークフローも、履歴に残るため「保存したことがある」とみなすこと"""
+    store = DbGraphStore(DATABASE_URL, schema)
+    store.write("wf-1", graph_data("wf-1"))
+    store.delete("wf-1")
+
+    assert store.known("wf-1")
+    assert not store.exists("wf-1")
+    assert not store.known("never")
+
+
+def test_value_rejected_by_jsonb_raises_store_data_error(schema: str) -> None:
+    """jsonb に入らない文字（NUL）を含む定義は StoreDataError になり、何も書かれないこと"""
+    store = DbGraphStore(DATABASE_URL, schema)
+    data = graph_data("wf-1")
+    data["name"] = "bad\u0000name"
+
+    with pytest.raises(StoreDataError):
+        store.write("wf-1", data)
+
+    assert not store.known("wf-1")
 
 
 def test_duplicate_service_id_is_rejected_by_unique_constraint(schema: str) -> None:

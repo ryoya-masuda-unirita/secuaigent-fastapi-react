@@ -76,3 +76,5 @@ def test_studio_db_schema_rejects_unsafe_name() -> None:
     )
     with pytest.raises(ValidationError, match="WAHA_STUDIO_DB_SCHEMA"):
         make_settings(WAHA_STUDIO_DB_SCHEMA='waha"; DROP SCHEMA public; --')
+    with pytest.raises(ValidationError, match="WAHA_STUDIO_DB_SCHEMA"):
+        make_settings(WAHA_STUDIO_DB_SCHEMA="pg_waha")

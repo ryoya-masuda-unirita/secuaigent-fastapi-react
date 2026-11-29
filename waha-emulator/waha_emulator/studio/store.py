@@ -59,6 +59,21 @@ class WorkflowStore(Protocol):
         """
         ...
 
+    def known(self, graph_id: str) -> bool:
+        """一度でも保存されたことがあるかを返す（消したものも含む。取り込みの判定に使う）。
+
+        Parameters
+        ----------
+        graph_id : str
+            ワークフローの ID。
+
+        Returns
+        -------
+        bool
+            今あるか、以前にあったなら True。
+        """
+        ...
+
     def load_all(self) -> list[tuple[str, Any]]:
         """保存されているワークフローを、ID の順にすべて読む。
 
@@ -149,6 +164,21 @@ class GraphStore:
             保存されていれば True。
         """
         return self._path(graph_id).is_file()
+
+    def known(self, graph_id: str) -> bool:
+        """保存されているかを返す（ファイルは履歴を持たないため `exists` と同じ）。
+
+        Parameters
+        ----------
+        graph_id : str
+            ワークフローの ID。
+
+        Returns
+        -------
+        bool
+            保存されていれば True。
+        """
+        return self.exists(graph_id)
 
     def load_all(self) -> list[tuple[str, Any]]:
         """保存されているワークフローを、ID の順にすべて読む。

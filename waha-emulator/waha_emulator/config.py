@@ -14,6 +14,7 @@ DEFAULT_SESSION_IDLE_TIMEOUT_SECONDS = 3600.0
 DEFAULT_STUDIO_DB_SCHEMA = "waha"
 # スキーマ名は SQL に埋め込むため、安全な形だけを許す
 DB_SCHEMA_PATTERN = re.compile(r"[a-z_][a-z0-9_]{0,62}")
+RESERVED_SCHEMA_PREFIX = "pg_"
 
 
 class LlmProvider(StrEnum):
@@ -111,10 +112,12 @@ class Settings(BaseSettings):
         Raises
         ------
         ValueError
-            英小文字・数字・`_` 以外を含むとき。
+            英小文字・数字・`_` 以外を含むとき、PostgreSQL が予約する `pg_` で始まるとき。
         """
         schema = v.strip()
-        if DB_SCHEMA_PATTERN.fullmatch(schema) is None:
+        if DB_SCHEMA_PATTERN.fullmatch(schema) is None or schema.startswith(
+            RESERVED_SCHEMA_PREFIX
+        ):
             raise ValueError(f"WAHA_STUDIO_DB_SCHEMA が不正です: {v}")
         return schema
 

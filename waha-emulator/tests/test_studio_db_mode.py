@@ -13,7 +13,7 @@ import pytest
 
 from tests.studio_support import RETRIEVAL_PROPERTIES, flow_data, graph_data
 from tests.test_studio_service import _factory, _Fixed
-from waha_emulator.studio.db_store import ServiceIdConflictError
+from waha_emulator.studio.db_store import ServiceIdConflictError, StoreDataError
 from waha_emulator.studio.service import (
     MASK,
     StudioConflictError,
@@ -43,6 +43,7 @@ class _MemoryDbStore:
         """空の保存場所を作る。"""
         self.rows: dict[str, dict[str, Any]] = {}
         self.actions: list[tuple[str, ChangeAction | None]] = []
+        self.deleted: set[str] = set()
 
     def exists(self, graph_id: str) -> bool:
         """保存されているかを返す。
@@ -58,6 +59,21 @@ class _MemoryDbStore:
             保存されていれば True。
         """
         return graph_id in self.rows
+
+    def known(self, graph_id: str) -> bool:
+        """今あるか、以前に消したかを返す。
+
+        Parameters
+        ----------
+        graph_id : str
+            ワークフローの ID。
+
+        Returns
+        -------
+        bool
+            あるか、消したことがあれば True。
+        """
+        return graph_id in self.rows or graph_id in self.deleted
 
     def load_all(self) -> list[tuple[str, Any]]:
         """ID の順にすべて返す。
@@ -104,7 +120,8 @@ class _MemoryDbStore:
         graph_id : str
             ワークフローの ID。
         """
-        self.rows.pop(graph_id, None)
+        if self.rows.pop(graph_id, None) is not None:
+            self.deleted.add(graph_id)
 
 
 def _db_service(
@@ -289,3 +306,67 @@ def test_import_files_is_idempotent(tmp_path: Path) -> None:
     assert service.import_files(GraphStore(tmp_path)) == 1
     assert service.import_files(GraphStore(tmp_path)) == 0
     assert len(store.actions) == 1
+
+
+def test_import_files_does_not_restore_deleted_workflow(tmp_path: Path) -> None:
+    """エディターで消したワークフローは、ファイルが残っていても取り込み直さないこと"""
+    _write_file(tmp_path, graph_data("wf-1"))
+    service, store, _ = _db_service()
+    service.import_files(GraphStore(tmp_path))
+    service.load()
+    service.delete("wf-1")
+
+    assert service.import_files(GraphStore(tmp_path)) == 0
+    assert store.rows == {}
+
+
+def test_import_files_skips_value_the_store_rejects(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """保存場所が値を受け付けない（DB に入らない文字など）ファイルは読み飛ばし、他は取り込むこと"""
+
+    class _RejectingStore(_MemoryDbStore):
+        """特定の id だけ、DB に入らない値として弾く保存場所。"""
+
+        def write(
+            self,
+            graph_id: str,
+            data: dict[str, Any],
+            *,
+            action: ChangeAction | None = None,
+        ) -> None:
+            """bad だけ StoreDataError にする。
+
+            Parameters
+            ----------
+            graph_id : str
+                ワークフローの ID。
+            data : dict[str, Any]
+                定義。
+            action : ChangeAction | None
+                変更履歴の操作。
+
+            Raises
+            ------
+            StoreDataError
+                id が bad のとき。
+            """
+            if graph_id == "bad":
+                raise StoreDataError("定義を DB に保存できません: 22P05")
+            super().write(graph_id, data, action=action)
+
+    _write_file(tmp_path, graph_data("bad"))
+    _write_file(tmp_path, graph_data("good"))
+    service, store, _ = _db_service(_RejectingStore())
+
+    assert service.import_files(GraphStore(tmp_path)) == 1
+    assert sorted(store.rows) == ["good"]
+    assert "id=bad" in caplog.text
+
+
+def test_db_store_allows_empty_secret_value() -> None:
+    """空の秘密の値（キーの要らないベンダー）は平文とみなさないこと"""
+    data = graph_data("wf-1", properties={**BEDROCK_PROPERTIES, "API_KEY": ""})
+    data["nodes"][1]["properties"]["TOKEN"] = None
+
+    assert find_plaintext_secrets(data) == []

@@ -91,7 +91,8 @@ docker exec secuaigent-onprem-db psql -U secuaigent_onprem -d secuaigent_onprem 
 ```
 
 - **API キーなどの秘密は、DB に平文で入れない**。名前が `API_KEY`・`PASSWORD`・`SECRET`・`TOKEN` で終わるプロパティは `${BEDROCK_API_KEY}` のような環境変数の参照だけを書く。平文だと保存・検証が 400 になる。値はエミュレーターの環境変数（`.env`）に置く。`VENDOR` が `Echo` のノードの `API_KEY`（画面の既定値 `echo`）はダミーのため平文でよい
-- **JSON からの取り込み**: DB に切り替える前に保存した JSON（volume `waha-workflows` の `/app/data/workflows/*.json`）は、エミュレーターの起動時に、DB にまだない id だけを取り込む（何度起動しても重複しない）。不正な定義・平文の秘密を含む定義・サービス ID が重なる定義は、警告ログを出して読み飛ばす（ファイルは残る。直してから `docker compose restart waha-emulator` で取り込める）
+- 検索ノード（オンプレの DB を検索する）の `VDB_PASSWORD` は `${SECUAIGENT_ONPREM_DB_PASSWORD}` と書く（compose でエミュレーターに `secuaigent_onprem_password` を渡してある）。画面の新規の検索ノードの既定値（`password`）のままだと保存が 400 になる
+- **JSON からの取り込み**: DB に切り替える前に保存した JSON（volume `waha-workflows` の `/app/data/workflows/*.json`）は、エミュレーターの起動時に、DB にまだない id だけを取り込む（何度起動しても重複しない）。一度 DB に入れたことのある id（画面で消したものを含む）は取り込まない。不正な定義・平文の秘密を含む定義（以前に画面で保存した検索ノードの `VDB_PASSWORD` など）・サービス ID が重なる定義は、警告ログ（`Workflow import skipped`）を出して読み飛ばす（ファイルは残る。`${…}` の参照に直してから `docker compose restart waha-emulator` で取り込める）。切り替えた後は `docker compose logs waha-emulator | grep 'import skipped'` で読み飛ばしがないかを確かめる
 - #645 より前のプロジェクト名（`naw-onprem`）の volume にだけ JSON が残っているときは、新しい volume に写してから再起動する
 
   ```bash
