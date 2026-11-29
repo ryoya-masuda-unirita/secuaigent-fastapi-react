@@ -1071,6 +1071,7 @@
       "UPDATE_FAILED": "ユーザーの更新に失敗しました",
       "DELETE_SUCCESS": "ユーザーを削除しました",
       "DELETE_FAILED": "ユーザーの削除に失敗しました",
+      "DELETE_SELF_NOT_ALLOWED": "自分自身は削除できません。選択から自分を外してください",
       "NO_DATA": "ユーザーが見つかりません"
     },
     "ASSISTANT": {

@@ -39,6 +39,10 @@ from app.schemas.user import (
 )
 
 
+# 移植元 SelfDeletionNotAllowedException.MESSAGE
+SELF_DELETION_NOT_ALLOWED_MESSAGE = "自分自身は削除できません"
+
+
 class UserService:
     """ユーザー管理（一覧・作成・更新・削除・プロフィール）の業務ロジック。"""
 
@@ -439,8 +443,13 @@ class UserService:
         )
 
     @staticmethod
-    async def delete_user(user_id: str, tenant_id: str, session: AsyncSession) -> None:
+    async def delete_user(
+        user_id: str, tenant_id: str, actor_login_id: str, session: AsyncSession
+    ) -> None:
         """ユーザーを削除する。存在しない場合は何もしない。
+
+        誤って自分自身を削除すると自分では戻せないため、操作者本人の削除は 409 で拒否する
+        （移植元 NAW-1458 の SelfDeletionNotAllowedException）。
 
         Parameters
         ----------
@@ -448,9 +457,21 @@ class UserService:
             削除対象ユーザーのloginId。
         tenant_id : str
             テナントID。
+        actor_login_id : str
+            操作している管理者のloginId。
         session : AsyncSession
             非同期DBセッション。
+
+        Raises
+        ------
+        HTTPException
+            削除対象が操作者本人のとき（409）。
         """
+        if user_id == actor_login_id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=SELF_DELETION_NOT_ALLOWED_MESSAGE,
+            )
         user = await UserRepository.find_by_login_id(user_id, tenant_id, session)
         if user:
             await session.delete(user)

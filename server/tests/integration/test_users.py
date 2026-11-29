@@ -16,6 +16,7 @@ from app.models.tenant import Tenant
 from app.models.token_usage import TokenUsage
 from app.models.user import User, UserRole
 from app.models.password_history import PasswordHistory
+from app.repositories.user_repository import UserRepository
 from app.schemas.user import LEGACY_LOGIN_KEY_REMOVED_MESSAGE
 from uuid import UUID
 
@@ -1069,6 +1070,28 @@ class TestDeleteUser:
             )
 
         assert response.status_code == 204
+
+    async def test_rejects_self_deletion(
+        self,
+        client: AsyncClient,
+        session: AsyncSession,
+        admin_headers: dict[str, str],
+        admin_user: User,
+        tenant: Tenant,
+    ) -> None:
+        """管理者が自分自身を削除しようとすると 409 になり、ユーザーが残ること"""
+        async with client as c:
+            response = await c.delete(
+                f"/api/admin/users/{admin_user.login_id}",
+                headers=admin_headers,
+            )
+
+        assert response.status_code == 409
+        assert "自分自身は削除できません" in response.text
+        remaining = await UserRepository.find_by_login_id(
+            admin_user.login_id, tenant.id, session
+        )
+        assert remaining is not None
 
 
 class TestProfile:

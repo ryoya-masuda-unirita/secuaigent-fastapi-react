@@ -879,6 +879,7 @@
       "UPDATE_FAILED": "Failed to update user",
       "DELETE_SUCCESS": "User deleted successfully",
       "DELETE_FAILED": "Failed to delete user",
+      "DELETE_SELF_NOT_ALLOWED": "You cannot delete yourself. Remove yourself from the selection",
       "NO_DATA": "No users found"
     },
     "LIBRARY": {

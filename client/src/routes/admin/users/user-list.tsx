@@ -19,6 +19,7 @@ import { TableList, TableListItem } from '@/components/shared/table-list';
 import { useToastStore } from '@/components/shared/toast-store';
 import type { SelectOption } from '@/components/shared/types';
 import { useAdminUsers, useDeleteAdminUsers } from '@/hooks/use-admin-users';
+import { useAuthStore } from '@/store/auth-store';
 import { useUserListStore } from '@/store/user-list-store';
 import type {
   AdminUser,
@@ -83,6 +84,8 @@ export function AdminUserListPage() {
   } = useUserListStore();
   const { data, isFetching } = useAdminUsers(filter);
   const deleteUsers = useDeleteAdminUsers();
+  // 一覧の自分の行を見分ける（管理者は自分自身を削除できない）
+  const currentLoginId = useAuthStore((state) => state.user?.id ?? null);
 
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<AdminUser | null>(null);
@@ -130,6 +133,11 @@ export function AdminUserListPage() {
   const handleDeleteRequest = (user?: AdminUser) => {
     const loginIds = user ? [user.userId] : selectedItems.map((item) => item.userId);
     if (loginIds.length === 0) return;
+    // サーバーも自分自身の削除を拒否する。まとめて削除して一部だけ消えることがないよう、実行前に止める
+    if (currentLoginId && loginIds.includes(currentLoginId)) {
+      toast.error(t('ADMIN.USER_MANAGEMENT.DELETE_SELF_NOT_ALLOWED'));
+      return;
+    }
     setDeletingLoginIds(loginIds);
   };
 
@@ -297,7 +305,11 @@ export function AdminUserListPage() {
                   onCheckedChange={(checked) => toggleSelected(item.id, checked)}
                   actions={
                     <div className="relative">
-                      <UserListMenu onEdit={() => setEditing(item)} onDelete={() => handleDeleteRequest(item)} />
+                      <UserListMenu
+                        onEdit={() => setEditing(item)}
+                        onDelete={() => handleDeleteRequest(item)}
+                        isSelf={item.userId === currentLoginId}
+                      />
                     </div>
                   }
                 >
