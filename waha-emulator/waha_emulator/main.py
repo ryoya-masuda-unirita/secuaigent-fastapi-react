@@ -30,10 +30,17 @@ from waha_emulator.workflows.base import Workflow
 from waha_emulator.workflows.embedding import EmbeddingWorkflow
 from waha_emulator.workflows.generative_ai import GenerativeAiWorkflow
 from waha_emulator.workflows.registry import WorkflowRegistry
+from waha_emulator.workflows.resolution import (
+    ExecutionLog,
+    WorkflowInfo,
+    summarize_definition,
+)
 
 # httpx（生成AIアダプタが LLM を呼ぶのに使う）は INFO でリクエストの URL を
 # ログに出すため抑える
 HTTPX_LOG_LEVEL = logging.WARNING
+# 管理用 API・画面に出す、定義のある場所の名前（設定ファイルのパスが分からないとき）
+CONFIG_ORIGIN = "設定ファイル"
 
 
 def build_workflow(
@@ -104,11 +111,42 @@ def _template_workflow_factory(
     return factory
 
 
+def _template_info_factory(
+    template: WorkflowTemplate, config_origin: str
+) -> Callable[[str], WorkflowInfo]:
+    """ひな形と接尾辞から、定義の説明を作る関数を返す。
+
+    Parameters
+    ----------
+    template : WorkflowTemplate
+        ひな形。
+    config_origin : str
+        設定ファイルの名前（パス付き）。
+
+    Returns
+    -------
+    Callable[[str], WorkflowInfo]
+        接尾辞を受け取り、その接尾辞を入れた定義の説明を作る関数。
+    """
+
+    def factory(name: str) -> WorkflowInfo:
+        """接尾辞を入れた定義の説明を作る。"""
+        return WorkflowInfo(
+            f"{config_origin} のひな形 {template.prefix}*",
+            summarize_definition(template.build_definition(name)),
+        )
+
+    return factory
+
+
 def build_registry(
     config: WorkflowConfig,
     chat_runtime_factory: ChatRuntimeFactory | None = None,
     retrieval_runtime_factory: Callable[[], CoreRetrievalRuntime] | None = None,
     source_allowed_dir: Path | None = None,
+    *,
+    config_origin: str = CONFIG_ORIGIN,
+    default_origin: str | None = None,
 ) -> WorkflowRegistry:
     """ワークフローの設定から、サービス ID → ワークフローの対応を作る。
 
@@ -122,6 +160,10 @@ def build_registry(
         core の検索を作る処理（テストで DB・プロバイダを差し替える）。
     source_allowed_dir : Path | None
         埋め込みの学習で `filepath` を読んでよいディレクトリ。
+    config_origin : str
+        設定ファイルの名前（管理用 API・画面に、定義のある場所として出す）。
+    default_origin : str | None
+        既定の定義のある場所。None なら設定ファイルの `default`。
 
     Returns
     -------
@@ -144,6 +186,16 @@ def build_registry(
             )
             for service_id, definition in config.services.items()
         },
+        default_info=WorkflowInfo(
+            default_origin or f"{config_origin} の default",
+            summarize_definition(config.default),
+        ),
+        info_by_service_id={
+            service_id: WorkflowInfo(
+                f"{config_origin} の services", summarize_definition(definition)
+            )
+            for service_id, definition in config.services.items()
+        },
     )
     for template in config.templates:
         registry.register_template(
@@ -154,6 +206,7 @@ def build_registry(
                 retrieval_runtime_factory,
                 source_allowed_dir,
             ),
+            _template_info_factory(template, config_origin),
         )
     return registry
 
@@ -199,11 +252,22 @@ def create_app(
             config.default.describe(),
             {sid: d.describe() for sid, d in config.services.items()},
         )
+        workflows_file = settings.workflows_file
         registry = build_registry(
             config,
             chat_runtime_factory,
             retrieval_runtime_factory,
             settings.source_allowed_dir,
+            config_origin=(
+                f"{CONFIG_ORIGIN} {workflows_file}"
+                if workflows_file is not None
+                else CONFIG_ORIGIN
+            ),
+            default_origin=(
+                None
+                if workflows_file is not None
+                else f"LLM_PROVIDER={settings.llm_provider.value}（設定ファイルなし）"
+            ),
         )
     session_store = SessionStore(
         idle_timeout_seconds=settings.session_idle_timeout_seconds
@@ -237,8 +301,11 @@ def create_app(
     app.state.settings = settings
     app.state.session_store = session_store
     app.state.workflow_registry = registry
+    app.state.execution_log = ExecutionLog()
     register_exception_handlers(app)
     app.include_router(servicerun.router)
+    # サービス ID の解決・最近の呼び出しは読むだけで、設定ファイルだけの構成でも使う
+    app.include_router(admin.service_router)
     if settings.studio_enabled:
         app.state.studio = _build_studio(
             settings,
@@ -321,11 +388,13 @@ def _build_studio(
     store: WorkflowStore
     if settings.studio_database_url is not None:
         store = DbGraphStore(settings.studio_database_url, settings.studio_db_schema)
+        origin = f"エディター（オンプレの DB の {settings.studio_db_schema} スキーマ）"
     elif settings.studio_dir is not None:
         store = GraphStore(settings.studio_dir)
+        origin = f"エディター（JSON {settings.studio_dir}）"
     else:
         raise ValueError("ワークフローの保存先が設定されていません")
-    studio = StudioService(store, registry, workflow_factory)
+    studio = StudioService(store, registry, workflow_factory, origin=origin)
     if settings.studio_database_url is not None and settings.studio_dir is not None:
         studio.import_files(GraphStore(settings.studio_dir))
     studio.load()

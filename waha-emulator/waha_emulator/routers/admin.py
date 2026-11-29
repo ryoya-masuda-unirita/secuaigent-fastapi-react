@@ -1,13 +1,15 @@
 """ノードと線で組んだワークフローの管理用 API。
 
-検証用の道具のため、認証は持たない。`WAHA_STUDIO_DIR` を設定したときだけ載せる。
+検証用の道具のため、認証は持たない。ワークフローの管理（`router`・`catalog_router`）は、
+保存先（`WAHA_STUDIO_DIR` か `WAHA_STUDIO_DATABASE_URL`）を設定したときだけ載せる。
+サービス ID の解決・最近の呼び出し（`service_router`）は読むだけで、いつも載せる。
 servicerun API（server-local が呼ぶ経路）とは別のパスに置く。
 """
 
 from http import HTTPStatus
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, HTTPException, Request, Response
+from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 
 from waha_emulator.studio.catalog import property_catalog
 from waha_emulator.studio.service import (
@@ -17,6 +19,8 @@ from waha_emulator.studio.service import (
     StudioService,
 )
 from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.registry import WorkflowRegistry
+from waha_emulator.workflows.resolution import ExecutionLog
 
 ADMIN_PATH = "/admin/workflows"
 NOT_FOUND_MESSAGE = "ワークフローがありません"
@@ -24,6 +28,10 @@ NOT_FOUND_MESSAGE = "ワークフローがありません"
 router = APIRouter(prefix=ADMIN_PATH)
 # 候補は /admin/workflows の下ではないため、別のルーターにする
 catalog_router = APIRouter(prefix="/admin")
+
+# サービス ID の解決・最近の呼び出し（#635・#642）。読むだけで、保存先がなくても載せる
+service_router = APIRouter(prefix="/admin")
+SERVICE_ID_REQUIRED_MESSAGE = "サービス ID を入れてください"
 
 # 定義の形の検証は parse_graph に任せるため、本文は何でも受け取る
 DefinitionBody = Annotated[Any, Body()]
@@ -303,3 +311,98 @@ def get_property_catalog() -> dict[str, Any]:
         `envVars`（環境変数の名前。値は返さない）。
     """
     return property_catalog()
+
+
+def _registry(request: Request) -> WorkflowRegistry:
+    """アプリの状態から、サービス ID → ワークフローの対応を取り出す。
+
+    Parameters
+    ----------
+    request : Request
+        FastAPI のリクエスト。
+
+    Returns
+    -------
+    WorkflowRegistry
+        サービス ID → ワークフロー。
+    """
+    registry: WorkflowRegistry = request.app.state.workflow_registry
+    return registry
+
+
+@service_router.get("/service-ids")
+def list_service_ids(request: Request) -> dict[str, Any]:
+    """登録のあるサービス ID・ひな形・既定の、使われる定義とモデルを返す。
+
+    Parameters
+    ----------
+    request : Request
+        FastAPI のリクエスト。
+
+    Returns
+    -------
+    dict[str, Any]
+        `services`（サービス ID ごとの解決結果。サービス ID の順）、
+        `templates`（ひな形の前の部分・定義のある場所・モデル）、`default`（既定の解決結果）。
+    """
+    registry = _registry(request)
+    templates = [
+        {
+            "prefix": prefix,
+            "origin": info.origin if info else None,
+            "models": [m.to_json() for m in info.models] if info else [],
+        }
+        for prefix, info in registry.template_entries()
+    ]
+    return {
+        "services": [entry.to_json() for entry in registry.entries()],
+        "templates": templates,
+        "default": registry.default_resolution().to_json(),
+    }
+
+
+@service_router.get("/service-ids/resolve")
+def resolve_service_id(
+    request: Request, service_id: Annotated[str, Query(alias="serviceId")] = ""
+) -> dict[str, Any]:
+    """サービス ID がチャットで呼ばれたら、どの定義・どのモデルで動くかを返す。
+
+    Parameters
+    ----------
+    request : Request
+        FastAPI のリクエスト。
+    service_id : str
+        サービス ID（クエリの `serviceId`）。前後の空白は除く。
+
+    Returns
+    -------
+    dict[str, Any]
+        解決結果（`source` は `editor`・`config`・`config-template`・`default`）。
+
+    Raises
+    ------
+    HTTPException
+        サービス ID が空のとき（400）。
+    """
+    value = service_id.strip()
+    if not value:
+        raise HTTPException(HTTPStatus.BAD_REQUEST, SERVICE_ID_REQUIRED_MESSAGE)
+    return _registry(request).explain(value).to_json()
+
+
+@service_router.get("/executions")
+def list_executions(request: Request) -> dict[str, Any]:
+    """server-local から呼ばれた最近の実行を、新しい順に返す。
+
+    Parameters
+    ----------
+    request : Request
+        FastAPI のリクエスト。
+
+    Returns
+    -------
+    dict[str, Any]
+        `executions`（時刻・サービス ID・用途・使われた定義）。
+    """
+    log: ExecutionLog = request.app.state.execution_log
+    return {"executions": log.recent()}
