@@ -48,7 +48,7 @@ export function App() {
           workflows={editor.workflows}
           openId={openId}
           onSelect={(id) => confirmDiscard() && void editor.open(id)}
-          onCreate={(id, name, ids) => confirmDiscard() && editor.createNew(id, name, ids)}
+          onCreate={(id, name, ids, template) => confirmDiscard() && editor.createNew(id, name, ids, template)}
           onDelete={(id) => void editor.remove(id)}
         />
       </div>
@@ -88,20 +88,19 @@ export function App() {
             )}
             <h2 className="mb-2 text-base font-semibold text-slate-700">使い方</h2>
             <ol className="list-decimal space-y-1 pl-5">
-              <li>左の「＋ 新規」で、ワークフローを作る（ID・名前・サービス ID）。すでにあるものは、一覧から選ぶ</li>
+              <li>左の「＋ 新規」で、ひな形（普通のチャット・RAG チャット・根拠チェック付き RAG）を選んで作る。すでにあるものは、一覧から選ぶ</li>
               <li>
-                上の「＋ 生成AI」などで、ノードを足し、ノードの右の点から、次のノードの左の点へ、線を引く。ノードを選ぶと、右で、プロンプトなどを設定できる
+                上の「＋ 生成AI」などでノードを足し、ノードの右の点から次のノードの左の点へ線を引く。
+                <b>線を引くと、前のノードの出力（質問・答え・資料）が、そのまま次のノードに渡ります</b>
               </li>
               <li>
-                「保存」を押す。<b>サービス ID</b>
-                （SecuAiGent のアシスタント ID と同じ値）で呼ばれると、このワークフローが動く
+                ノードを選ぶと、右に「入力」「設定」「出力」が出る。生成AI は「指示」と「接続先」を決め、必要なら「元の質問も渡す」「会話履歴を渡す」「添付ファイルを渡す」にチェックする
               </li>
-              <li>下の「試し実行」に質問を入れて送ると、保存したワークフローの回答をその場で見られる</li>
+              <li>
+                「保存」を押す。SecuAiGent のアシスタントの<b>サービスID</b>に、このワークフローのサービス ID を入れると、チャットでこのワークフローが動く
+              </li>
+              <li>下の「試し実行」に質問を入れて送ると、ノードごとに受け取ったもの・渡したものと、回答を見られる</li>
             </ol>
-            <p className="mt-3 text-xs">
-              プロンプトの中では、<code>{'{{question}}'}</code>（質問）や、前のノードの出力
-              <code>{'{{ノードID.text}}'}</code> を使えます（右の「変数を挿入」から選べます）。
-            </p>
           </div>
         )}
       </main>

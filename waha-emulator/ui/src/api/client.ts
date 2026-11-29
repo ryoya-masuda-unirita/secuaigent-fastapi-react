@@ -2,6 +2,7 @@ import type {
   GraphData,
   LegacyGraphData,
   PropertyCatalog,
+  RunResult,
   WorkflowSummary,
 } from './types';
 
@@ -92,6 +93,6 @@ export function getPropertyCatalog(): Promise<PropertyCatalog> {
   return request(CATALOG_PATH);
 }
 
-export function runWorkflow(id: string, question: string): Promise<{ output: string }> {
+export function runWorkflow(id: string, question: string): Promise<RunResult> {
   return request(`${BASE_PATH}/${encodeURIComponent(id)}/run`, jsonInit('POST', { question }));
 }

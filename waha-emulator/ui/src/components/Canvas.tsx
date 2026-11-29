@@ -9,6 +9,7 @@ import {
   type OnEdgesChange,
   type OnNodesChange,
 } from '@xyflow/react';
+import { useMemo } from 'react';
 
 import type { NodeType } from '../api/types';
 import {
@@ -16,6 +17,7 @@ import {
   NODE_DESCRIPTIONS,
   NODE_LABELS,
   PALETTE_TYPES,
+  edgeLabel,
   type FlowNode,
 } from '../editor/model';
 import { WorkflowNode } from './WorkflowNode';
@@ -42,6 +44,17 @@ export function Canvas({
   onConnect,
   onAddNode,
 }: Props) {
+  // 線に、何が流れるか（質問・答え・資料など）を出す。保存する定義には含めない
+  const labeled = useMemo(
+    () =>
+      edges.map((edge) => ({
+        ...edge,
+        label: edgeLabel(nodes, edges, edge),
+        labelStyle: { fontSize: 11 },
+        labelBgStyle: { fill: '#f8fafc' },
+      })),
+    [nodes, edges],
+  );
   return (
     <div className="relative h-full w-full bg-white">
       <div
@@ -65,7 +78,7 @@ export function Canvas({
       <ReactFlow
         key={graphId}
         nodes={nodes}
-        edges={edges}
+        edges={labeled}
         nodeTypes={NODE_TYPES}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
