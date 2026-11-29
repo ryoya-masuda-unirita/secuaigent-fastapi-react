@@ -107,9 +107,10 @@ export function FolderModal({
             : { description: folder.description }),
         }));
 
-  // 保存済みの学習先が候補から外れたときは、名前と「学習を解除」だけを出す（選択肢には出さない）
+  // 保存済みの学習先が候補から外れたときは、名前と「学習を解除」だけを出す（選択肢には出さない）。
+  // 候補を確かめられなかったとき（照会の通信失敗）も出さない。一時的な失敗で有効な学習を解除させない
   const excludedSelectedFolder =
-    !dialog.candidatesLoading &&
+    dialog.candidatesChecked &&
     dialog.selectedFolder &&
     dialog.selectedFolder === initialFolderId &&
     !dialog.allowedFolders.includes(dialog.selectedFolder)

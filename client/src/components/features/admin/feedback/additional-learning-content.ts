@@ -7,11 +7,10 @@ import type { MessageContentApiItem } from '@/types/chat/message-api.type';
  */
 export function buildAccuracyAdditionalLearningContent(
   item: FeedbackItem,
-  /** 回答元から取った原文。渡したときは一覧の概要ではなくこちらを学習する */
-  source?: Pick<MessageContentApiItem, 'question' | 'answer'>,
+  /** 回答元から取った原文。一覧の概要は省略・整形されているため学習しない（NAW-1462） */
+  source: Pick<MessageContentApiItem, 'question' | 'answer'>,
 ): File {
-  const question = source ? source.question : item.questionSummary;
-  const answer = source ? source.answer : item.answerSummary;
+  const { question, answer } = source;
   const markdown = [
     '# 追加学習',
     '',

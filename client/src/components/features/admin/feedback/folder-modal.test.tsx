@@ -110,6 +110,17 @@ describe('FolderModal', () => {
     expect(await screen.findByText('FEEDBACK.LEARNING_FOLDER_CHECK_FAILED')).toBeInTheDocument();
   });
 
+  test('hides the unregister button for the saved folder when the cloud source check fails', async () => {
+    /** 照会の通信失敗で候補を確かめられないときは、登録済みのクラウド先に「学習を解除」を出さないこと */
+    mockServer([OLD_FILE]);
+    renderModal('cloud-a', NEVER_ADD, () => Promise.reject(new Error('network')));
+
+    expect(await screen.findByText('FEEDBACK.LEARNING_FOLDER_CHECK_FAILED')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('feedback-learning-folder-clear-saved-button'),
+    ).not.toBeInTheDocument();
+  });
+
   test('does not show the check failure when the cloud source is only unconfirmed', async () => {
     /** 照会は成功しクラウドへ送れないだけなら、確認できない案内を出さないこと */
     mockServer([]);

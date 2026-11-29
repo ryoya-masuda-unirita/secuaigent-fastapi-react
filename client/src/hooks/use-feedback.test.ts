@@ -84,6 +84,18 @@ describe('createAddLearning', () => {
     expect(useToastStore.getState().toasts).toEqual([]);
   });
 
+  test('shows the general error toast for an unexpected failure while building a local content', async () => {
+    /** ローカル先で本文作成中に想定外の失敗が起きたら、共通の失敗トーストを出すこと */
+    mockFolder('LOCAL');
+    const add = createAddLearning({
+      target: { feedbackId: 'fb1' },
+      buildContent: () => Promise.reject(new TypeError('壊れた応答')),
+    });
+
+    await expect(add('i1', OPERATION_ID)).rejects.toBeInstanceOf(TypeError);
+    expect(useToastStore.getState().toasts).toHaveLength(1);
+  });
+
   test('passes other errors through unchanged', async () => {
     /** 送れない理由など通信以外の失敗は、そのまま返すこと */
     mockFolder('SAAS_GLOBAL');

@@ -54,7 +54,8 @@ describe('requireCloudContents', () => {
 });
 
 describe('isCloudAllowed', () => {
-  test('確認が通れば true、送れない理由では false を返し、通信の失敗は投げること', async () => {
+  test('returns true on success, false for unsendable reasons, and rethrows fetch failures', async () => {
+    /** 確認が通れば true、送れない理由では false を返し、通信の失敗は投げること */
     await expect(isCloudAllowed(() => Promise.resolve())).resolves.toBe(true);
     await expect(
       isCloudAllowed(() => Promise.reject(new CloudSourceError('unconfirmed', 'x'))),
