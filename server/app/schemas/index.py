@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import Form
 from pydantic import BaseModel, Field, model_validator
@@ -103,3 +103,18 @@ class IndexAdditionalLearningForm:
         """
         self.feedback_id = feedbackId
         self.room_id = roomId
+
+
+class FeedbackLearningOperationStateResponse(BaseModel):
+    """追加学習の操作状態（移植元 `FeedbackLearningOperationStateResponse`）。"""
+
+    state: Literal[
+        "UNOBSERVED",
+        "RUNNING",
+        "UNKNOWN",
+        "LEGACY_UNKNOWN",
+        "CLEANUP_PENDING",
+        "RETRYABLE",
+        "SUCCEEDED",
+        "CLOSED",
+    ]

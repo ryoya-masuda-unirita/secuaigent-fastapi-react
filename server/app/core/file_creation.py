@@ -19,6 +19,36 @@ from app.models.user import User
 from app.repositories.file_repository import FileRepository
 
 
+class AdditionalLearningOperationFailure(Exception):
+    """操作ID付きの追加学習で、失敗が判明したことを表す（移植元同名）。
+
+    Attributes
+    ----------
+    cleanup_safe : bool
+        外部書き込みの状態が分かっていて、後片付けしてよいなら True。
+    storage_url : str | None
+        後片付けで消す実体の URL。
+    """
+
+    def __init__(
+        self, message: str, cleanup_safe: bool, storage_url: str | None
+    ) -> None:
+        """失敗の内容を保持する。
+
+        Parameters
+        ----------
+        message : str
+            文言。
+        cleanup_safe : bool
+            後片付けしてよいなら True。
+        storage_url : str | None
+            後片付けで消す実体の URL。
+        """
+        super().__init__(message)
+        self.cleanup_safe = cleanup_safe
+        self.storage_url = storage_url
+
+
 def ensure_not_local(index: Index) -> None:
     """ローカルAPIサーバ向けインデックスへのファイル操作を拒否する。
 
