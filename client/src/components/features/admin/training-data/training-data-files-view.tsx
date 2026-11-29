@@ -340,6 +340,13 @@ export function TrainingDataFilesView({ data, onSync }: TrainingDataFilesViewPro
     }
     // 移植元は追加のときだけ選んだファイルを保持する（編集のときは保持せず、差し替えが送られない）。
     // 選んだファイルが画面にだけ反映されて送られないのは意図とずれるため、編集でも保持する
+    // ローカルで空のファイルに選び直したときは差し替えにならないため、差し替え用に選んだ分割長を捨てる（NAW-1476）
+    if (isLocal && editingFile && file.size === 0) {
+      setEditValues((values) => ({
+        ...values,
+        chunkSize: editingFile.chunkSize || DEFAULT_CHUNK_SIZE_PRESET,
+      }));
+    }
     changeEditUploadFile(file);
     setEditPreviewFailed(false);
     if (!editingFile) {
@@ -382,10 +389,14 @@ export function TrainingDataFilesView({ data, onSync }: TrainingDataFilesViewPro
     setEditPreviewFailed(false);
     setEditingFile(before.editingFile);
     setEditFilePreview(before.editingFile?.image ?? null);
-    // 編集は参照資料のリンクだけ、追加は表示名と参照資料のリンクを戻す
+    // 編集は参照資料のリンクと、差し替え用に選んだ分割長（NAW-1476）を戻す。追加は表示名と参照資料のリンクを戻す
     setEditValues((values) =>
       before.editingFile
-        ? { ...values, reference: before.reference }
+        ? {
+            ...values,
+            reference: before.reference,
+            chunkSize: before.editingFile.chunkSize || DEFAULT_CHUNK_SIZE_PRESET,
+          }
         : { ...values, displayName: before.displayName, reference: before.reference },
     );
   };
@@ -394,6 +405,11 @@ export function TrainingDataFilesView({ data, onSync }: TrainingDataFilesViewPro
   const isReplacingLocalFile = isLocal && editingFile !== null && (editUploadFile?.size ?? 0) > 0;
   const invalidReplacementChunkSize =
     isReplacingLocalFile && toSplitLength(editValues.chunkSize) === undefined;
+  // ローカル用サーバーは差し替えのときだけ分割長を使うため、既存ファイルの編集では差し替え中だけ変更できる（NAW-1476）
+  const readOnlyChunkSize =
+    isLocal && editingFile && !isReplacingLocalFile
+      ? (toSplitLength(editingFile.chunkSize) ?? (editingFile.chunkSize || null))
+      : undefined;
 
   const isEditFormValid =
     (['displayName', 'reference', 'chunkSize'] as const).every(
@@ -412,8 +428,9 @@ export function TrainingDataFilesView({ data, onSync }: TrainingDataFilesViewPro
           data: {
             displayName: editValues.displayName,
             reference: editValues.reference,
-            ...(isReplacingLocalFile ||
-            editValues.chunkSize !== (editingFile.chunkSize || DEFAULT_CHUNK_SIZE_PRESET)
+            ...((isLocal
+              ? isReplacingLocalFile
+              : editValues.chunkSize !== (editingFile.chunkSize || DEFAULT_CHUNK_SIZE_PRESET))
               ? { chunkSize: editValues.chunkSize }
               : {}),
           },
@@ -636,6 +653,7 @@ export function TrainingDataFilesView({ data, onSync }: TrainingDataFilesViewPro
           fileLocked={isEditSubmitting}
           showReplacementChunkSizeHint={isReplacingLocalFile}
           invalidReplacementChunkSize={invalidReplacementChunkSize}
+          readOnlyChunkSize={readOnlyChunkSize}
           onChange={setEditValues}
           onEditFileChange={handleEditFileChange}
           onRemoveUploadFile={handleRemoveEditUploadFile}
