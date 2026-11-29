@@ -107,6 +107,8 @@ export const API_PATHS = {
   // ─── Library ──────────────────────────────────────────────
   LIBRARY: {
     LIST: `${API_PREFIX}/libraries`,
+    SEARCH: `${API_PREFIX}/libraries/search`,
+    LOCAL_TITLE_SOURCES: `${API_PREFIX}/libraries/local-title-sources`,
     CREATE: `${API_PREFIX}/libraries`,
     DETAIL: (id: string) => `${API_PREFIX}/libraries/${id}`,
     DETAIL_LIST: (id: string) => `${API_PREFIX}/libraries/${id}/list`,

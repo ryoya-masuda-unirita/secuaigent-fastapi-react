@@ -1,3 +1,5 @@
+import type { MessageListAssistant } from '@/types/chat/message-api.type';
+
 export interface LibraryItem {
   id: string;
   name: string;
@@ -49,11 +51,18 @@ export interface LibraryGroupRef {
 
 export interface LibraryPageItem {
   id: string;
+  /** タイトルがローカルにある行は、ローカルから取得したタイトル（取得できなければ空） */
   title: string;
   userId: string;
   updatedAt: string;
   tags: LibraryTagRef[];
   sharedGroups: LibraryGroupRef[];
+  /** タイトルがローカルにあるとき、問い合わせ先の接続先を持つアシスタント */
+  assistant?: MessageListAssistant | null;
+  /** タイトルが secuaigent-server-local にある（NAW の title が目印） */
+  titleStoredLocally?: boolean;
+  /** タイトルがローカルにあるが、取得できなかった */
+  titleUnavailable?: boolean;
 }
 
 export interface LibraryListParams {

@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import { apiClient } from '@/lib/api-client';
 import { API_PATHS } from '@/lib/constants/api-paths';
-import { fetchLibraryContent } from '@/lib/chat/library-content-api';
+import { fetchLibraryContent, type LibraryViewerContent } from '@/lib/chat/library-content-api';
+import { isLibraryTitleStoredLocally } from '@/lib/chat/library-title';
+import { resolveLibraryTitles } from '@/lib/chat/local-library-title-api';
 import { setLibraryStreamBridge } from '@/lib/chat/library-stream-bridge';
 import type { ViewerListItem, ViewerListResponse } from '@/types/chat/viewer.type';
 
@@ -72,13 +74,23 @@ export const useViewerStore = create<ViewerState & ViewerActions>((set, get) => 
     set({ isLibraryStreaming: false, streamingRoomId: null });
   };
 
-  const applyTitleFromContentResponse = (libraryId: string, title: string | undefined): void => {
-    const resolvedTitle = title ?? '';
+  const applyTitleFromContentResponse = (libraryId: string, content: LibraryViewerContent): void => {
+    // 目印のライブラリは、保存（ローカルへのタイトル保存）に要る接続先と、取得できたかも資料に持たせる
+    const resolved: Partial<ViewerListItem> = {
+      title: content.title ?? '',
+      ...(content.titleStoredLocally
+        ? {
+            titleStoredLocally: true,
+            titleUnavailable: content.titleUnavailable,
+            assistant: content.assistant,
+          }
+        : {}),
+    };
     set((state) => ({
-      viewers: state.viewers.map((v) => (v.id === libraryId ? { ...v, title: resolvedTitle } : v)),
+      viewers: state.viewers.map((v) => (v.id === libraryId ? { ...v, ...resolved } : v)),
       activeLibrary:
         state.activeLibrary?.id === libraryId
-          ? { ...state.activeLibrary, title: resolvedTitle }
+          ? { ...state.activeLibrary, ...resolved }
           : state.activeLibrary,
     }));
   };
@@ -96,7 +108,7 @@ export const useViewerStore = create<ViewerState & ViewerActions>((set, get) => 
       // GET 滞留中に新しいストリームや選択が始まった場合は古い応答を破棄する
       if (libraryStreamToken !== tokenAtStart) return;
       set({ markdownContent: response.data });
-      applyTitleFromContentResponse(libraryId, response.title);
+      applyTitleFromContentResponse(libraryId, response);
     } catch {
       if (libraryStreamToken === tokenAtStart) {
         set({ markdownContent: '', contentLoadError: true });
@@ -197,9 +209,15 @@ export const useViewerStore = create<ViewerState & ViewerActions>((set, get) => 
         const response = await apiClient.get<ViewerListResponse>(
           API_PATHS.VIEWER.DETAIL_LIST(roomId),
         );
+        // 目印の資料があるときだけローカルに問い合わせる（無ければ余計な通信をしない）
+        const viewers: ViewerListItem[] = response.data.some((item) =>
+          isLibraryTitleStoredLocally(item.title),
+        )
+          ? await resolveLibraryTitles(response.data)
+          : // backend は title が null の資料も返す。表示とタイトル照合では空文字として扱う
+            response.data.map((item) => ({ id: item.id, title: item.title ?? '' }));
         if (listRequestToken !== tokenAtStart) return;
-        // backend は title が null の資料も返す。表示とタイトル照合では空文字として扱う
-        set({ viewers: response.data.map((item) => ({ id: item.id, title: item.title ?? '' })) });
+        set({ viewers });
       } catch {
         if (listRequestToken !== tokenAtStart) return;
         set({ viewers: [], listLoadError: true });
@@ -228,9 +246,14 @@ export const useViewerStore = create<ViewerState & ViewerActions>((set, get) => 
 
     updateLibraryTitle: (libraryId, title) => {
       set((state) => ({
-        viewers: state.viewers.map((v) => (v.id === libraryId ? { ...v, title } : v)),
+        // 保存したタイトルが分かったので「取得できない」表示は消す
+        viewers: state.viewers.map((v) =>
+          v.id === libraryId ? { ...v, title, titleUnavailable: false } : v,
+        ),
         activeLibrary:
-          state.activeLibrary?.id === libraryId ? { ...state.activeLibrary, title } : state.activeLibrary,
+          state.activeLibrary?.id === libraryId
+            ? { ...state.activeLibrary, title, titleUnavailable: false }
+            : state.activeLibrary,
       }));
     },
 

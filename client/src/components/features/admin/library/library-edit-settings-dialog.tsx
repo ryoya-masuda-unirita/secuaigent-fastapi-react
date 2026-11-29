@@ -68,7 +68,7 @@ export function LibraryEditSettingsDialog({
     if (updateMutation.isPending) return;
     try {
       await updateMutation.mutateAsync({
-        id: item.id,
+        item,
         payload: { name, tags: selectedTags, groups: selectedTeams },
       });
       onClose();

@@ -32,6 +32,21 @@ export function buildLocalLibraryContentUrl(destination: string, libraryId: stri
   return buildLocalApiUrl(destination, `api/libraries/${libraryId}/content`);
 }
 
+/** ローカルサーバーのライブラリのタイトル取得 URL（`POST api/libraries/titles`） */
+export function buildLocalLibraryTitlesUrl(destination: string): string {
+  return buildLocalApiUrl(destination, 'api/libraries/titles');
+}
+
+/** ローカルサーバーのライブラリのタイトル検索 URL（`POST api/libraries/titles/search`） */
+export function buildLocalLibraryTitleSearchUrl(destination: string): string {
+  return buildLocalApiUrl(destination, 'api/libraries/titles/search');
+}
+
+/** ローカルサーバーのライブラリのタイトル保存 URL（`PUT api/libraries/{id}/title`） */
+export function buildLocalLibraryTitleUrl(destination: string, libraryId: string): string {
+  return buildLocalApiUrl(destination, `api/libraries/${libraryId}/title`);
+}
+
 export function findSecureLocalEndpoint(
   assistant: MessageListAssistant,
 ): MessageListAssistantEndpoint | undefined {

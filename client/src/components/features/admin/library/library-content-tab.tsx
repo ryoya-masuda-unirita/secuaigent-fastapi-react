@@ -34,11 +34,9 @@ const DEFAULT_SORT_FIELD = 'updatedAt';
 const DIALOG_WIDTH = '800px';
 const SKELETON_ROWS = [1, 2, 3, 4, 5];
 
-// 並べ替え項目の文言は移植元でもハードコード（i18n キーではなく、そのまま表示される）
-const SORT_FIELD_OPTIONS: SortOption[] = [
-  { value: 'updatedAt', label: '更新日時順' },
-  { value: 'title', label: 'コンテンツ名順' },
-];
+// 並べ替え項目の文言は移植元でもハードコード（i18n キーではなく、そのまま表示される）。
+// コンテンツ名順は出さない。タイトルがローカルにあるライブラリは NAW では名前で並べられないため（NAW-1471）
+const SORT_FIELD_OPTIONS: SortOption[] = [{ value: 'updatedAt', label: '更新日時順' }];
 
 /** 移植元 `ContentTabComponent`（`<app-library-content-tab>`）。ライブラリのコンテンツ一覧タブ */
 export function LibraryContentTab() {
@@ -78,8 +76,9 @@ export function LibraryContentTab() {
     if (debouncedSearch !== useLibraryListStore.getState().title) changeTitle(debouncedSearch);
   }, [debouncedSearch, changeTitle]);
 
-  const items = listQuery.data?.content ?? [];
-  const totalElements = listQuery.data?.totalElements ?? 0;
+  // 失敗したら前の条件の一覧を出さない。出したままにすると今の条件の結果に見えるため（移植元 `loadError`）
+  const items = listQuery.isError ? [] : (listQuery.data?.content ?? []);
+  const totalElements = listQuery.isError ? 0 : (listQuery.data?.totalElements ?? 0);
   const totalPages = calcTotalPages(totalElements, LIBRARY_PAGE_SIZE);
   const countDisplay = formatCountDisplay(page, LIBRARY_PAGE_SIZE, totalElements);
 
@@ -125,7 +124,9 @@ export function LibraryContentTab() {
       hasBorder: true,
       render: (row) => (
         <div className="table-list-col-content table-list-start-label">
-          <span className="table-list-title text-label-large md:text-label-x-large">{row.title}</span>
+          <span className="table-list-title text-label-large md:text-label-x-large">
+            {row.titleUnavailable ? t('COMMON.LIBRARY_TITLE_UNAVAILABLE') : row.title}
+          </span>
         </div>
       ),
     },
@@ -246,6 +247,10 @@ export function LibraryContentTab() {
               </div>
             ))}
           </div>
+        ) : listQuery.isError ? (
+          <p className="text-text-muted py-6 text-center" data-testid="library-content-load-error">
+            {t('ADMIN.LIBRARY.LOAD_ERROR')}
+          </p>
         ) : (
           <Table
             data={items}

@@ -1,6 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '@/lib/api-client';
 import { API_PATHS } from '@/lib/constants/api-paths';
+import { isSavableLibraryTitle, LOCAL_LIBRARY_TITLE_MARKER } from '@/lib/chat/library-title';
+import {
+  resolveLibraryTitles,
+  searchLocalLibraryIds,
+  updateLocalLibraryTitle,
+} from '@/lib/chat/local-library-title-api';
 import { deleteLocalLibraryCopy } from '@/lib/utils/library-local-copy';
 import type {
   LibraryGroupRef,
@@ -18,7 +24,7 @@ import type { MessageListAssistant } from '@/types/chat/message-api.type';
 
 const LIBRARY_QUERY_KEY = 'library';
 
-/** 移植元どおり `GET /api/libraries` は `{ data: Page }` で包んで返る */
+/** 移植元どおり `POST /api/libraries/search` は `{ data: Page }` で包んで返る */
 interface LibraryListApiResponse {
   data: PagedResponse<LibraryPageItem>;
 }
@@ -35,17 +41,43 @@ interface UserProfile {
   id: string;
 }
 
-/** 一覧の取得（移植元 `LibraryApiService.list`）。失敗時の共通エラートーストは api-client が出す */
+/** タイトルがローカルにあるライブラリのうち、検索語にタイトルが一致したものの ID */
+async function searchLocalLibraryIdsForList(keyword: string): Promise<string[]> {
+  const sources = await apiClient.get<{ data: MessageListAssistant[] }>(
+    API_PATHS.LIBRARY.LOCAL_TITLE_SOURCES,
+  );
+  return searchLocalLibraryIds(keyword, sources.data);
+}
+
+/**
+ * 一覧の取得（移植元 `LibraryApiService.list`）。失敗時の共通エラートーストは api-client が出す。
+ * 検索語は URL に載せない（監査ログに残るため）。タイトルがローカルにあるライブラリは、ローカルで検索した ID で一致させ、
+ * 取得した行のタイトルはローカルから当てはめる（NAW-1471）。
+ */
 export function useLibraryList(params: LibraryListParams) {
   return useQuery({
     queryKey: [LIBRARY_QUERY_KEY, 'list', params],
     // 移植元は画面を開いたときと操作したときだけ読み込む。フォーカスで再取得すると一覧がスケルトンに替わってしまう
     refetchOnWindowFocus: false,
+    // 失敗は画面に「取得できませんでした」と出す。再試行で表示が遅れないようにする（移植元は再試行しない）
+    retry: false,
     queryFn: async (): Promise<PagedResponse<LibraryPageItem>> => {
-      const res = await apiClient.get<LibraryListApiResponse>(API_PATHS.ADMIN.LIBRARY.LIST, {
-        params: { ...params },
-      });
-      return res.data;
+      // 空白だけの検索語は検索語なしとして扱う（ローカルの検索 API は空白だけを 400 にする）
+      const keyword = params.title?.trim() || undefined;
+      const localLibraryIds = keyword ? await searchLocalLibraryIdsForList(keyword) : undefined;
+      const body = {
+        page: params.page,
+        size: params.size,
+        ...(keyword ? { title: keyword, localLibraryIds } : {}),
+        ...(params.createdBy ? { createdBy: params.createdBy } : {}),
+        ...(params.excludeCreatedBy ? { excludeCreatedBy: params.excludeCreatedBy } : {}),
+        ...(params.tagIds?.length ? { tagIds: params.tagIds } : {}),
+        ...(params.sortBy ? { sortBy: params.sortBy } : {}),
+        ...(params.sortDir ? { sortDir: params.sortDir } : {}),
+      };
+      const res = await apiClient.post<LibraryListApiResponse>(API_PATHS.LIBRARY.SEARCH, body);
+      const content = await resolveLibraryTitles(res.data.content);
+      return { ...res.data, content };
     },
   });
 }
@@ -95,18 +127,34 @@ function useInvalidateLibraryList() {
 }
 
 export interface UpdateLibraryVariables {
-  id: string;
+  item: LibraryPageItem;
   payload: LibraryUpdatePayload;
 }
 
-/** 移植元 `LibraryApiService.update`。失敗の通知は呼び出し側（編集ダイアログ）が出す */
+/**
+ * 移植元 `LibraryApiService.update`。失敗の通知は呼び出し側（編集ダイアログ）が出す。
+ * タイトルがローカルにあるライブラリは、先に NAW で権限を確かめて共有・タグを更新し、成功してからローカルにタイトルを保存する。
+ */
 export function useUpdateLibrary() {
   const invalidate = useInvalidateLibraryList();
   return useMutation({
-    mutationFn: ({ id, payload }: UpdateLibraryVariables) =>
-      apiClient.put<unknown>(API_PATHS.ADMIN.LIBRARY.UPDATE(id), payload, {
+    mutationFn: async ({ item, payload }: UpdateLibraryVariables) => {
+      if (item.titleStoredLocally && !isSavableLibraryTitle(payload.name)) {
+        // 呼び出し元が「更新できませんでした」と表示する。NAW が 400 を返したときと同じ扱い
+        throw new Error('ライブラリの名前が空、または 255 文字を超えています');
+      }
+      const nawPayload = item.titleStoredLocally
+        ? { ...payload, name: LOCAL_LIBRARY_TITLE_MARKER }
+        : payload;
+      await apiClient.put<unknown>(API_PATHS.ADMIN.LIBRARY.UPDATE(item.id), nawPayload, {
         skipGlobalErrorToast: true,
-      }),
+      });
+      if (item.titleStoredLocally) {
+        await updateLocalLibraryTitle(item.assistant, item.id, payload.name, {
+          skipGlobalErrorToast: true,
+        });
+      }
+    },
     onSuccess: invalidate,
   });
 }

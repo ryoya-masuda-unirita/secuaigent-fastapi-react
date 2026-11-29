@@ -3,6 +3,7 @@
     "BACK": "Back",
     "PAGE_SIZE_LABEL": "Items per page",
     "NO_DATA": "No data available",
+    "LIBRARY_TITLE_UNAVAILABLE": "Title unavailable",
     "CLEAR": "Clear",
     "CLOSE": "Close",
     "OPEN_MENU": "Open menu",
@@ -951,6 +952,7 @@
       },
       "DELETE_FAILED": "Failed to delete library content",
       "UPDATE_FAILED": "Failed to edit library content",
+      "LOAD_ERROR": "Failed to load libraries",
       "EDIT_SETTINGS": {
         "TITLE": "Edit Content Settings",
         "NAME_LABEL": "Content Name",

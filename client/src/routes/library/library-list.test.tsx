@@ -55,10 +55,44 @@ const FIXTURE_TAGS = [
   },
 ];
 
-const LIST_PATH = mockPath(API_PATHS.ADMIN.LIBRARY.LIST);
+const LIST_PATH = mockPath(API_PATHS.LIBRARY.SEARCH);
+const LOCAL_DESTINATION = 'http://local.example';
+const LOCAL_API_KEY = 'local-key';
+const FIXTURE_SECURE_ASSISTANT = {
+  id: 'a1',
+  type: 'SECURE',
+  endpoints: [{ type: 'LOCAL_SERVER', destination: LOCAL_DESTINATION, apiKey: LOCAL_API_KEY }],
+};
+/** タイトルがローカルにあるライブラリ（NAW には目印だけがある） */
+const FIXTURE_LOCAL_LIBRARIES = [
+  {
+    id: 'l3',
+    title: '__SECURE_LOCAL_TITLE__',
+    userId: 'profile-uuid',
+    createdAt: '2026-11-02T09:00:00',
+    updatedAt: '2026-11-02T09:05:00',
+    tags: [],
+    sharedGroups: [],
+    assistant: FIXTURE_SECURE_ASSISTANT,
+  },
+  {
+    id: 'l4',
+    title: '__SECURE_LOCAL_TITLE__',
+    userId: 'other-uuid',
+    createdAt: '2026-11-02T09:00:00',
+    updatedAt: '2026-11-02T09:05:00',
+    tags: [],
+    sharedGroups: [],
+    assistant: FIXTURE_SECURE_ASSISTANT,
+  },
+];
 
 interface RequestLog {
-  listParams: URLSearchParams[];
+  listBodies: Record<string, unknown>[];
+  listUrls: URL[];
+  localTitleRequests: { body: unknown; apiKey: string | null }[];
+  localSearches: unknown[];
+  localTitleUpdates: { id: string; body: unknown }[];
   updated: { id: string; body: unknown }[];
   deleted: string[];
   tagListParams: URLSearchParams[];
@@ -67,9 +101,23 @@ interface RequestLog {
   tagDeleted: unknown[];
 }
 
-function mockApis(options: { total?: number; updateFails?: boolean; deleteFails?: boolean } = {}) {
+interface MockOptions {
+  total?: number;
+  updateFails?: boolean;
+  deleteFails?: boolean;
+  /** 一覧にタイトルがローカルにあるライブラリを混ぜる */
+  withLocalLibraries?: boolean;
+  localTitlesFail?: boolean;
+  localSearchFails?: boolean;
+}
+
+function mockApis(options: MockOptions = {}) {
   const log: RequestLog = {
-    listParams: [],
+    listBodies: [],
+    listUrls: [],
+    localTitleRequests: [],
+    localSearches: [],
+    localTitleUpdates: [],
     updated: [],
     deleted: [],
     tagListParams: [],
@@ -78,16 +126,39 @@ function mockApis(options: { total?: number; updateFails?: boolean; deleteFails?
     tagDeleted: [],
   };
   server.use(
-    http.get(LIST_PATH, ({ request }) => {
-      log.listParams.push(new URL(request.url).searchParams);
+    http.post(LIST_PATH, async ({ request }) => {
+      log.listUrls.push(new URL(request.url));
+      log.listBodies.push((await request.json()) as Record<string, unknown>);
       return HttpResponse.json({
         data: {
-          content: FIXTURE_LIBRARIES,
+          content: options.withLocalLibraries
+            ? [...FIXTURE_LIBRARIES, ...FIXTURE_LOCAL_LIBRARIES]
+            : FIXTURE_LIBRARIES,
           totalElements: options.total ?? 7,
           number: 0,
           size: 5,
         },
       });
+    }),
+    http.get(mockPath(API_PATHS.LIBRARY.LOCAL_TITLE_SOURCES), () =>
+      HttpResponse.json({ data: [FIXTURE_SECURE_ASSISTANT] }),
+    ),
+    http.post(`${LOCAL_DESTINATION}/api/libraries/titles`, async ({ request }) => {
+      log.localTitleRequests.push({
+        body: await request.json(),
+        apiKey: request.headers.get('X-Server-Auth-Key'),
+      });
+      if (options.localTitlesFail) return HttpResponse.json({ message: 'ng' }, { status: 500 });
+      return HttpResponse.json({ data: [{ libraryId: 'l3', title: 'ローカルの議事録' }] });
+    }),
+    http.post(`${LOCAL_DESTINATION}/api/libraries/titles/search`, async ({ request }) => {
+      log.localSearches.push(await request.json());
+      if (options.localSearchFails) return HttpResponse.json({ message: 'ng' }, { status: 500 });
+      return HttpResponse.json({ data: ['l3'] });
+    }),
+    http.put(`${LOCAL_DESTINATION}/api/libraries/:id/title`, async ({ request, params }) => {
+      log.localTitleUpdates.push({ id: String(params.id), body: await request.json() });
+      return new HttpResponse(null, { status: 204 });
     }),
     http.get(mockPath(API_PATHS.LIBRARIES.TAGS), () => HttpResponse.json({ tags: FIXTURE_TAGS })),
     http.get(mockPath(API_PATHS.GROUPS.LIST), () =>
@@ -166,12 +237,37 @@ describe('AdminLibraryPage（コンテンツ一覧）', () => {
       const log = mockApis();
       await renderPage();
 
-      const params = log.listParams[0];
-      expect(params.get('page')).toBe('0');
-      expect(params.get('size')).toBe('5');
-      expect(params.get('sortBy')).toBe('updatedAt');
-      expect(params.get('sortDir')).toBe('desc');
-      expect(params.has('createdBy')).toBe(false);
+      expect(log.listBodies[0]).toEqual({ page: 0, size: 5, sortBy: 'updatedAt', sortDir: 'desc' });
+    });
+
+    test('タイトルがローカルにある行は、接続先ごとにまとめて取得したローカルのタイトルを出すこと', async () => {
+      const log = mockApis({ withLocalLibraries: true });
+      await renderPage();
+
+      expect((await screen.findAllByText('ローカルの議事録')).length).toBeGreaterThan(0);
+      expect(screen.queryByText('__SECURE_LOCAL_TITLE__')).not.toBeInTheDocument();
+      expect(log.localTitleRequests).toEqual([
+        { body: { libraryIds: ['l3', 'l4'] }, apiKey: LOCAL_API_KEY },
+      ]);
+      // ローカルに無かった行は「取得できない」と出す
+      expect(screen.getAllByText('COMMON.LIBRARY_TITLE_UNAVAILABLE').length).toBeGreaterThan(0);
+    });
+
+    test('ローカルのタイトルを取得できないときは、その行に「タイトルを取得できません」と出すこと', async () => {
+      mockApis({ withLocalLibraries: true, localTitlesFail: true });
+      await renderPage();
+
+      await waitFor(() =>
+        expect(screen.getAllByText('COMMON.LIBRARY_TITLE_UNAVAILABLE').length).toBeGreaterThan(0),
+      );
+      expect(screen.queryByText('__SECURE_LOCAL_TITLE__')).not.toBeInTheDocument();
+    });
+
+    test('並べ替えにコンテンツ名順が無いこと', async () => {
+      mockApis();
+      await renderPage();
+
+      expect(screen.queryByText('コンテンツ名順')).not.toBeInTheDocument();
     });
 
     test('自分が作成したライブラリだけ編集・削除のメニューが出ること', async () => {
@@ -229,7 +325,24 @@ describe('AdminLibraryPage（コンテンツ一覧）', () => {
 
       await userEvent.type(screen.getByTestId('library-search-input'), 'a');
 
-      await waitFor(() => expect(log.listParams.some((p) => p.get('title') === 'a')).toBe(true));
+      await waitFor(() => expect(log.listBodies.some((b) => b.title === 'a')).toBe(true));
+      const body = log.listBodies.find((b) => b.title === 'a');
+      // ローカルで一致した ID を添え、検索語は URL に載せない
+      expect(body?.localLibraryIds).toEqual(['l3']);
+      expect(log.localSearches).toContainEqual({ keyword: 'a' });
+      expect(log.listUrls.every((url) => url.search === '')).toBe(true);
+    });
+
+    test('ローカルの検索に失敗したら「ライブラリを取得できませんでした」と出すこと', async () => {
+      mockApis({ localSearchFails: true });
+      await renderPage();
+
+      await userEvent.type(screen.getByTestId('library-search-input'), 'a');
+
+      expect(await screen.findByTestId('library-content-load-error')).toHaveTextContent(
+        'ADMIN.LIBRARY.LOAD_ERROR',
+      );
+      expect(screen.queryByText('営業報告まとめ')).not.toBeInTheDocument();
     });
 
     test('「自分のみ」を選ぶとログインユーザーの ID を createdBy に付けること', async () => {
@@ -237,8 +350,8 @@ describe('AdminLibraryPage（コンテンツ一覧）', () => {
       useLibraryListStore.getState().changeUserMode('mine');
       await renderPage();
 
-      expect(log.listParams[0].get('createdBy')).toBe('admin1');
-      expect(log.listParams[0].has('excludeCreatedBy')).toBe(false);
+      expect(log.listBodies[0].createdBy).toBe('admin1');
+      expect(log.listBodies[0]).not.toHaveProperty('excludeCreatedBy');
     });
 
     test('「他ユーザーのみ」を選ぶとログインユーザーの ID を excludeCreatedBy に付けること', async () => {
@@ -246,7 +359,7 @@ describe('AdminLibraryPage（コンテンツ一覧）', () => {
       useLibraryListStore.getState().changeUserMode('others');
       await renderPage();
 
-      expect(log.listParams[0].get('excludeCreatedBy')).toBe('admin1');
+      expect(log.listBodies[0].excludeCreatedBy).toBe('admin1');
     });
 
     test('タグで絞り込むと tagIds を付けること', async () => {
@@ -254,7 +367,7 @@ describe('AdminLibraryPage（コンテンツ一覧）', () => {
       useLibraryListStore.getState().changeTagId('tag1');
       await renderPage();
 
-      expect(log.listParams[0].getAll('tagIds')).toEqual(['tag1']);
+      expect(log.listBodies[0].tagIds).toEqual(['tag1']);
     });
   });
 
@@ -288,6 +401,47 @@ describe('AdminLibraryPage（コンテンツ一覧）', () => {
         body: { name: '営業報告まとめ改', tags: ['tag1'], groups: ['g1'] },
       });
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    test('タイトルがローカルにあるライブラリは、NAW に目印を、ローカルに名前を保存すること', async () => {
+      const log = mockApis({ withLocalLibraries: true });
+      await renderPage();
+      await screen.findAllByText('ローカルの議事録');
+
+      await userEvent.click(screen.getAllByTestId('library-menu-l3')[0]);
+      await userEvent.click(await screen.findByText('ADMIN.LIBRARY.MENU.EDIT_SETTINGS'));
+      const dialog = await screen.findByRole('dialog');
+      await userEvent.type(within(dialog).getByDisplayValue('ローカルの議事録'), '改');
+      await userEvent.click(within(dialog).getByText('ADMIN.LIBRARY.EDIT_SETTINGS.SAVE'));
+
+      await waitFor(() => expect(log.localTitleUpdates).toHaveLength(1));
+      expect(log.updated[0]).toEqual({
+        id: 'l3',
+        body: { name: '__SECURE_LOCAL_TITLE__', tags: [], groups: [] },
+      });
+      expect(log.localTitleUpdates[0]).toEqual({ id: 'l3', body: { title: 'ローカルの議事録改' } });
+    });
+
+    test('タイトルがローカルにあるライブラリは、空白だけの名前を送らずに失敗を知らせること', async () => {
+      const log = mockApis({ withLocalLibraries: true });
+      await renderPage();
+      await screen.findAllByText('ローカルの議事録');
+
+      await userEvent.click(screen.getAllByTestId('library-menu-l3')[0]);
+      await userEvent.click(await screen.findByText('ADMIN.LIBRARY.MENU.EDIT_SETTINGS'));
+      const dialog = await screen.findByRole('dialog');
+      const nameInput = within(dialog).getByDisplayValue('ローカルの議事録');
+      await userEvent.clear(nameInput);
+      await userEvent.type(nameInput, '   ');
+      await userEvent.click(within(dialog).getByText('ADMIN.LIBRARY.EDIT_SETTINGS.SAVE'));
+
+      await waitFor(() =>
+        expect(useToastStore.getState().toasts.map((toast) => toast.message)).toContain(
+          'ADMIN.LIBRARY.UPDATE_FAILED',
+        ),
+      );
+      expect(log.updated).toHaveLength(0);
+      expect(log.localTitleUpdates).toHaveLength(0);
     });
 
     test('保存に失敗したらエラーのトーストを出し、ダイアログを閉じないこと', async () => {

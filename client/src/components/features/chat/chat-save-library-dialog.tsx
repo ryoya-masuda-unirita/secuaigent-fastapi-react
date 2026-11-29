@@ -7,9 +7,11 @@ import { OptionalLabel } from '@/components/shared/optional-label';
 import { useLibraryMetadataSave } from '@/hooks/use-library-metadata';
 import { useLibraryTagOptions } from '@/hooks/use-library-list';
 import { useTeamsStore } from '@/store/teams-store';
+import type { ViewerListItem } from '@/types/chat/viewer.type';
 
 interface ChatSaveLibraryDialogProps {
-  libraryId: string;
+  /** 表示中のライブラリ。タイトルがローカルにあるかで保存先が変わる */
+  library: ViewerListItem;
   /** 名前の初期値（表示中のライブラリのタイトル） */
   initialName: string;
   /** 保存に成功したとき。保存した名前を渡す */
@@ -20,7 +22,7 @@ interface ChatSaveLibraryDialogProps {
 
 /** 移植元 `ChatSaveLibraryDialogComponent` と、`ChatSummaryComponent.onSaveToLibrary` のダイアログ設定 */
 export function ChatSaveLibraryDialog({
-  libraryId,
+  library,
   initialName,
   onSaved,
   onClose,
@@ -48,7 +50,7 @@ export function ChatSaveLibraryDialog({
 
   const handleSave = () => {
     const name = contentName.trim();
-    void saveLibraryMetadata(libraryId, {
+    void saveLibraryMetadata(library, {
       name,
       tags: selectedTagIds,
       groups: selectedTeamIds,
