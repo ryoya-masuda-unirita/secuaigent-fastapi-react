@@ -5,9 +5,11 @@ import { useIsMobile } from '@/components/shared/use-is-mobile';
 import { useAssistants } from '@/hooks/use-assistants';
 import { useChatActions } from '@/hooks/use-chat-actions';
 import type { ChatSendPayload } from '@/hooks/use-chat-input-controls';
+import { CREDIT_QUOTA_EXCEEDED_STATUS } from '@/lib/chat/credit-quota';
 import { setPendingMessage } from '@/lib/chat/pending-message';
 import { ROUTES } from '@/lib/constants/routes';
 import { useChatStore, useActiveRoom } from '@/store/chat-store';
+import { useCreditQuotaNoticeStore } from '@/store/credit-quota-notice-store';
 import { useMessagesStore } from '@/store/messages-store';
 import { useRoomsStore } from '@/store/rooms-store';
 import type { Message } from '@/types/chat/message.type';
@@ -74,6 +76,8 @@ export function ChatWindow({
   const { data: assistants } = useAssistants();
   const { createNewRoom, rateMessage } = useChatActions();
   const activeRoom = useActiveRoom();
+  /** チャットの送信がワークスペースのクレジット上限で拒否されている */
+  const isCreditQuotaExceeded = useCreditQuotaNoticeStore((s) => s.exceeded);
   const [showDataPanel, setShowDataPanel] = useState(false);
   const [isRenameOpen, setIsRenameOpen] = useState(false);
   const roomDialogs = useChatRoomDialogs({ isReadOnly });
@@ -111,8 +115,12 @@ export function ChatWindow({
     if (!roomId) {
       let newRoomId: string | null;
       try {
-        newRoomId = await createNewRoom(data.assistantId ?? FALLBACK_ASSISTANT_ID);
+        // クレジット上限の 429 は共通トーストではなく入力欄の上の表示で知らせる
+        newRoomId = await createNewRoom(data.assistantId ?? FALLBACK_ASSISTANT_ID, {
+          skipGlobalErrorToastStatuses: [CREDIT_QUOTA_EXCEEDED_STATUS],
+        });
       } catch (error) {
+        if (useCreditQuotaNoticeStore.getState().showIfExceeded(error)) return;
         console.error('Create room failed', error);
         return;
       }
@@ -197,6 +205,7 @@ export function ChatWindow({
         <ChatInput
           roomId={roomId ?? activeRoom?.id ?? null}
           defaultAssistantId={activeRoom?.defaultAssistantId ?? null}
+          isError={isCreditQuotaExceeded}
           onSend={(data) => void handleSend(data)}
           {...chatAttachmentSlots}
           {...CHAT_INPUT_SLOTS}

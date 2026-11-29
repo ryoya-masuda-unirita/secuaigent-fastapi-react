@@ -147,7 +147,7 @@ export function ChatInput({
   return (
     <div className="chat-input">
       {isError && (
-        <div className="flex flex-col items-center justify-center">
+        <div className="flex flex-col items-center justify-center" data-testid="chat-credit-quota-error">
           <ChatError title={t('CHAT.MESSAGE.ERROR_TITLE')} message={t('CHAT.MESSAGE.ERROR_DESC')} />
         </div>
       )}

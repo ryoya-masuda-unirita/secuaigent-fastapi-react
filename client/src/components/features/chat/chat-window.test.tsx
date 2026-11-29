@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { API_PATHS } from '@/lib/constants/api-paths';
 import { mockPath } from '@/mocks/utils';
 import { useChatStore } from '@/store/chat-store';
+import { useCreditQuotaNoticeStore } from '@/store/credit-quota-notice-store';
 import { useRoomsStore } from '@/store/rooms-store';
 import { server } from '@/test/setup';
 import type { Message } from '@/types/chat/message.type';
@@ -38,6 +39,7 @@ beforeEach(() => {
 
 afterEach(() => {
   useRoomsStore.getState().reset();
+  useCreditQuotaNoticeStore.getState().clear();
   useChatStore.setState({ activeRoomId: null });
   Object.defineProperty(window, 'innerWidth', { value: originalInnerWidth, configurable: true });
 });
@@ -136,5 +138,35 @@ describe('ChatWindow', () => {
 
     expect(screen.queryByText('viewer-r1')).not.toBeInTheDocument();
     expect(document.body.style.overflow).toBe('');
+  });
+
+  describe('クレジット上限での拒否', () => {
+    test('上限到達のお知らせが出ている間だけ、入力欄の上に上限到達の表示を出すこと', () => {
+      useCreditQuotaNoticeStore.setState({ exceeded: true });
+      renderWindow();
+
+      expect(screen.getByTestId('chat-credit-quota-error')).toHaveTextContent('CHAT.MESSAGE.ERROR_TITLE');
+
+      act(() => useCreditQuotaNoticeStore.getState().clear());
+      expect(screen.queryByTestId('chat-credit-quota-error')).not.toBeInTheDocument();
+    });
+
+    test('新しいチャットでルーム作成が 429 で拒否されたら、上限到達の表示を出して画面を移らないこと', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      useChatStore.setState({ activeRoomId: null });
+      server.use(
+        http.post(mockPath(API_PATHS.ROOMS.CREATE), () => new HttpResponse(null, { status: 429 })),
+      );
+      renderWindow({ roomId: null });
+      const user = userEvent.setup();
+
+      await user.type(screen.getByRole('textbox'), 'こんにちは');
+      await waitFor(async () => {
+        await user.click(screen.getByTestId('chat-send-button'));
+        expect(screen.getByTestId('chat-credit-quota-error')).toBeInTheDocument();
+      });
+      expect(useChatStore.getState().activeRoomId).toBeNull();
+      expect(console.error).not.toHaveBeenCalled();
+    });
   });
 });

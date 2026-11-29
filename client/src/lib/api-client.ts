@@ -30,6 +30,11 @@ export interface ApiRequestOptions extends Omit<RequestInit, 'body' | 'method' |
   responseType?: ApiResponseType;
   /** 呼び出し側でエラーを表示するときに true にし、共通のエラートーストを出さない（移植元 SKIP_GLOBAL_ERROR_TOAST）。 */
   skipGlobalErrorToast?: boolean;
+  /**
+   * これらのステータスのときだけ共通のエラートーストを出さない（移植元 SKIP_GLOBAL_ERROR_TOAST_STATUSES）。
+   * 呼び出し側が特定の失敗だけ自分で表示するときに使う（例: チャット送信のクレジット上限の 429）。
+   */
+  skipGlobalErrorToastStatuses?: readonly number[];
   /** 401 でもセッションを破棄しない（移植元 SKIP_SESSION_INVALIDATION）。絶対URLへのリクエストは常に true 扱い。 */
   skipSessionInvalidation?: boolean;
   /** X-Tenant-ID を付けない。ローカルサーバへの SSE（移植元の fetch 直呼びは付けない。テナントは textData で渡す）用。 */
@@ -190,6 +195,7 @@ const CUSTOM_OPTION_KEYS = [
   'body',
   'responseType',
   'skipGlobalErrorToast',
+  'skipGlobalErrorToastStatuses',
   'skipSessionInvalidation',
   'omitTenantId',
 ] as const;
@@ -231,7 +237,9 @@ async function request<T>(
 function notifyError(error: ApiError, path: string, options: ApiRequestOptions): ApiError {
   apiErrorHandler?.({
     error,
-    skipGlobalErrorToast: options.skipGlobalErrorToast ?? false,
+    skipGlobalErrorToast:
+      (options.skipGlobalErrorToast ?? false) ||
+      (options.skipGlobalErrorToastStatuses ?? []).includes(error.status),
     skipSessionInvalidation: (options.skipSessionInvalidation ?? false) || isAbsoluteUrl(path),
   });
   return error;
