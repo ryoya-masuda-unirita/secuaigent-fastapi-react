@@ -42,7 +42,7 @@ curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
 
 ### 一部だけ起動する
 
-- サービス名を指定する。例: `docker compose up -d --build waha-emulator`（エミュレーターだけ。server-local とベクトルDB は起動しない）
+- サービス名を指定する。例: `docker compose up -d --build waha-emulator`（エミュレーターと、`depends_on` でオンプレの DB。server-local は起動しない）
 - `docker compose up -d --build server-local` は、`depends_on` でエミュレーターも起動する
 - 画面だけなら `docker compose up -d --build waha-emulator-ui`（`depends_on` でエミュレーターも起動する）
 - エミュレーター単体用の compose はない（#483 で廃止した）
@@ -64,9 +64,44 @@ curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
   http://localhost:18090/api/messages/content
 ```
 
-- 保存したワークフローは、名前つきボリューム（`waha-workflows`）に残る。`docker compose down` では残り、`down -v` で消える
+- 保存したワークフローは、オンプレの DB（`secuaigent-onprem-db` の `waha` スキーマ）に入る（#644）。エミュレーターを作り直しても残る。`docker compose down -v` は DB の volume も消すので消える。下の「ワークフローの保存先（DB）」
 - 設定ファイル（`WAHA_WORKFLOWS_FILE`）と同じサービス ID を保存すると、保存したほうが優先される。削除すると、設定ファイルの定義に戻る。詳細は [waha-emulator の README](../waha-emulator/README.md#ノードと線で組んだワークフロー管理用-api)
 - エミュレーターを作り直しても（`docker compose up -d --build waha-emulator` など）、画面の再起動は要らない
+
+### ワークフローの保存先（DB）
+
+画面・管理用 API で保存したワークフローは、オンプレの DB の `waha` スキーマの表に入る（compose でエミュレーターに `WAHA_STUDIO_DATABASE_URL` を設定済み）。表は、エミュレーターの起動時になければ作る。
+
+| 表 | 中身 |
+|---|---|
+| `waha.workflows` | ワークフロー 1 つに 1 行。`id`・`name`・`revision`（更新ごとに 1 増える版）・`definition`（定義の jsonb。ノードの `VENDOR`・`URL`・`MODEL_NAME`・`API_KEY` なども中に入る）・`created_at`・`updated_at` |
+| `waha.workflow_service_ids` | サービス ID 1 つに 1 行（`service_id` が主キー）。別のワークフローと同じサービス ID は DB が弾く（管理用 API は 409） |
+| `waha.workflow_history` | 作成・更新・削除・取り込み（`action` が `create`・`update`・`delete`・`import`）のたびに、その時点の `revision`・`definition`・`changed_at` を 1 行足す。ワークフローを消しても残る。「誰が」は記録しない（管理用 API に認証がない） |
+
+DB のクライアントで見る（ホストの DBeaver などからは `127.0.0.1:15432`、DB・ユーザー `secuaigent_onprem`、パスワード `secuaigent_onprem_password`）。
+
+```bash
+docker exec secuaigent-onprem-db psql -U secuaigent_onprem -d secuaigent_onprem \
+  -c 'SELECT id, name, revision, updated_at FROM waha.workflows ORDER BY id' \
+  -c 'SELECT * FROM waha.workflow_service_ids ORDER BY service_id' \
+  -c 'SELECT history_id, workflow_id, revision, action, changed_at FROM waha.workflow_history ORDER BY history_id'
+# 定義の中身（ノードのプロパティ）
+docker exec secuaigent-onprem-db psql -U secuaigent_onprem -d secuaigent_onprem \
+  -c "SELECT jsonb_pretty(definition) FROM waha.workflows WHERE id = 'my-flow'"
+```
+
+- **API キーなどの秘密は、DB に平文で入れない**。名前が `API_KEY`・`PASSWORD`・`SECRET`・`TOKEN` で終わるプロパティは `${BEDROCK_API_KEY}` のような環境変数の参照だけを書く。平文だと保存・検証が 400 になる。値はエミュレーターの環境変数（`.env`）に置く。`VENDOR` が `Echo` のノードの `API_KEY`（画面の既定値 `echo`）はダミーのため平文でよい
+- **JSON からの取り込み**: DB に切り替える前に保存した JSON（volume `waha-workflows` の `/app/data/workflows/*.json`）は、エミュレーターの起動時に、DB にまだない id だけを取り込む（何度起動しても重複しない）。不正な定義・平文の秘密を含む定義・サービス ID が重なる定義は、警告ログを出して読み飛ばす（ファイルは残る。直してから `docker compose restart waha-emulator` で取り込める）
+- #645 より前のプロジェクト名（`naw-onprem`）の volume にだけ JSON が残っているときは、新しい volume に写してから再起動する
+
+  ```bash
+  docker run --rm -v naw-onprem_waha-workflows:/from:ro -v secuaigent-onprem_waha-workflows:/to alpine \
+    sh -c 'cp -n /from/*.json /to/ && chown 1000:1000 /to/*.json'
+  docker compose restart waha-emulator
+  docker compose logs waha-emulator | grep -i 'import'   # Workflow files imported: count=…
+  ```
+
+- DB を使わず従来の JSON ファイルに保存したいときは、`.env` で `WAHA_STUDIO_DATABASE_URL=`（空）にする
 
 注意: 画面と管理用 API（`/admin`）には、認証がない。
 
