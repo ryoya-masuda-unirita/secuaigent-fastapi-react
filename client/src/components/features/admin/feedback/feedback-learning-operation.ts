@@ -380,6 +380,11 @@ async function withActiveOperation(
   id: string,
   run: () => Promise<void>,
 ): Promise<void> {
+  // 排他できないブラウザーでは、二重に登録しないよう操作を始めない
+  if (!navigator.locks) {
+    notify('LEARNING_FOLDER_CHECK_FAILED');
+    throw new Error('ブラウザーで学習先の操作を安全に開始できません');
+  }
   await navigator.locks.request(`${key}:active:${id}`, { ifAvailable: true }, async (lock) => {
     if (!lock) throw new Error('学習先を処理中です');
     await run();
@@ -920,10 +925,23 @@ function assertPending(
 }
 
 function read(key: string): OperationState {
-  const saved = localStorage.getItem(key);
+  let saved: string | null;
+  try {
+    saved = localStorage.getItem(key);
+  } catch {
+    // 保存先を使えないブラウザーでは途中の操作は無い扱いにする（操作の開始は changeState で断る）
+    return { pending: null, detached: [] };
+  }
   if (!saved) return { pending: null, detached: [] };
-  const record = JSON.parse(saved) as OperationState | PendingOperation;
-  return 'detached' in record ? record : { pending: record, detached: [] };
+  try {
+    const record = JSON.parse(saved) as OperationState | PendingOperation;
+    return 'detached' in record ? record : { pending: record, detached: [] };
+  } catch {
+    // 読めない記録で学習先ダイアログが開けなくならないよう、記録を消して途中の操作なしとする
+    console.error('学習先の途中の操作を読めないため破棄します', key);
+    localStorage.removeItem(key);
+    return { pending: null, detached: [] };
+  }
 }
 
 async function changeState<T>(key: string, change: (state: OperationState) => T): Promise<T> {

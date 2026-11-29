@@ -304,3 +304,15 @@ describe('feedback learning operation', () => {
     expect(operation.pendingDestination(TARGET)).toBeUndefined();
   });
 });
+
+describe('saved operation records', () => {
+  test('treats an unreadable record as no pending operation and removes it', () => {
+    /** 読めない記録が残っていても学習先ダイアログが開けるよう、途中の操作なしとして記録を消すこと */
+    const key = JSON.stringify(['pending-feedback-learning', 'test-tenant', FIXTURE_TENANT_ADMIN.id, 'feedback', 'fb1']);
+    localStorage.setItem(key, '{broken');
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    expect(operation.pendingDestination(TARGET)).toBeUndefined();
+    expect(localStorage.getItem(key)).toBeNull();
+  });
+});
