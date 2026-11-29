@@ -153,7 +153,9 @@ async def update_user(
         更新後のユーザー。パスワードを再発行したときは初期パスワードも含む。
     """
     response.headers["Cache-Control"] = NO_STORE_HEADER_VALUE
-    return await UserService.update_user(user_id, req, x_tenant_id, session)
+    return await UserService.update_user(
+        user_id, req, x_tenant_id, current_user.login_id, session
+    )
 
 
 @admin_router.delete("/{user_id}", status_code=204)

@@ -840,6 +840,7 @@
       "WARNING_TEXT": "This cannot be changed once it is set.",
       "ROLE": "Role",
       "SUPPORT_TEXT_ROLE": "Available features vary depending on the selected role.",
+      "ROLE_SELF_NOT_EDITABLE": "You cannot change your own role.",
       "PASSWORD": "Password",
       "PASSWORD_CONFIRM": "Confirm Password",
       "DELETE_TITLE": "Delete selected users",
