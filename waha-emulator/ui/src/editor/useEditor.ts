@@ -25,6 +25,7 @@ import {
   canConnect,
   convertLegacy,
   fromFlow,
+  hasPlainAnswerNode,
   isDirty,
   newGraph,
   normalize,
@@ -40,6 +41,8 @@ const SAVED_TEXT = '保存しました';
 const VALID_TEXT = '検証しました。問題ありません';
 const LEGACY_TEXT =
   'このワークフローは、版 1（鎖）の形式です。この画面は、版 3（線を引けば値が流れる形）に変換して開きました。保存すると、版 3 になります';
+const LEGACY_PLAIN_ANSWER_TEXT =
+  '。注意: このワークフローは回答の本文だけ（出力モード 2）を返していましたが、版 3 で保存すると、回答の JSON（answer など）を返すようになります';
 const UNSUPPORTED_VERSION_TEXT = (version: unknown) =>
   `対応していない形式（version: ${String(version)}）のワークフローです。この画面では開けないため、新しく作り直してください`;
 
@@ -129,8 +132,12 @@ export function useEditor() {
           apply(loaded as GraphData, false);
           setMessage(null);
         } else if (loaded.version === LEGACY_VERSION) {
-          apply(convertLegacy(loaded as LegacyGraphData), false, true);
-          setMessage({ kind: 'info', text: LEGACY_TEXT });
+          const legacy = loaded as LegacyGraphData;
+          apply(convertLegacy(legacy), false, true);
+          setMessage({
+            kind: 'info',
+            text: LEGACY_TEXT + (hasPlainAnswerNode(legacy) ? LEGACY_PLAIN_ANSWER_TEXT : ''),
+          });
         } else {
           // 前に開いていたワークフローを、画面に残さない（別のものと取り違えて、編集・削除しないため）
           close();

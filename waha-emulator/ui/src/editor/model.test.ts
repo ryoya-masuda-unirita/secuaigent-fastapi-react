@@ -21,6 +21,7 @@ import {
   toFlow,
   upstreamRetrievalNodes,
   type FlowNode,
+  hasPlainAnswerNode,
 } from './model';
 
 const edge = (source: string, target: string, sourceHandle?: string): Edge => ({
@@ -59,7 +60,7 @@ describe('toFlow / fromFlow', () => {
       'properties',
     ]);
     expect(Object.keys(config('search') ?? {})).toEqual(['properties']);
-    expect(config('check')).toEqual({ operator: 'contains', value: 'OK' });
+    expect(config('check')).toEqual({ operator: 'equals', value: 'OK' });
     expect(config('end-ok')).toEqual({ source: 'answer' });
     expect(config('end-ng')).toEqual({ fixedText: RAG_CHECK_NG_TEXT });
   });
@@ -148,7 +149,7 @@ describe('newGraph（ひな形）', () => {
 });
 
 describe('convertLegacy', () => {
-  it('版 1 の鎖を、版 3 に変換する（会話履歴・添付は渡す）', () => {
+  it('版 1 の鎖を、版 3 に変換する（会話履歴は渡す。検索があるので添付は渡さない）', () => {
     const legacy: LegacyGraphData = {
       version: 1,
       id: 'wf-1',
@@ -177,8 +178,11 @@ describe('convertLegacy', () => {
       properties: { VENDOR: 'Echo' },
       includeQuestion: false,
       includeHistory: true,
-      includeAttachment: true,
+      includeAttachment: false,
     });
+    expect(hasPlainAnswerNode(legacy)).toBe(false);
+    legacy.nodes[2].outputType = 2;
+    expect(hasPlainAnswerNode(legacy)).toBe(true);
     expect(graph.nodes[3].config).toEqual({});
     expect(graph.edges).toHaveLength(3);
   });

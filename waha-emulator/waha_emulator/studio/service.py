@@ -262,6 +262,22 @@ def restore_masked_values(data: Any, stored: Mapping[str, Any]) -> Any:
     return restored
 
 
+def _is_retired(data: Any) -> bool:
+    """読み込みをやめた版（版 2）の定義かを返す。
+
+    Parameters
+    ----------
+    data : Any
+        保存してある定義（JSON の値）。
+
+    Returns
+    -------
+    bool
+        版 2 なら True。
+    """
+    return isinstance(data, dict) and data.get("version") == RETIRED_FLOW_VERSION
+
+
 def _raw_name(data: Any, graph_id: str) -> str:
     """読み込めなかった定義の名前を、一覧に出すために取り出す。
 
@@ -337,7 +353,7 @@ class StudioService:
         self._lock = threading.Lock()
         self._raw: dict[str, dict[str, Any]] = {}
         self._graphs: dict[str, Definition] = {}
-        # 保存場所にあるが、読み込めなかった（版 2 など）ワークフロー。ID → (名前, 理由)。
+        # 保存場所にあるが、読み込みをやめた版 2 のワークフロー。ID → (名前, 理由)。
         # 一覧に理由つきで出し、削除だけできるようにする
         self._skipped: dict[str, tuple[str, str]] = {}
 
@@ -358,7 +374,11 @@ class StudioService:
                     workflow = self._factory(graph, definition)
                 except (GraphError, StudioConflictError) as e:
                     logger.warning("Workflow skipped: id=%s, error=%s", graph_id, e)
-                    self._skipped[graph_id] = (_raw_name(data, graph_id), str(e))
+                    # 一覧に「開けない（削除だけできる）」と出すのは、読み込みをやめた版 2
+                    # だけ。環境変数の未設定・サービス ID の重なりなどは、直せば読めるため、
+                    # 削除を促さない（これまでどおりログだけ）
+                    if _is_retired(data):
+                        self._skipped[graph_id] = (_raw_name(data, graph_id), str(e))
                     continue
                 self._activate(graph, workflow, data)
 
@@ -368,7 +388,7 @@ class StudioService:
         Returns
         -------
         list[dict[str, Any]]
-            ID・名前・サービス ID（ID の順）。読み込めなかったものは、理由を
+            ID・名前・サービス ID（ID の順）。版 2 で保存されたものは、理由を
             `unsupported` に入れて含める（サービス ID は空）。
         """
         with self._lock:
@@ -582,7 +602,7 @@ class StudioService:
         """
         with self._lock:
             if graph_id in self._skipped:
-                # 読み込めなかったもの（版 2 など）は、保存場所から消すだけ
+                # 版 2 で保存されたものは、保存場所から消すだけ
                 self._store.delete(graph_id)
                 del self._skipped[graph_id]
                 return

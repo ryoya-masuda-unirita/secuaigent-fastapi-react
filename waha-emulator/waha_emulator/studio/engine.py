@@ -68,6 +68,9 @@ NONE_TEXT = "なし"
 PASSED_TEXT = "渡した"
 NOT_PASSED_TEXT = "渡していない"
 CHECKED_BUT_ABSENT_TEXT = "渡す設定（今回の入力にはなし）"
+RAG_ATTACHMENT_TEXT = "渡していない（資料を使って答えるときは送れない）"
+# 受け取った文章をそのまま次に渡すノード
+PASS_THROUGH_TYPES = frozenset({NODE_RETRIEVAL, NODE_BRANCH})
 OPERATOR_TEXTS: Mapping[str, str] = {
     OPERATOR_CONTAINS: "「{value}」を含む",
     OPERATOR_EQUALS: "「{value}」と等しい",
@@ -765,13 +768,11 @@ class FlowWorkflow:
             生成AI が失敗したとき・出力から回答を読めないとき。
         """
         config = node.config
-        source_is_start = (
-            config.get("source") or self._line_source(node)
-        ) == self.flow.start().id
+        # 受け取った文章が質問そのもの（開始から検索・条件分岐を素通りしてきた）なら、
+        # 「元の質問も渡す」でも二重に送らない
+        from_start = self._text_origin(node) == self.flow.start().id
         question = (
-            state.question
-            if config["includeQuestion"] and not source_is_start
-            else None
+            state.question if config["includeQuestion"] and not from_start else None
         )
         prompt = compose_prompt(config["instruction"], given.text, question)
         definition = self._plans[node.id]
@@ -800,7 +801,12 @@ class FlowWorkflow:
             ),
             _item(
                 "添付ファイル",
-                _passed_text(config["includeAttachment"], request, SLOT_ATTACHMENT),
+                # RAG（資料あり）では、アダプターが添付ファイルを受け取らない
+                RAG_ATTACHMENT_TEXT
+                if config["includeAttachment"] and given.contexts is not None
+                else _passed_text(
+                    config["includeAttachment"], request, SLOT_ATTACHMENT
+                ),
             ),
         ]
         workflow = GenerativeAiWorkflow(
@@ -810,6 +816,29 @@ class FlowWorkflow:
         answer = _answer_text(raw)
         step.outputs = [_item("答え", answer)]
         return replace(given, text=answer, raw=raw)
+
+    def _text_origin(self, node: FlowNode) -> str | None:
+        """ノードが受け取る文章を作ったノード（開始か生成AI）の ID を返す。
+
+        検索・条件分岐は受け取った文章をそのまま渡すため、さかのぼる。
+
+        Parameters
+        ----------
+        node : FlowNode
+            ノード。
+
+        Returns
+        -------
+        str | None
+            文章を作ったノードの ID。
+        """
+        origin = node.config.get("source") or self._line_source(node)
+        while origin is not None:
+            current = self.flow.node(origin)
+            if current.type not in PASS_THROUGH_TYPES:
+                return origin
+            origin = current.config.get("source") or self._line_source(current)
+        return None
 
     def _line_source(self, node: FlowNode) -> str | None:
         """線でつながった直前のノードの ID を返す。

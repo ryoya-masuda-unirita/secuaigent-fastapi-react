@@ -103,8 +103,14 @@ describe('PropertyPanel', () => {
     expect(screen.getByLabelText('送る内容')).toHaveTextContent('【元の質問】');
     await userEvent.click(screen.getByLabelText('会話履歴を渡す'));
     expect(onConfigChange).toHaveBeenLastCalledWith('judge', { includeHistory: true });
-    await userEvent.click(screen.getByLabelText('添付ファイルを渡す'));
-    expect(onConfigChange).toHaveBeenLastCalledWith('judge', { includeAttachment: true });
+    // 資料を使って答える（RAG）ときは、アダプターが添付ファイルを受け取らない
+    expect(screen.getByLabelText('添付ファイルを渡す')).toBeDisabled();
+  });
+
+  it('生成AI: 検索を素通りしてきた文章が質問そのものなら「元の質問も渡す」は押せない', () => {
+    setup('answer', { template: 'rag' });
+
+    expect(screen.getByLabelText('元の質問も渡す')).toBeDisabled();
   });
 
   it('生成AI: 前に検索があれば、その資料を使うと出す', () => {

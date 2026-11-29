@@ -610,3 +610,22 @@ async def test_run_traced_says_when_checked_history_is_absent() -> None:
     draft_inputs = {i["label"]: i["value"] for i in trace.steps[1].inputs}
     assert draft_inputs["会話履歴"] == "渡す設定（今回の入力にはなし）"
     assert draft_inputs["添付ファイル"] == "渡していない"
+
+
+async def test_run_include_question_is_ignored_when_question_passes_through() -> None:
+    """検索を素通りしてきた文章が質問そのものなら、「元の質問も渡す」でも二重に送らず、資料があるときの添付は送れないと記録すること"""
+    data = rag_check_flow_data()
+    _node(data, "answer")["config"].update(includeQuestion=True, includeAttachment=True)
+    inputs = {
+        SLOT_QUESTION: _slot(QUESTION),
+        SLOT_ATTACHMENT: _slot("添付の本文", "memo.txt"),
+    }
+    provider = SequenceProvider(answers=["回答", "OK"])
+
+    trace = await _workflow(data, provider, FakeSearchClient()).run_traced(
+        _request(inputs)
+    )
+
+    answer_inputs = {i["label"]: i["value"] for i in trace.steps[2].inputs}
+    assert answer_inputs["送った文章"] == QUESTION
+    assert answer_inputs["添付ファイル"].startswith("渡していない")

@@ -430,3 +430,13 @@ def test_compile_flow_rejects_unknown_property_with_node_name() -> None:
 
     with pytest.raises(GraphError, match="ノード「draft」"):
         compile_flow(parse_flow(data), {})
+
+
+def test_parse_flow_accepts_fixed_text_with_null_source() -> None:
+    """終了の決まった文は、source が null なら一緒に書けること（null は入力元なしと同じ）"""
+    data = flow_data()
+    _node(data, "end")["config"] = {"fixedText": "固定", "source": None}
+
+    flow = parse_flow(data)
+
+    assert flow.node("end").config["fixedText"] == "固定"

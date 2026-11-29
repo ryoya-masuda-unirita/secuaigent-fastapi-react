@@ -318,6 +318,8 @@ export function normalize(graph: GraphData): GraphData {
 
 /** 版 1（鎖に固定）を、版 3 に変換する。保存すると、版 3 になる。 */
 export function convertLegacy(legacy: LegacyGraphData): GraphData {
+  // RAG（検索あり）では、アダプターが添付ファイルを受け取らないため、渡す設定にしない
+  const hasRetrieval = legacy.nodes.some((n) => n.type === 'retrieval');
   const nodes: GraphNodeData[] = legacy.nodes.map((node) => {
     const common = { id: node.id, name: node.name, position: node.position };
     switch (node.type) {
@@ -329,9 +331,9 @@ export function convertLegacy(legacy: LegacyGraphData): GraphData {
             instruction: '',
             properties: { ...(node.properties ?? {}) },
             includeQuestion: false,
-            // 版 1 は、会話履歴・添付ファイルを、いつも渡していた
+            // 版 1 は、会話履歴・添付ファイル（通常チャットのとき）を、いつも渡していた
             includeHistory: true,
-            includeAttachment: true,
+            includeAttachment: !hasRetrieval,
           },
         };
       case 'retrieval':
@@ -403,7 +405,8 @@ function templateParts(template: TemplateId): Pick<GraphData, 'nodes' | 'edges'>
           node('search', 'retrieval', NODE_LABELS.retrieval, 260, 80),
           node('answer', 'llm', '回答', 520, 80, { includeHistory: true }),
           node('judge', 'llm', '判定', 780, 80, { instruction: RAG_CHECK_INSTRUCTION }),
-          node('check', 'branch', '判定は OK か', 1040, 80, { operator: 'contains', value: 'OK' }),
+          // 指示の文に OK が含まれるため、「含む」ではなく「等しい」で判定する（Echo でも NG 側に進む）
+          node('check', 'branch', '判定は OK か', 1040, 80, { operator: 'equals', value: 'OK' }),
           node('end-ok', 'end', '回答する', 1300, 0, { source: 'answer' }),
           node('end-ng', 'end', '回答できない', 1300, 180, { fixedText: RAG_CHECK_NG_TEXT }),
         ],
@@ -512,6 +515,28 @@ export function upstreamOf(nodeId: string, edges: Edge[]): Set<string> {
 export function previousNode(nodes: FlowNode[], edges: Edge[], nodeId: string): FlowNode | null {
   const edge = edges.find((e) => e.target === nodeId);
   return nodes.find((n) => n.id === edge?.source) ?? null;
+}
+
+/** ノードが受け取る文章を作ったノード（開始か生成AI）。検索・条件分岐は文章を素通りさせるため、さかのぼる。 */
+export function textOrigin(nodes: FlowNode[], edges: Edge[], nodeId: string): FlowNode | null {
+  const pick = (id: string) => {
+    const current = nodes.find((n) => n.id === id);
+    if (!current) return null;
+    const source = current.data.config.source;
+    return source ? (nodes.find((n) => n.id === source) ?? null) : previousNode(nodes, edges, id);
+  };
+  let origin = pick(nodeId);
+  // 輪はつなげないが、壊れた定義でも止まるよう、回数に上限を置く
+  for (let i = 0; origin && i <= nodes.length; i += 1) {
+    if (origin.data.nodeType !== 'retrieval' && origin.data.nodeType !== 'branch') return origin;
+    origin = pick(origin.id);
+  }
+  return null;
+}
+
+/** 版 1 に、回答の本文だけを返す生成AI（出力モード 2）があるか。版 3 は回答の JSON を返す。 */
+export function hasPlainAnswerNode(legacy: LegacyGraphData): boolean {
+  return legacy.nodes.some((n) => n.type === 'generative-ai' && n.outputType === 2);
 }
 
 /** 「入力にする文章」に選べるノード（そのノードより前にある、開始と生成AI）。 */

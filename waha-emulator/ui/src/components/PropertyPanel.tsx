@@ -16,6 +16,7 @@ import {
   OPERATOR_LABELS,
   presetOf,
   previousNode,
+  textOrigin,
   promptPreview,
   sourceOptions,
   upstreamRetrievalNodes,
@@ -238,12 +239,8 @@ export function PropertyPanel({
   const change = (patch: Partial<NodeConfig>) => onConfigChange(node.id, patch);
   const setSource = (value: string) => change({ source: value === FROM_LINE ? null : value });
   const retrievals = upstreamRetrievalNodes(nodes, edges, node.id);
-  const fromStart = (() => {
-    const chosen = config.source
-      ? nodes.find((n) => n.id === config.source)
-      : previousNode(nodes, edges, node.id);
-    return chosen?.data.nodeType === 'start';
-  })();
+  const fromStart = textOrigin(nodes, edges, node.id)?.data.nodeType === 'start';
+  const usesDocuments = retrievals.length > 0;
 
   return (
     <aside
@@ -317,10 +314,14 @@ export function PropertyPanel({
               <input
                 type="checkbox"
                 aria-label="添付ファイルを渡す"
-                checked={config.includeAttachment ?? false}
+                checked={(config.includeAttachment ?? false) && !usesDocuments}
+                disabled={usesDocuments}
                 onChange={(event) => change({ includeAttachment: event.target.checked })}
               />
               添付ファイルを渡す
+              {usesDocuments && (
+                <span className="text-xs text-slate-400">（資料を使って答えるときは送れません）</span>
+              )}
             </label>
             <p className="text-xs text-slate-500">textData（SecuAiGent の付加情報）は、いつも渡します。</p>
           </Section>

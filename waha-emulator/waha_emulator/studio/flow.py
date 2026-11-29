@@ -362,7 +362,7 @@ def _end_config(raw: dict[str, Any], where: str) -> dict[str, Any]:
     """
     if "fixedText" not in raw:
         return {"fixedText": None}
-    if "source" in raw:
+    if raw.get("source") is not None:
         raise GraphError(f"{where}: fixedText と source は同時に書けません")
     text = text_value(raw["fixedText"], f"{where}.config.fixedText", MAX_TEXT_LENGTH)
     return {"fixedText": text}
