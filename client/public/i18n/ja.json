@@ -773,6 +773,7 @@
     "COMPLETE": "完了",
     "DELETE_DATA_CONFIRM_TITLE": "選択した学習データをこの学習先フォルダから削除します",
     "DELETE_CONFIRM_MESSAGE": "削除した学習データはチャットの回答に使用されなくなります",
+    "FEEDBACK_LEARNING_RETRY_DELETE_REFLECTION": "削除結果の反映を再試行",
     "EDIT_DATA_TITLE": "学習データの設定を編集",
     "EDIT_DATA_UPLOAD_FILE_LABEL": "アップロードファイル",
     "EDIT_DATA_UPLOAD_FILE_SUPPORT": "アップロード済みのファイルです。差し替える場合は新しいファイルを選択してください。",

@@ -93,6 +93,11 @@ const FILE_PATH = mockPath(API_PATHS.INDEXES.FILE(':id', ':fileId'));
 const SYNC_PATH = mockPath(API_PATHS.INDEXES.SYNC(':id'));
 const LOCAL_FILES_PATH = `${MOCK_LOCAL_SERVER_URL}/${API_PATHS.LOCAL_SERVER.FILES(':id')}`;
 const LOCAL_FILE_PATH = `${MOCK_LOCAL_SERVER_URL}/${API_PATHS.LOCAL_SERVER.FILE(':id', ':fileId')}`;
+const LOCAL_FILE_DELETION_PATH = `${MOCK_LOCAL_SERVER_URL}/${API_PATHS.LOCAL_SERVER.FILE_DELETION(':id', ':fileId')}`;
+const LOCAL_DELETION_STATUS_PATH = `${MOCK_LOCAL_SERVER_URL}/${API_PATHS.LOCAL_SERVER.FILE_DELETION_STATUS(':id', ':fileId')}`;
+const DELETION_REFLECTION_PATH = mockPath(
+  API_PATHS.ADMIN.FEEDBACK_LEARNING_FILES.LOCAL(':id', ':fileId'),
+);
 const LOCAL_SYNC_PATH = `${MOCK_LOCAL_SERVER_URL}/${API_PATHS.LOCAL_SERVER.SYNC(':id')}`;
 const ENDPOINTS_PATH = mockPath(API_PATHS.ADMIN.TENANTS.ENDPOINTS_BY_TYPE(':type'));
 const GROUPS_PATH = mockPath(API_PATHS.ADMIN.GROUPS.LIST);
@@ -107,6 +112,7 @@ interface RequestLog {
   synced: string[];
   /** ローカル用サーバー（接続先）へ届いたファイルの操作 */
   localRequests: { method: string; path: string; authKey: string | null }[];
+  reflectedDeletions: string[];
   /** クラウドの API へ届いたファイルの操作 */
   cloudFileRequests: string[];
   /** ローカル用サーバーへ届いたファイルの更新で送られた分割長（送られなければ null） */
@@ -139,6 +145,7 @@ function mockApis(options: MockOptions = {}): RequestLog {
     deletedFolders: [],
     synced: [],
     localRequests: [],
+    reflectedDeletions: [],
     cloudFileRequests: [],
     localSplitLengths: [],
   };
@@ -167,6 +174,18 @@ function mockApis(options: MockOptions = {}): RequestLog {
     }),
     http.delete(LOCAL_FILE_PATH, ({ request }) => {
       recordLocal(log, request);
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.delete(LOCAL_FILE_DELETION_PATH, ({ request }) => {
+      recordLocal(log, request);
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.get(LOCAL_DELETION_STATUS_PATH, ({ request }) => {
+      recordLocal(log, request);
+      return HttpResponse.json(true);
+    }),
+    http.delete(DELETION_REFLECTION_PATH, ({ params }) => {
+      log.reflectedDeletions.push(String(params.fileId));
       return new HttpResponse(null, { status: 204 });
     }),
     http.post(LOCAL_SYNC_PATH, ({ params }) => {
@@ -734,11 +753,72 @@ describe('TrainingDataDetailPage', () => {
       await waitFor(() =>
         expect(log.localRequests).toContainEqual({
           method: 'DELETE',
-          path: `/api/admin/indexes/${INDEX_ID}/files/f2`,
+          path: `/api/admin/indexes/${INDEX_ID}/files/f2/deletion`,
           authKey: 'mock-local-key',
         }),
       );
       expect(log.cloudFileRequests).toEqual([]);
+      // ローカルで削除したら、クラウドの一覧へ削除を記録する（NAW-1415）
+      await waitFor(() => expect(log.reflectedDeletions).toEqual(['f2']));
+      expect(screen.queryByTestId('training-data-retry-deletion-reflection')).not.toBeInTheDocument();
+    });
+
+    test('一覧への反映に失敗すると再試行ボタンが出て、押すと反映だけを再試行すること', async () => {
+      /** ローカルで削除済みで一覧への記録だけ失敗したら、ボタンで削除を送り直さずに記録し直す（NAW-1415） */
+      const log = mockApis({ index: FIXTURE_LOCAL_INDEX });
+      server.use(
+        http.delete(DELETION_REFLECTION_PATH, () => HttpResponse.json({}, { status: 500 }), {
+          once: true,
+        }),
+      );
+      await renderPage();
+      const user = userEvent.setup({ applyAccept: false });
+
+      await openFileMenu(user, 1);
+      await user.click(await screen.findByTestId('training-data-file-menu-delete'));
+      await user.click(await screen.findByTestId('training-data-delete-confirm'));
+
+      const retry = await screen.findByTestId('training-data-retry-deletion-reflection');
+      expect(retry).toHaveTextContent('LEARNING_DATA.FEEDBACK_LEARNING_RETRY_DELETE_REFLECTION');
+      await waitFor(() => expect(retry).toBeEnabled());
+      log.localRequests.length = 0;
+
+      await user.click(retry);
+
+      await waitFor(() => expect(log.reflectedDeletions).toEqual(['f2']));
+      await waitFor(() =>
+        expect(
+          screen.queryByTestId('training-data-retry-deletion-reflection'),
+        ).not.toBeInTheDocument(),
+      );
+      expect(log.localRequests.filter((r) => r.method === 'DELETE')).toEqual([]);
+    });
+
+    test('削除の結果が分からないファイルは、再試行で削除結果を照会してから反映すること', async () => {
+      /** 削除の応答が失敗した記録は、再試行で deletion-status を照会し、削除済みなら一覧へ反映する */
+      const log = mockApis({ index: FIXTURE_LOCAL_INDEX });
+      server.use(
+        http.delete(LOCAL_FILE_DELETION_PATH, () => HttpResponse.json({}, { status: 500 }), {
+          once: true,
+        }),
+      );
+      await renderPage();
+      const user = userEvent.setup({ applyAccept: false });
+
+      await openFileMenu(user, 1);
+      await user.click(await screen.findByTestId('training-data-file-menu-delete'));
+      await user.click(await screen.findByTestId('training-data-delete-confirm'));
+
+      const retry = await screen.findByTestId('training-data-retry-deletion-reflection');
+      await waitFor(() => expect(retry).toBeEnabled());
+      await user.click(retry);
+
+      await waitFor(() => expect(log.reflectedDeletions).toEqual(['f2']));
+      expect(log.localRequests).toContainEqual({
+        method: 'GET',
+        path: `/api/admin/indexes/${INDEX_ID}/files/f2/deletion-status`,
+        authKey: 'mock-local-key',
+      });
     });
 
     test('更新者名は、表示しているファイルのログイン ID だけでユーザーを引いて出すこと', async () => {

@@ -672,6 +672,7 @@
     "DELETE_FOLDER_CONFIRM_TITLE": "Delete selected learning folder",
     "DELETE_DATA_CONFIRM_TITLE": "Delete selected learning data from this folder",
     "DELETE_CONFIRM_MESSAGE": "Deleted training data will no longer be used in chat responses.",
+    "FEEDBACK_LEARNING_RETRY_DELETE_REFLECTION": "Retry updating the list after deletion",
     "BULK_SYNC": "Bulk Sync",
     "DISPLAY_FILTER": "Display Filter",
     "DELETE": "Delete",

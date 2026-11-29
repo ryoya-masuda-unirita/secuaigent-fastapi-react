@@ -167,6 +167,8 @@ export async function updateLocalFile(
 /**
  * 移植元 `LocalTrainingApiService.deleteFiles`。1 件ずつの削除を同時に送る。
  * ローカル用サーバーは物理削除で消す（論理削除の `false` を送ると、消したはずのファイルが残る）。
+ * 削除の途中経過はブラウザーに残し、結果が分からなかったものは次の削除・再試行で削除結果を照会してから、
+ * クラウドの一覧へ削除を記録する（NAW-1415）。
  *
  * 全件の結果が出そろってから返す。1 件が先に失敗しても、残りの削除の完了を待たずに返すと、
  * 呼び出し側が一覧を読み直した時点で、まだ削除中のファイルが残って見えるため。失敗があれば最初の失敗を投げる。
@@ -175,13 +177,24 @@ export async function deleteLocalFiles(
   folder: TrainingDataApiItem,
   fileIds: string[],
 ): Promise<void> {
+  const scope = currentScope();
   const server = await resolveLocalServer(folder);
+  assertScope(scope);
   const results = await Promise.allSettled(
     fileIds.map((fileId) =>
-      apiClient.delete(server.url(API_PATHS.LOCAL_SERVER.FILE(folder.id, fileId)), {
-        ...server.options,
-        body: { deletionServiceName: folder.delete, physicalDelete: true },
-      }),
+      deleteAndRecord(
+        folder,
+        fileId,
+        scope,
+        server,
+        async () => {
+          await apiClient.delete(server.url(API_PATHS.LOCAL_SERVER.FILE_DELETION(folder.id, fileId)), {
+            ...server.options,
+            body: { deletionServiceName: folder.delete, physicalDelete: true },
+          });
+        },
+        'file',
+      ),
     ),
   );
   const firstFailure = results.find((result) => result.status === 'rejected');
@@ -448,6 +461,19 @@ export async function deleteFeedbackLearningFile(
     'feedback-learning',
     target,
   );
+}
+
+/**
+ * 移植元 `LocalTrainingApiService.pendingDeletionIds`。
+ * 削除を送ったが、クラウドの一覧への記録が済んでいないファイルの ID（ログイン中のテナント・ユーザーの分だけ）
+ */
+export function listPendingDeletionIds(folder: TrainingDataApiItem): string[] {
+  const userId = useAuthStore.getState().user?.id;
+  if (!userId) return [];
+  const prefix = deletionReflectionKey({ tenantId: resolveTenantId(), userId }, folder, '');
+  return Object.keys(localStorage)
+    .filter((key) => key.startsWith(prefix))
+    .map((key) => decodeURIComponent(key.slice(prefix.length)));
 }
 
 /**
