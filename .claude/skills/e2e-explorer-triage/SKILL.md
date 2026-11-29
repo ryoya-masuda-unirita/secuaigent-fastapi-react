@@ -27,7 +27,7 @@ description: Use when the user asks to triage (仕分け) a report produced by e
    - **frontend のコード**（`client/src/`）: その画面のコンポーネント・呼んでいる API・エラー処理
    - **backend のコード**（`server/app/`）: 該当する API の router・service・schema。500 なら例外の出どころ、4xx なら返す条件
    - **移植元**（`~/Documents/unirita-develop-pj/secuaigent-ref/`。読むだけ。`git checkout` / `git pull` はしない）: 同じ画面・API が移植元でどう振る舞うか。移植元と同じ振る舞いなら「仕様どおり」の根拠になる
-   - 必要なら backend の単体テストで再現を試す（`cd server && uv run pytest ...`）。専用環境を起動して確かめる場合は `e2e-explorer/README.md` の手順で行い、既存のローカル環境（`naw-fastapi-*`）には触れない
+   - 必要なら backend の単体テストで再現を試す（`cd server && uv run pytest ...`）。専用環境を起動して確かめる場合は `e2e-explorer/README.md` の手順で行い、既存のローカル環境（`secuaigent-*`）には触れない
 4. 次のどれかに判定する
 
    | 判定 | 意味 | 文案 |

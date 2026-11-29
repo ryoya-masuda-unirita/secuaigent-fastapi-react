@@ -14,7 +14,7 @@ import { COMPOSE_PROJECT_NAME, FRONTEND_PORT, MODULE_ROOT, REPO_ROOT } from './e
  * 項目書の 20〜22 は、Waha! のジョブ（Windows のファイルを入出力にする）を人が実行する項目。ここでは同じジョブを、エミュレーターの
  * servicerun API（`startsession` → `upload` → `execute` → `result` → `download`）で実行する。
  * - エミュレーター: ホストの子プロセス（`uv run uvicorn`）。ファイルの入出力はこのテスト専用の一時ディレクトリ
- * - ベクトル DB: `onprem/vector-db` のイメージ（pgvector + PGroonga + Apache AGE）の専用コンテナ。`E2E_SPEC_PROJECT` ごとに名前・ポートが分かれる
+ * - ベクトル DB: `onprem/secuaigent-onprem-db` のイメージ（pgvector + PGroonga + Apache AGE）の専用コンテナ。`E2E_SPEC_PROJECT` ごとに名前・ポートが分かれる
  * - Azure OpenAI: 実際の Azure には接続しない。同じ API の形で応える、このテスト専用の小さな HTTP サーバー
  */
 
@@ -23,12 +23,12 @@ export class WahaEnvError extends Error {}
 const WAHA_API_BASE = '/WahaServer/servicerun/api';
 const AUTH_KEY = 'spec-waha-authkey';
 const EMULATOR_DIR = path.join(REPO_ROOT, 'waha-emulator');
-const VECTOR_DB_INIT_DIR = path.join(REPO_ROOT, 'onprem', 'vector-db', 'init');
-const VECTOR_DB_DOCKERFILE_DIR = path.join(REPO_ROOT, 'onprem', 'vector-db');
-const VECTOR_DB_IMAGE = `${COMPOSE_PROJECT_NAME}-onprem-vector-db`;
-const VECTOR_DB_USER = 'onprem_vector';
-const VECTOR_DB_PASSWORD = 'onprem_vector_password';
-const VECTOR_DB_NAME = 'onprem_vector';
+const VECTOR_DB_INIT_DIR = path.join(REPO_ROOT, 'onprem', 'secuaigent-onprem-db', 'init');
+const VECTOR_DB_DOCKERFILE_DIR = path.join(REPO_ROOT, 'onprem', 'secuaigent-onprem-db');
+const VECTOR_DB_IMAGE = `${COMPOSE_PROJECT_NAME}-secuaigent-onprem-db`;
+const VECTOR_DB_USER = 'secuaigent_onprem';
+const VECTOR_DB_PASSWORD = 'secuaigent_onprem_password';
+const VECTOR_DB_NAME = 'secuaigent_onprem';
 export const VECTOR_TABLE = 'docs';
 const READY_TIMEOUT_MS = 120_000;
 const IMAGE_BUILD_TIMEOUT_MS = 900_000;
@@ -340,7 +340,7 @@ function imageExists(): boolean {
 }
 
 /**
- * ベクトル DB の専用コンテナ（pgvector + PGroonga + Apache AGE）を起動する。イメージがなければ `onprem/vector-db` からビルドする（初回は数分）。
+ * ベクトル DB の専用コンテナ（pgvector + PGroonga + Apache AGE）を起動する。イメージがなければ `onprem/secuaigent-onprem-db` からビルドする（初回は数分）。
  *
  * @param name コンテナ名の末尾（カテゴリごとに分ける）
  * @param port ホストに公開するポート

@@ -38,6 +38,7 @@ curl -s "$BASE/endsession?sessionid=$SID"                                   # �
 
 - `execute` のサービス ID（`any-service`）は、ワークフローに登録がなければ既定のワークフロー（`echo`）で動く
 - uvicorn のアクセスログは出さない（`startsession` のクエリの authkey がログに残るため）。止めるときは Ctrl+C
+- onprem の DB（`secuaigent-onprem-db`、ホストから `127.0.0.1:15432`）に学習・検索するときは、onprem の compose と同じく `VECTOR_DB_SCHEMA=vector` を付けて起動する。付けないと移植元どおり `public` のテーブルを使い、compose のエミュレーターが学習した `vector` のテーブルが見えない
 
 ## やりたいこと別の手順
 
@@ -356,8 +357,8 @@ curl -X POST http://127.0.0.1:8091/admin/workflows -H 'content-type: application
     "learn-svc": {
       "adapter": "embedding", "operation": "learn", "defaultSplitLength": 1000,
       "properties": {"VENDOR": "Echo", "URL": "http://echo.invalid", "API_KEY": "echo", "MODEL_NAME": "echo",
-        "TENANT_ID": "tenant-a", "VDB_VENDOR": "PostgreSQL(PGVector)", "VDB_URL": "vector-db:5432",
-        "VDB_USER_NAME": "onprem_vector", "VDB_PASSWORD": "onprem_vector_password", "VDB_DATABASE_NAME": "onprem_vector",
+        "TENANT_ID": "tenant-a", "VDB_VENDOR": "PostgreSQL(PGVector)", "VDB_URL": "secuaigent-onprem-db:5432",
+        "VDB_USER_NAME": "secuaigent_onprem", "VDB_PASSWORD": "secuaigent_onprem_password", "VDB_DATABASE_NAME": "secuaigent_onprem",
         "VDB_TABLE_NAME": "docs"}
     }
   }

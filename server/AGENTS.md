@@ -154,7 +154,7 @@ alembic upgrade head
 
 接続情報:
 
-- コンテナ名: `naw-fastapi-postgres`
+- コンテナ名: `secuaigent-postgres`
 - ホスト: `localhost`
 - ポート: `5433`
 - DB 名: `postgres`
@@ -166,7 +166,7 @@ alembic upgrade head
 動作確認に必要なデータは `server/seed.sql` に定義してDBに格納する。既存データを使い回さず、そのIssue対応で新たに必要になったデータはIssue対応の中で `seed.sql` に追記する。
 
 ```bash
-docker exec -i naw-fastapi-postgres psql -U root -d postgres < server/seed.sql
+docker exec -i secuaigent-postgres psql -U root -d postgres < server/seed.sql
 ```
 
 - `ON CONFLICT DO NOTHING` 等で冪等に書く

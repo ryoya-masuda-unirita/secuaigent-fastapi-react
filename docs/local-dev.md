@@ -25,7 +25,7 @@ cp .env.example .env   # 未作成の場合
 alembic upgrade head
 
 # 3. シードデータ投入
-docker exec -i naw-fastapi-postgres psql -U root -d postgres < seed.sql
+docker exec -i secuaigent-postgres psql -U root -d postgres < seed.sql
 
 # 4. frontend の依存関係
 cd ../client

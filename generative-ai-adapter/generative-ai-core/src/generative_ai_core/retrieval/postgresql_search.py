@@ -1,7 +1,7 @@
 """PostgreSQL（pgvector）のベクトル検索の SQL（移植元 CorePostgreSqlRetrievalProvider の
 `CorePostgreSqlSearchClient`・`JdbcCorePostgreSqlSearchClient`）。
 
-`public.<テーブル>` の `embedding <=> クエリのベクトル` の近い順に上位を返す。Graph 検索
+`<スキーマ（既定 public）>.<テーブル>` の `embedding <=> クエリのベクトル` の近い順に上位を返す。Graph 検索
 （`current_only`）のときは `graphrag_s02` の現行の文書・チャンクと結び付け、グラフ根拠の
 パスも引く。
 """
@@ -18,13 +18,14 @@ from generative_ai_core.vector.target import (
     CoreVectorDbTarget,
     connect,
     safe_identifier,
+    vector_schema,
 )
 
 DEFAULT_TENANT_ID = "tenant-default"
 TENANT_ID_ATTRIBUTE = "s04.tenantId"
 FILEPATH_COLUMN_SQL = (
     "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
-    "WHERE table_schema = 'public' AND table_name = %s AND column_name = 'filepath')"
+    "WHERE table_schema = %s AND table_name = %s AND column_name = 'filepath')"
 )
 _GRAPH_JOIN = (
     " JOIN LATERAL (SELECT c.chunk_id, graph_evidence.path_text graph_path_text "
@@ -237,8 +238,11 @@ class PsycopgPostgreSqlSearchClient:
             検索結果（順位は 1 から）。
         """
         table_name = safe_identifier(target.required_table_name())
+        schema = vector_schema()
         with self._connect(target) as connection:
-            exists = connection.execute(FILEPATH_COLUMN_SQL, (table_name,)).fetchone()
+            exists = connection.execute(
+                FILEPATH_COLUMN_SQL, (schema, table_name)
+            ).fetchone()
             filepath = (
                 "v.filepath" if exists and exists[0] else "NULL::text AS filepath"
             )
@@ -249,7 +253,7 @@ class PsycopgPostgreSqlSearchClient:
             )
             sql = (
                 f"SELECT v.id, v.content, v.fileid, {filepath}{graph} "
-                f"FROM public.{table_name} v"
+                f"FROM {schema}.{table_name} v"
                 + (_GRAPH_JOIN if current_only else "")
                 + " ORDER BY v.embedding <=> %s::vector LIMIT %s"
             )

@@ -1,6 +1,6 @@
 """PGroonga の全文検索（移植元 JdbcPgroongaSearchGateway）。
 
-PostgreSQL の `public.<テーブル>.content` を `&@~` で検索し、準備状況（拡張・インデックス・
+PostgreSQL の `<スキーマ（既定 public）>.<テーブル>.content` を `&@~` で検索し、準備状況（拡張・インデックス・
 実行計画でのインデックス使用）を確かめる。DB への問い合わせは `PgroongaJdbcOperations`
 に分け、テストでは差し替えられる。
 """
@@ -23,11 +23,11 @@ from generative_ai_core.vector.target import (
     connect,
     pgroonga_content_index_name,
     safe_identifier,
+    vector_schema,
 )
 
 logger = logging.getLogger(__name__)
 
-SCHEMA = "public"
 READINESS_QUERY = "readiness"
 EXTENSION_SQL = "select exists (select 1 from pg_extension where extname = 'pgroonga')"
 REQUIRED_INDEX_SQL = """
@@ -38,7 +38,7 @@ select exists (
   join pg_am am on am.oid = idx.relam
   join pg_class tbl on tbl.oid = i.indrelid
   join pg_namespace ns on ns.oid = tbl.relnamespace
-  where ns.nspname = 'public'
+  where ns.nspname = %s
     and tbl.relname = %s
     and am.amname = 'pgroonga'
     and idx.relname = %s
@@ -61,7 +61,7 @@ def search_sql(table_name: str) -> str:
     """
     return (
         "select id, content, pgroonga_score(tableoid, ctid) pgroonga_score from "
-        f"{SCHEMA}.{table_name} where content &@~ %s "
+        f"{vector_schema()}.{table_name} where content &@~ %s "
         "order by pgroonga_score desc, id asc limit %s"
     )
 
@@ -80,7 +80,7 @@ def index_usage_sql(table_name: str) -> str:
         SQL。
     """
     return (
-        f"explain (format text, costs off) select id from {SCHEMA}.{table_name} "
+        f"explain (format text, costs off) select id from {vector_schema()}.{table_name} "
         "where content &@~ %s order by pgroonga_score(tableoid, ctid) desc, id asc "
         "limit 1"
     )
@@ -215,7 +215,7 @@ class PsycopgPgroongaOperations:
             if not (extension and extension[0]):
                 return ReadinessSignals(False, False, False)
             index = connection.execute(
-                REQUIRED_INDEX_SQL, (table_name, index_name)
+                REQUIRED_INDEX_SQL, (vector_schema(), table_name, index_name)
             ).fetchone()
             if not (index and index[0]):
                 return ReadinessSignals(True, False, False)

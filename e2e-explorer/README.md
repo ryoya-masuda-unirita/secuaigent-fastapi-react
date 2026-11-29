@@ -138,7 +138,7 @@ npm run env:down                                          # 破棄（データ�
 | `frontend` | 今の `client/` を Vite の開発サーバーで動かす | `127.0.0.1:55173` |
 
 - frontend を開発サーバーで動かすのは、React の開発時の警告もコンソールのエラーとして拾うためです
-- compose のプロジェクト名は `naw-e2e-explorer` です。ルートの `docker-compose.yml`（`naw-fastapi-postgres` など）とは名前・ポート・データが別で、**既存のローカル環境には触れません**
+- compose のプロジェクト名は `naw-e2e-explorer` です。ルートの `docker-compose.yml`（`secuaigent-postgres` など）とは名前・ポート・データが別で、**既存のローカル環境には触れません**
 - ユーザー一括登録の SQS リスナーは止めています（LocalStack が要るため）
 - **安全策**: 対象の URL がローカル（`localhost`・`127.0.0.1`・`::1`）以外なら、`--allow-non-local-target` を付けない限り巡回を始めません。dev・本番の環境には向けないでください
 

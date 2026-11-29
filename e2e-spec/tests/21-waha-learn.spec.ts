@@ -9,7 +9,7 @@ import { startVectorDb, startWaha, vectorDbProperties, VECTOR_TABLE, WAHA_PORTS,
  * servicerun API で実行し、出力ファイル（outputfile）と、実際のベクトル DB（pgvector。専用コンテナ）の行を確かめる。
  *
  * 移植元・実環境との違い:
- * - 埋め込みは Echo（キー不要の確認用）。実際の埋め込みモデル・Azure には接続しない。ベクトル DB は `onprem/vector-db`（pgvector + PGroonga + AGE）
+ * - 埋め込みは Echo（キー不要の確認用）。実際の埋め込みモデル・Azure には接続しない。ベクトル DB は `onprem/secuaigent-onprem-db`（pgvector + PGroonga + AGE）
  * - 項目書の `reject` フォルダの json・tsv（Waha! 本体が出す）は、エミュレーターにない。異常終了は result の `FAILURE: 理由` で確かめる
  * - 項目書の out.tsv は outputfile（行は `"ファイル ID"<TAB>"パート ID"`）。ベクトルの行は `public.docs`（項目書の `embeddinggraph_vectors4` 相当）
  * - GraphRAG のテーブル（embedding_graph・graphrag_s02.documents）への書き込みは、LLM でエンティティを抽出するため確かめられない（Echo では不可）

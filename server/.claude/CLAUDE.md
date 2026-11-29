@@ -323,7 +323,7 @@ docker compose up -d --build                      # マイグレーション・�
 `docker compose up -d`（サービスの指定なし）は、backend（8001）と画面（5173）も起動するため、ホストで backend を 8001 で動かすときは、上の DB だけの起動にする。
 
 ```
-コンテナ名: naw-fastapi-postgres
+コンテナ名: secuaigent-postgres
 ホスト:     localhost
 ポート:     5433
 DB名:       postgres
@@ -343,7 +343,7 @@ alembic upgrade head
 動作確認（ブラウザ操作・API直叩き）に必要なデータは `server/seed.sql` に定義してDBに格納する。既存データを使い回すのではなく、そのチケット・Issue対応で新たに必要になったデータ（新しいロールのユーザー、複数人操作の検証用ユーザー等）は該当Issue対応の中で `seed.sql` に追記すること。
 
 ```bash
-docker exec -i naw-fastapi-postgres psql -U root -d postgres < server/seed.sql
+docker exec -i secuaigent-postgres psql -U root -d postgres < server/seed.sql
 ```
 
 - 既存データを壊さないよう `ON CONFLICT DO NOTHING` 等で冪等に書く
