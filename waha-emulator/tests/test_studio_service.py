@@ -55,7 +55,7 @@ class _Fixed:
 
 
 def _factory(definition: Definition, plan: Plan) -> Workflow:
-    """テスト用に、定義から、版 1 は GraphWorkflow、版 2 は FlowWorkflow を作る。
+    """テスト用に、定義から、版 1 は GraphWorkflow、版 3 は FlowWorkflow を作る。
 
     Parameters
     ----------
@@ -338,6 +338,7 @@ def test_service_load_skips_invalid_and_duplicates(
     with caplog.at_level(logging.WARNING):
         service.load()
 
+    # 直せば読めるもの（不正・重なり）は、一覧に出さない（版 2 だけを「開けない」と出す）
     assert [w["id"] for w in service.list_workflows()] == ["a-ok"]
     assert "b-broken" in caplog.text
     assert "c-mismatch" in caplog.text
@@ -438,7 +439,7 @@ def test_service_warns_when_saved_workflow_shadows_config(
 
 
 def test_service_create_registers_flow_workflow(tmp_path: Path) -> None:
-    """版 2（自由なつなぎ方）を作成すると、サービス ID で FlowWorkflow が選ばれ、一覧に出ること"""
+    """版 3（線に沿って値が流れる）を作成すると、サービス ID で FlowWorkflow が選ばれ、一覧に出ること"""
     service, registry = _service(tmp_path)
 
     service.create(flow_data("polish", service_ids=["polish-svc"]))
@@ -449,8 +450,8 @@ def test_service_create_registers_flow_workflow(tmp_path: Path) -> None:
     ]
 
 
-def test_service_runs_version1_and_version2_side_by_side(tmp_path: Path) -> None:
-    """版 1 と版 2 が、同じ保存先・同じレジストリで共存し、それぞれの実行経路が選ばれること"""
+def test_service_runs_version1_and_version3_side_by_side(tmp_path: Path) -> None:
+    """版 1 と版 3 が、同じ保存先・同じレジストリで共存し、それぞれの実行経路が選ばれること"""
     service, registry = _service(tmp_path)
 
     service.create(graph_data("chain", service_ids=["chain-svc"]))
@@ -462,7 +463,7 @@ def test_service_runs_version1_and_version2_side_by_side(tmp_path: Path) -> None
 
 
 def test_service_rejects_duplicate_service_id_across_versions(tmp_path: Path) -> None:
-    """版 1 と版 2 の間でも、同じサービス ID は競合になること"""
+    """版 1 と版 3 の間でも、同じサービス ID は競合になること"""
     service, _ = _service(tmp_path)
     service.create(graph_data("chain", service_ids=["svc"]))
 
@@ -471,17 +472,57 @@ def test_service_rejects_duplicate_service_id_across_versions(tmp_path: Path) ->
 
 
 def test_service_rejects_unsupported_version(tmp_path: Path) -> None:
-    """版 1・2 以外の version は、未対応として弾くこと"""
+    """版 1・3 以外の version は、未対応として弾くこと"""
     service, _ = _service(tmp_path)
     data = flow_data("polish")
-    data["version"] = 3
+    data["version"] = 4
 
     with pytest.raises(GraphError, match="version"):
         service.create(data)
 
 
+def test_service_rejects_retired_version_2(tmp_path: Path) -> None:
+    """版 2 は、作り直すよう案内して弾くこと"""
+    service, _ = _service(tmp_path)
+    data = flow_data("polish")
+    data["version"] = 2
+
+    with pytest.raises(GraphError, match="版 2"):
+        service.create(data)
+
+
+def test_service_lists_saved_version_2_as_unsupported_and_can_delete_it(
+    tmp_path: Path,
+) -> None:
+    """保存済みの版 2 は、起動時に読み込まず、理由つきで一覧に出し、削除だけできること"""
+    store = GraphStore(tmp_path)
+    old = flow_data("my-flow")
+    old["version"] = 2
+    store.write("my-flow", old)
+    service, _ = _service(tmp_path)
+    service.load()
+
+    listed = service.list_workflows()
+    assert listed == [
+        {
+            "id": "my-flow",
+            "name": "推敲 my-flow",
+            "serviceIds": [],
+            "unsupported": listed[0]["unsupported"],
+        }
+    ]
+    assert "版 2" in listed[0]["unsupported"]
+    with pytest.raises(StudioNotFoundError):
+        service.get("my-flow")
+
+    service.delete("my-flow")
+
+    assert service.list_workflows() == []
+    assert not store.exists("my-flow")
+
+
 def test_service_masks_flow_secrets_in_config_properties(tmp_path: Path) -> None:
-    """版 2 の config.properties の API キーも、取得で伏せられ、伏せた値のまま更新しても保存済みの値が残ること"""
+    """版 3 の config.properties の API キーも、取得で伏せられ、伏せた値のまま更新しても保存済みの値が残ること"""
     service, _ = _service(tmp_path)
     properties = {
         "VENDOR": "Echo",
@@ -505,7 +546,7 @@ def test_service_masks_flow_secrets_in_config_properties(tmp_path: Path) -> None
 
 
 def test_service_create_flow_rejects_masked_value(tmp_path: Path) -> None:
-    """版 2 でも、取得の応答（伏せた値）をそのまま作成に送ると、保存せずに弾くこと"""
+    """版 3 でも、取得の応答（伏せた値）をそのまま作成に送ると、保存せずに弾くこと"""
     service, _ = _service(tmp_path)
     service.create(flow_data("polish"))
     copied = service.get("polish")
@@ -519,7 +560,7 @@ def test_service_create_flow_rejects_masked_value(tmp_path: Path) -> None:
 
 
 def test_service_load_registers_saved_flow_workflows(tmp_path: Path) -> None:
-    """起動時の読み込みで、保存済みの版 2 も呼べるようになること"""
+    """起動時の読み込みで、保存済みの版 3 も呼べるようになること"""
     first, _ = _service(tmp_path)
     first.create(flow_data("polish", service_ids=["polish-svc"]))
 
@@ -532,7 +573,7 @@ def test_service_load_registers_saved_flow_workflows(tmp_path: Path) -> None:
 def test_service_masks_retrieval_node_password_in_config_properties(
     tmp_path: Path,
 ) -> None:
-    """版 2 の検索ノードの VDB のパスワードも、取得で伏せられ、伏せた値のまま更新しても保存済みの値が残ること"""
+    """版 3 の検索ノードの VDB のパスワードも、取得で伏せられ、伏せた値のまま更新しても保存済みの値が残ること"""
     service, _ = _service(tmp_path)
     created = service.create(rag_check_flow_data())
     ret = next(n for n in created["nodes"] if n["id"] == "ret")

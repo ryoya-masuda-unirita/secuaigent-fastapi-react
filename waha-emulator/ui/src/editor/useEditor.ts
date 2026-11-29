@@ -25,11 +25,13 @@ import {
   canConnect,
   convertLegacy,
   fromFlow,
+  hasPlainAnswerNode,
   isDirty,
   newGraph,
   normalize,
   toFlow,
   type FlowNode,
+  type TemplateId,
 } from './model';
 
 export type Message = { kind: 'success' | 'error' | 'info'; text: string };
@@ -38,25 +40,15 @@ export type Busy = 'idle' | 'validating' | 'saving';
 const SAVED_TEXT = '保存しました';
 const VALID_TEXT = '検証しました。問題ありません';
 const LEGACY_TEXT =
-  'このワークフローは、版 1（鎖）の形式です。この画面は、版 2 に変換して開きました。保存すると、版 2 になります';
+  'このワークフローは、版 1（鎖）の形式です。この画面は、版 3（線を引けば値が流れる形）に変換して開きました。保存すると、版 3 になります';
+const LEGACY_PLAIN_ANSWER_TEXT =
+  '。注意: このワークフローは回答の本文だけ（出力モード 2）を返していましたが、版 3 で保存すると、回答の JSON（answer など）を返すようになります';
 const UNSUPPORTED_VERSION_TEXT = (version: unknown) =>
-  `対応していない形式（version: ${String(version)}）のワークフローです`;
+  `対応していない形式（version: ${String(version)}）のワークフローです。この画面では開けないため、新しく作り直してください`;
 
 function toMessage(error: unknown): Message {
   const text = error instanceof ApiError ? error.message : '予期しないエラーが起きました';
   return { kind: 'error', text };
-}
-
-/** 検索ノードが消えたとき、それを引用資料に使っていた生成AI の紐づけを外す（残すと保存が 400 になる）。 */
-function dropDanglingRetrievalLinks(nodes: FlowNode[]): FlowNode[] {
-  const ids = new Set(nodes.map((node) => node.id));
-  return nodes.map((node) => {
-    const link = node.data.config.retrieval;
-    if (node.data.nodeType === 'llm' && link && !ids.has(link)) {
-      return { ...node, data: { ...node.data, config: { ...node.data.config, retrieval: null } } };
-    }
-    return node;
-  });
 }
 
 /** ワークフローの一覧と、開いている定義の編集状態。サーバーとのやり取りもここに集める。 */
@@ -140,8 +132,12 @@ export function useEditor() {
           apply(loaded as GraphData, false);
           setMessage(null);
         } else if (loaded.version === LEGACY_VERSION) {
-          apply(convertLegacy(loaded as LegacyGraphData), false, true);
-          setMessage({ kind: 'info', text: LEGACY_TEXT });
+          const legacy = loaded as LegacyGraphData;
+          apply(convertLegacy(legacy), false, true);
+          setMessage({
+            kind: 'info',
+            text: LEGACY_TEXT + (hasPlainAnswerNode(legacy) ? LEGACY_PLAIN_ANSWER_TEXT : ''),
+          });
         } else {
           // 前に開いていたワークフローを、画面に残さない（別のものと取り違えて、編集・削除しないため）
           close();
@@ -155,8 +151,8 @@ export function useEditor() {
   );
 
   const createNew = useCallback(
-    (id: string, workflowName: string, ids: string[]) => {
-      apply(newGraph(id, workflowName, ids), true);
+    (id: string, workflowName: string, ids: string[], template: TemplateId = 'chat') => {
+      apply(newGraph(id, workflowName, ids, template), true);
       setMessage(null);
     },
     [apply],
@@ -208,7 +204,7 @@ export function useEditor() {
   }, [current, saved, isNew, selectedNode, apply, refreshList, begin, end]);
 
   const onNodesChange = useCallback<OnNodesChange<FlowNode>>(
-    (changes) => setNodes((previous) => dropDanglingRetrievalLinks(changes.applyTo(previous))),
+    (changes) => setNodes((previous) => changes.applyTo(previous)),
     [],
   );
   const onEdgesChange = useCallback<OnEdgesChange>(
@@ -229,7 +225,6 @@ export function useEditor() {
           {
             ...connection,
             id: `${connection.source}${handle ? `:${handle}` : ''}->${connection.target}`,
-            ...(handle ? { label: handle === 'true' ? 'はい' : 'いいえ' } : {}),
           },
           previous,
         ),

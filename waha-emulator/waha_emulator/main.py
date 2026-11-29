@@ -287,14 +287,14 @@ def _build_studio(
     """
 
     def workflow_factory(definition: Definition, plan: Plan) -> Workflow:
-        """定義から、ノードと線で組んだワークフロー（版 1 は鎖、版 2 は自由なつなぎ方）を作る。
+        """定義から、ノードと線で組んだワークフロー（版 1 は鎖、版 3 は線に沿って値が流れる形）を作る。
 
         Parameters
         ----------
         definition : Definition
-            ワークフローの定義（版 1 か版 2）。
+            ワークフローの定義（版 1 か版 3）。
         plan : Plan
-            アダプターを動かす定義（版 1 は 1 つ、版 2 は生成AI ノードごと）。
+            アダプターを動かす定義（版 1 は 1 つ、版 3 は生成AI・検索ノードごと）。
 
         Returns
         -------
@@ -308,7 +308,7 @@ def _build_studio(
         """
         if isinstance(definition, FlowDefinition):
             if not isinstance(plan, Mapping):
-                raise TypeError("版 2 の定義には、ノードごとの定義が要ります")
+                raise TypeError("版 3 の定義には、ノードごとの定義が要ります")
             return FlowWorkflow(
                 definition, plan, chat_runtime_factory, retrieval_runtime_factory
             )

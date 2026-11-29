@@ -84,7 +84,7 @@ def flow_data(
     service_ids: list[str] | None = None,
     properties: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """版 2 の、推敲のワークフロー（開始 → 下書き → 推敲 → 終了）の定義を作る。
+    """版 3 の、推敲のワークフロー（開始 → 下書き → 推敲 → 終了）の定義を作る。
 
     Parameters
     ----------
@@ -102,7 +102,7 @@ def flow_data(
     """
     connection = dict(properties or ECHO_PROPERTIES)
     return {
-        "version": 2,
+        "version": 3,
         "id": flow_id,
         "name": f"推敲 {flow_id}",
         "serviceIds": service_ids or [flow_id],
@@ -114,8 +114,7 @@ def flow_data(
                 "name": "下書き",
                 "position": {"x": 280, "y": 0},
                 "config": {
-                    "prompt": "{{question}} に回答してください",
-                    "outputType": 2,
+                    "instruction": "次の質問に回答してください",
                     "properties": dict(connection),
                 },
             },
@@ -125,7 +124,7 @@ def flow_data(
                 "name": "推敲",
                 "position": {"x": 560, "y": 0},
                 "config": {
-                    "prompt": "次の下書きの誤りを直してください:\n{{draft.text}}",
+                    "instruction": "次の下書きの誤りを直してください",
                     "properties": dict(connection),
                 },
             },
@@ -134,7 +133,6 @@ def flow_data(
                 "type": "end",
                 "name": "終了",
                 "position": {"x": 840, "y": 0},
-                "config": {"output": "{{polish.text}}"},
             },
         ],
         "edges": [
@@ -148,7 +146,7 @@ def flow_data(
 def rag_check_flow_data(
     flow_id: str = "rag-check", *, service_ids: list[str] | None = None
 ) -> dict[str, Any]:
-    """版 2 の、根拠チェック付きの RAG（検索 → 回答 → 判定 → 条件分岐 → 2 つの終了）の定義を作る。
+    """版 3 の、根拠チェック付きの RAG（検索 → 回答 → 判定 → 条件分岐 → 2 つの終了）の定義を作る。
 
     Parameters
     ----------
@@ -163,7 +161,7 @@ def rag_check_flow_data(
         保存の形（JSON の値）の定義。
     """
     return {
-        "version": 2,
+        "version": 3,
         "id": flow_id,
         "name": f"根拠チェック {flow_id}",
         "serviceIds": service_ids or [flow_id],
@@ -179,22 +177,17 @@ def rag_check_flow_data(
                 "id": "answer",
                 "type": "llm",
                 "name": "回答",
-                "config": {
-                    "prompt": "{{question}}",
-                    "retrieval": "ret",
-                    "properties": dict(ECHO_PROPERTIES),
-                },
+                "config": {"properties": dict(ECHO_PROPERTIES)},
             },
             {
                 "id": "judge",
                 "type": "llm",
                 "name": "判定",
                 "config": {
-                    "prompt": (
-                        "次の回答が、文書に書いてあれば OK、なければ NG とだけ答えてください。\n"
-                        "文書:\n{{ret.contexts_text}}\n回答:\n{{answer.text}}"
+                    "instruction": (
+                        "前のノードの回答が、資料に書いてあれば OK、"
+                        "なければ NG とだけ答えてください"
                     ),
-                    "outputType": 2,
                     "properties": dict(ECHO_PROPERTIES),
                 },
             },
@@ -202,23 +195,19 @@ def rag_check_flow_data(
                 "id": "check",
                 "type": "branch",
                 "name": "判定は OK か",
-                "config": {
-                    "variable": "judge.text",
-                    "operator": "contains",
-                    "value": "OK",
-                },
+                "config": {"operator": "contains", "value": "OK"},
             },
             {
                 "id": "end-ok",
                 "type": "end",
                 "name": "回答する",
-                "config": {"output": "{{answer.text}}"},
+                "config": {"source": "answer"},
             },
             {
                 "id": "end-ng",
                 "type": "end",
                 "name": "回答できない",
-                "config": {"output": "根拠となる文書が見つからず、お答えできません"},
+                "config": {"fixedText": "根拠となる文書が見つからず、お答えできません"},
             },
         ],
         "edges": [

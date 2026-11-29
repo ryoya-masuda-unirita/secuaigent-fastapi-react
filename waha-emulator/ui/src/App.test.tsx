@@ -93,17 +93,18 @@ describe('App', () => {
     expect(mocked.updateWorkflow).toHaveBeenCalledTimes(1);
   });
 
-  it('版 3 以降のワークフローは開かず、対応していない理由を出す', async () => {
-    mocked.getWorkflow.mockResolvedValue({ ...structuredClone(SAVED), version: 3 } as never);
+  it('版 2 のワークフローは開かず、対応していない理由と作り直しの案内を出す', async () => {
+    mocked.getWorkflow.mockResolvedValue({ ...structuredClone(SAVED), version: 2 } as never);
     render(<App />);
 
     await userEvent.click(await screen.findByRole('button', { name: /^社内QA\s*assistant-1/ }));
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('version: 3');
+    expect(await screen.findByRole('alert')).toHaveTextContent('version: 2');
+    expect(screen.getByRole('alert')).toHaveTextContent('作り直してください');
     expect(screen.queryByLabelText('名前')).not.toBeInTheDocument();
   });
 
-  it('版 1 のワークフローは、版 2 に変換して開き、未保存にする', async () => {
+  it('版 1 のワークフローは、版 3 に変換して開き、未保存にする', async () => {
     mocked.getWorkflow.mockResolvedValue({
       version: 1,
       id: 'wf-1',
@@ -123,7 +124,7 @@ describe('App', () => {
 
     await userEvent.click(await screen.findByRole('button', { name: /^社内QA\s*assistant-1/ }));
 
-    expect(await screen.findByText(/版 2 に変換して開きました/)).toBeInTheDocument();
+    expect(await screen.findByText(/版 3（線を引けば値が流れる形）に変換して開きました/)).toBeInTheDocument();
     expect(screen.getByText('● 未保存')).toBeInTheDocument();
   });
 
@@ -182,8 +183,43 @@ describe('App', () => {
 
     await screen.findByText('保存しました');
     expect(mocked.createWorkflow).toHaveBeenCalledWith(
-      expect.objectContaining({ id: 'wf-new', name: '新規', serviceIds: ['svc-new'] }),
+      expect.objectContaining({ id: 'wf-new', name: '新規', serviceIds: ['svc-new'], version: 3 }),
     );
+  });
+
+  it('新規作成で選んだひな形のノードで開く', async () => {
+    render(<App />);
+    await screen.findByText('別');
+    await userEvent.click(screen.getByRole('button', { name: '＋ 新規' }));
+    await userEvent.type(screen.getByLabelText('ID'), 'wf-rag');
+    await userEvent.type(screen.getAllByLabelText('名前')[0], 'RAG');
+    await userEvent.type(screen.getByLabelText('サービス ID'), 'svc-rag');
+    await userEvent.selectOptions(screen.getByLabelText('ひな形'), 'rag-check');
+    await userEvent.click(screen.getByRole('button', { name: '作成' }));
+    await userEvent.click(await screen.findByRole('button', { name: '保存' }));
+
+    await screen.findByText('保存しました');
+    const created = mocked.createWorkflow.mock.calls[0][0];
+    expect(created.nodes.map((n) => n.type)).toEqual([
+      'start',
+      'retrieval',
+      'llm',
+      'llm',
+      'branch',
+      'end',
+      'end',
+    ]);
+  });
+
+  it('開けない形式（unsupported）の項目は、開くボタンを出さず、理由を出す', async () => {
+    mocked.listWorkflows.mockResolvedValue([
+      { id: 'old', name: '古い', serviceIds: ['old'], unsupported: '版 2 の形式です' },
+    ]);
+    render(<App />);
+
+    expect(await screen.findByText(/開けません: 版 2 の形式です/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^古い\s*old/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '古いを削除' })).toBeInTheDocument();
   });
 
   it('未保存のまま別のワークフローを選ぶと確認し、断れば移動しない', async () => {

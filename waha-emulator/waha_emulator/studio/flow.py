@@ -1,8 +1,9 @@
-"""版 2（ノードと線で自由に組む）の保存形式の検証と、変数のテンプレート。
+"""版 3（線を引けば、前のノードの出力が次のノードに渡る）の保存形式の検証。
 
-版 1（鎖に固定。`graph.py`）と共存する。ノードは `start`・`llm`・`template`・`retrieval`・
-`branch`・`end`。ノードの出力は、`{{ノードID.text}}`（検索は `{{ノードID.contexts_text}}`）で、
-あとのノードのテンプレートに埋め込める。条件分岐は、「はい」「いいえ」の 2 つの出口を持つ。
+ノードは `start`・`llm`・`retrieval`・`branch`・`end`。利用者は `{{…}}` を書かない。
+各ノードは、線でつながった直前のノードの出力（文章。検索のあとは資料も）を入力にする。
+直前より前の出力を使いたいときだけ、`config.source` に上流の開始・生成AI ノードの ID を書く。
+条件分岐は、「はい」「いいえ」の 2 つの出口を持つ。版 1（鎖に固定。`graph.py`）と共存する。
 """
 
 import re
@@ -20,29 +21,23 @@ from waha_emulator.studio.validation import (
 )
 from waha_emulator.workflow_config import (
     NORMAL_CHAT_OUTPUT_TYPE,
-    PLAIN_ANSWER_OUTPUT_TYPE,
     WorkflowConfigError,
     WorkflowDefinition,
     expand_env,
     parse_definition,
 )
 
-FLOW_VERSION = 2
+FLOW_VERSION = 3
+# 版 2（利用者が {{…}} を書いて値を渡す形式）。#629 で読み込みをやめた
+RETIRED_FLOW_VERSION = 2
 NODE_START = "start"
 NODE_LLM = "llm"
-NODE_TEMPLATE = "template"
 NODE_RETRIEVAL = "retrieval"
 NODE_BRANCH = "branch"
 NODE_END = "end"
-NODE_TYPES = frozenset(
-    {NODE_START, NODE_LLM, NODE_TEMPLATE, NODE_RETRIEVAL, NODE_BRANCH, NODE_END}
-)
-# ノードが出す変数の名前（`ノードID.変数名` で、あとのノードから参照できる）
-OUTPUT_VARIABLES: Mapping[str, str] = {
-    NODE_LLM: "text",
-    NODE_TEMPLATE: "text",
-    NODE_RETRIEVAL: "contexts_text",
-}
+NODE_TYPES = frozenset({NODE_START, NODE_LLM, NODE_RETRIEVAL, NODE_BRANCH, NODE_END})
+# `config.source` に選べるノード（自分で文章を作るノード）
+SOURCE_TYPES = frozenset({NODE_START, NODE_LLM})
 MAX_NODES = 50
 MAX_TEXT_LENGTH = 20000
 HANDLE_TRUE = "true"
@@ -52,50 +47,37 @@ OPERATOR_CONTAINS = "contains"
 OPERATOR_EQUALS = "equals"
 OPERATOR_EMPTY = "empty"
 OPERATORS = frozenset({OPERATOR_CONTAINS, OPERATOR_EQUALS, OPERATOR_EMPTY})
-# 検索ノードの質問（検索語）の既定。利用者の質問をそのまま使う
-DEFAULT_RETRIEVAL_QUERY = "{{question}}"
 NODE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-# {{...}} の参照（中の空白は無視する）
-REFERENCE_PATTERN = re.compile(r"\{\{\s*([^{}\s]+)\s*\}\}")
-VARIABLE_QUESTION = "question"
-VARIABLE_HISTORY = "history"
-START_VARIABLES = frozenset({VARIABLE_QUESTION, VARIABLE_HISTORY})
-OUTPUT_VARIABLE = "text"
-OUTPUT_SUFFIX = f".{OUTPUT_VARIABLE}"
 RAG_OUTPUT_TYPE_VALUE = 1
 ROOT_KEYS = frozenset({"version", "id", "name", "serviceIds", "nodes", "edges"})
 NODE_KEYS = frozenset({"id", "type", "name", "position", "config"})
 EDGE_KEYS = frozenset({"source", "target"})
 EDGE_OPTIONAL_KEYS = frozenset({"sourceHandle"})
+LLM_FLAGS = ("includeQuestion", "includeHistory", "includeAttachment")
 CONFIG_KEYS: Mapping[str, frozenset[str]] = {
     NODE_START: frozenset(),
-    NODE_LLM: frozenset(
-        {"prompt", "properties", "outputType", "inheritContext", "retrieval"}
-    ),
-    NODE_TEMPLATE: frozenset({"text"}),
-    NODE_RETRIEVAL: frozenset({"query", "properties"}),
-    NODE_BRANCH: frozenset({"variable", "operator", "value"}),
-    NODE_END: frozenset({"output"}),
-}
-# ノードの設定のうち、{{...}} を埋め込めるテンプレートの項目名（必須のもの）
-TEMPLATE_FIELDS: Mapping[str, str] = {
-    NODE_LLM: "prompt",
-    NODE_TEMPLATE: "text",
-    NODE_END: "output",
+    NODE_LLM: frozenset({"instruction", "properties", "source", *LLM_FLAGS}),
+    NODE_RETRIEVAL: frozenset({"properties", "source"}),
+    NODE_BRANCH: frozenset({"operator", "value", "source"}),
+    NODE_END: frozenset({"source", "fixedText"}),
 }
 DEFAULT_NODE_POSITION = (0.0, 0.0)
+RETIRED_VERSION_MESSAGE = (
+    "版 2（{{…}} で値を渡す形式）は、読み込みをやめました。"
+    "画面で版 3 として作り直してください"
+)
 
 
 @dataclass(frozen=True)
 class FlowNode:
-    """版 2 のノード。
+    """版 3 のノード。
 
     Attributes
     ----------
     id : str
         ワークフローの中で一意なノード ID。
     type : str
-        ノードの種類（`start`・`llm`・`template`・`end`）。
+        ノードの種類（`start`・`llm`・`retrieval`・`branch`・`end`）。
     name : str
         画面に出す名前。省略すると ID。
     x : float
@@ -135,12 +117,12 @@ class FlowEdge:
 
 @dataclass(frozen=True)
 class FlowDefinition:
-    """版 2 のワークフロー。
+    """版 3 のワークフロー。
 
     Attributes
     ----------
     id : str
-        ワークフローの ID（保存先のファイル名）。
+        ワークフローの ID（保存先のキー）。
     name : str
         名前。
     service_ids : tuple[str, ...]
@@ -207,64 +189,6 @@ class FlowDefinition:
         )
 
 
-def render(template: str, variables: Mapping[str, str]) -> str:
-    """テンプレートの `{{変数}}` を、変数の値で置き換える。
-
-    閉じていない `{{` など、参照の形でない部分は、そのまま残す。
-
-    Parameters
-    ----------
-    template : str
-        テンプレート。
-    variables : Mapping[str, str]
-        変数名 → 値。
-
-    Returns
-    -------
-    str
-        埋め込んだ文字列。
-
-    Raises
-    ------
-    KeyError
-        変数にない参照があるとき（検証済みの定義では起きない）。
-    """
-    return REFERENCE_PATTERN.sub(lambda match: variables[match.group(1)], template)
-
-
-def references(template: str) -> list[str]:
-    """テンプレートの `{{...}}` の参照を、出てくる順に返す。
-
-    Parameters
-    ----------
-    template : str
-        テンプレート。
-
-    Returns
-    -------
-    list[str]
-        参照（`question`・`draft.text` のような名前）。
-    """
-    return REFERENCE_PATTERN.findall(template)
-
-
-def single_reference(template: str) -> str | None:
-    """テンプレートが、`{{...}}` の参照 1 つだけ（前後の空白は除く）なら、その参照を返す。
-
-    Parameters
-    ----------
-    template : str
-        テンプレート。
-
-    Returns
-    -------
-    str | None
-        参照 1 つだけのときその名前。ほかは None。
-    """
-    match = REFERENCE_PATTERN.fullmatch(template.strip())
-    return None if match is None else match.group(1)
-
-
 def _properties_value(raw: Any, where: str) -> dict[str, Any]:
     """ノードの接続のプロパティ（`config.properties`）を取り出す。
 
@@ -290,8 +214,66 @@ def _properties_value(raw: Any, where: str) -> dict[str, Any]:
     return raw
 
 
+def _optional_text(raw: dict[str, Any], key: str, where: str) -> str:
+    """空でもよい文字列の項目（生成AI の指示）を取り出す。
+
+    Parameters
+    ----------
+    raw : dict[str, Any]
+        JSON の `config`。
+    key : str
+        項目名。
+    where : str
+        エラーメッセージに出す場所。
+
+    Returns
+    -------
+    str
+        文字列（省略は空）。
+
+    Raises
+    ------
+    GraphError
+        文字列でない・長すぎるとき。
+    """
+    value = raw.get(key, "")
+    if not isinstance(value, str) or len(value) > MAX_TEXT_LENGTH:
+        raise GraphError(
+            f"{where}: config.{key} は {MAX_TEXT_LENGTH} 文字までの文字列にしてください"
+        )
+    return value
+
+
+def _source_value(raw: dict[str, Any], where: str) -> str | None:
+    """入力にするノード（`config.source`）を取り出す（使えるかは、後で確かめる）。
+
+    Parameters
+    ----------
+    raw : dict[str, Any]
+        JSON の `config`。
+    where : str
+        エラーメッセージに出す場所。
+
+    Returns
+    -------
+    str | None
+        ノード ID。省略は None（線でつながった直前のノード）。
+
+    Raises
+    ------
+    GraphError
+        ノード ID の形でないとき。
+    """
+    source = raw.get("source")
+    if source is None:
+        return None
+    if not isinstance(source, str) or NODE_ID_PATTERN.fullmatch(source) is None:
+        raise GraphError(f"{where}: config.source は、ノードの ID にしてください")
+    return source
+
+
 def _llm_config(raw: dict[str, Any], where: str) -> dict[str, Any]:
-    """生成AI ノードの設定（プロパティ・出力モード・文脈の引き継ぎ・検索の紐づけ）を検証する。
+    """生成AI ノードの設定（指示・接続・渡すもののチェック）を検証する。
 
     Parameters
     ----------
@@ -303,46 +285,28 @@ def _llm_config(raw: dict[str, Any], where: str) -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        `properties`・`outputType`・`inheritContext`・`retrieval`。
+        `instruction`・`properties`・`includeQuestion`・`includeHistory`・
+        `includeAttachment`。
 
     Raises
     ------
     GraphError
         設定が不正なとき。
     """
-    properties = _properties_value(raw.get("properties", {}), where)
-    retrieval = raw.get("retrieval")
-    if retrieval is not None:
-        if (
-            not isinstance(retrieval, str)
-            or NODE_ID_PATTERN.fullmatch(retrieval) is None
-        ):
-            raise GraphError(
-                f"{where}: config.retrieval は、検索ノードの ID にしてください"
-            )
-        if "outputType" in raw:
-            raise GraphError(f"{where}: retrieval があるとき outputType は書けません")
-        output_type = RAG_OUTPUT_TYPE_VALUE
-    else:
-        output_type = raw.get("outputType", NORMAL_CHAT_OUTPUT_TYPE)
-        if isinstance(output_type, bool) or output_type not in (
-            NORMAL_CHAT_OUTPUT_TYPE,
-            PLAIN_ANSWER_OUTPUT_TYPE,
-        ):
-            raise GraphError(f"{where}: config.outputType は 0 か 2 です")
-    inherit_context = raw.get("inheritContext", False)
-    if not isinstance(inherit_context, bool):
-        raise GraphError(f"{where}: config.inheritContext は真偽値にしてください")
-    return {
-        "properties": properties,
-        "outputType": output_type,
-        "inheritContext": inherit_context,
-        "retrieval": retrieval,
+    config: dict[str, Any] = {
+        "instruction": _optional_text(raw, "instruction", where),
+        "properties": _properties_value(raw.get("properties", {}), where),
     }
+    for flag in LLM_FLAGS:
+        value = raw.get(flag, False)
+        if not isinstance(value, bool):
+            raise GraphError(f"{where}: config.{flag} は真偽値にしてください")
+        config[flag] = value
+    return config
 
 
 def _branch_config(raw: dict[str, Any], where: str) -> dict[str, Any]:
-    """条件分岐ノードの設定（調べる変数・演算子・値）を検証する。
+    """条件分岐ノードの設定（演算子・値）を検証する。
 
     Parameters
     ----------
@@ -354,18 +318,13 @@ def _branch_config(raw: dict[str, Any], where: str) -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        `variable`・`operator`・`value`。
+        `operator`・`value`。
 
     Raises
     ------
     GraphError
         設定が不正なとき。
     """
-    if "variable" not in raw:
-        raise GraphError(f"{where}: config.variable が必要です")
-    variable = text_value(raw["variable"], f"{where}.config.variable", MAX_NAME_LENGTH)
-    # {{judge.text}} のように、波括弧つきで書かれても、変数の名前として読む
-    variable = single_reference(variable) or variable
     operator = raw.get("operator")
     if not isinstance(operator, str) or operator not in OPERATORS:
         raise GraphError(
@@ -374,12 +333,39 @@ def _branch_config(raw: dict[str, Any], where: str) -> dict[str, Any]:
     if operator == OPERATOR_EMPTY:
         if "value" in raw:
             raise GraphError(f"{where}: operator が empty のとき value は書けません")
-        value = ""
-    else:
-        if "value" not in raw:
-            raise GraphError(f"{where}: config.value が必要です")
-        value = text_value(raw["value"], f"{where}.config.value", MAX_TEXT_LENGTH)
-    return {"variable": variable, "operator": operator, "value": value}
+        return {"operator": operator, "value": ""}
+    if "value" not in raw:
+        raise GraphError(f"{where}: config.value が必要です")
+    value = text_value(raw["value"], f"{where}.config.value", MAX_TEXT_LENGTH)
+    return {"operator": operator, "value": value}
+
+
+def _end_config(raw: dict[str, Any], where: str) -> dict[str, Any]:
+    """終了ノードの設定（決まった文）を検証する。
+
+    Parameters
+    ----------
+    raw : dict[str, Any]
+        JSON の `config`。
+    where : str
+        エラーメッセージに出す場所。
+
+    Returns
+    -------
+    dict[str, Any]
+        `fixedText`（書かなければ None）。
+
+    Raises
+    ------
+    GraphError
+        決まった文が空・長すぎる、または `source` と一緒に書いたとき。
+    """
+    if "fixedText" not in raw:
+        return {"fixedText": None}
+    if raw.get("source") is not None:
+        raise GraphError(f"{where}: fixedText と source は同時に書けません")
+    text = text_value(raw["fixedText"], f"{where}.config.fixedText", MAX_TEXT_LENGTH)
+    return {"fixedText": text}
 
 
 def _config(node_type: str, raw: Any, where: str) -> dict[str, Any]:
@@ -397,7 +383,7 @@ def _config(node_type: str, raw: Any, where: str) -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        設定。
+        設定。開始以外は `source`（省略は None）を持つ。
 
     Raises
     ------
@@ -409,25 +395,17 @@ def _config(node_type: str, raw: Any, where: str) -> dict[str, Any]:
     unknown = set(raw) - CONFIG_KEYS[node_type]
     if unknown:
         raise GraphError(f"{where}: config に未知の項目があります: {sorted(unknown)}")
-    config: dict[str, Any] = {}
-    template_field = TEMPLATE_FIELDS.get(node_type)
-    if template_field is not None:
-        if template_field not in raw:
-            raise GraphError(f"{where}: config.{template_field} が必要です")
-        config[template_field] = text_value(
-            raw[template_field], f"{where}.config.{template_field}", MAX_TEXT_LENGTH
-        )
+    if node_type == NODE_START:
+        return {}
+    config: dict[str, Any] = {"source": _source_value(raw, where)}
     if node_type == NODE_LLM:
         config.update(_llm_config(raw, where))
     elif node_type == NODE_RETRIEVAL:
-        config["query"] = text_value(
-            raw.get("query", DEFAULT_RETRIEVAL_QUERY),
-            f"{where}.config.query",
-            MAX_TEXT_LENGTH,
-        )
         config["properties"] = _properties_value(raw.get("properties", {}), where)
     elif node_type == NODE_BRANCH:
         config.update(_branch_config(raw, where))
+    else:
+        config.update(_end_config(raw, where))
     return config
 
 
@@ -721,185 +699,6 @@ def _ancestors(node_id: str, outgoing: Mapping[str, list[str]]) -> set[str]:
     return seen
 
 
-def _node_references(node: FlowNode) -> list[tuple[str, str]]:
-    """ノードの設定の中の、変数の参照を（項目名、参照）の組で返す。
-
-    Parameters
-    ----------
-    node : FlowNode
-        ノード。
-
-    Returns
-    -------
-    list[tuple[str, str]]
-        （項目名、参照）。参照は `question`・`ノードID.text` のような名前。
-    """
-    if node.type == NODE_BRANCH:
-        return [("variable", node.config["variable"])]
-    field_name = TEMPLATE_FIELDS.get(node.type)
-    if node.type == NODE_RETRIEVAL:
-        field_name = "query"
-    if field_name is None:
-        return []
-    return [(field_name, token) for token in references(node.config[field_name])]
-
-
-def _check_token(
-    node: FlowNode,
-    field_name: str,
-    token: str,
-    by_id: Mapping[str, FlowNode],
-    upstream: set[str],
-) -> None:
-    """変数の参照が、使えるものであることを確かめる。
-
-    使えるのは、`question`・`history`、と、そのノードより前に動くノードの出力
-    （生成AI・テンプレートは `ノードID.text`、検索は `ノードID.contexts_text`）。
-
-    Parameters
-    ----------
-    node : FlowNode
-        参照を書いたノード。
-    field_name : str
-        参照を書いた項目の名前。
-    token : str
-        参照（波括弧の中の名前）。
-    by_id : Mapping[str, FlowNode]
-        ノード ID → ノード。
-    upstream : set[str]
-        そのノードより前に動くノードの ID。
-
-    Raises
-    ------
-    GraphError
-        使えない参照のとき（どのノードのどの項目かを含める）。
-    """
-    if token in START_VARIABLES:
-        return
-    where = f"ノード「{node.id}」: {field_name} の {{{{{token}}}}}"
-    source_id, _, variable = token.partition(".")
-    if not variable:
-        raise GraphError(
-            f"{where} は使えません（使えるのは question・history・ノードID.変数名）"
-        )
-    source = by_id.get(source_id)
-    if source is None:
-        raise GraphError(f"{where} の、ノード「{source_id}」がありません")
-    expected = OUTPUT_VARIABLES.get(source.type)
-    if expected is None:
-        raise GraphError(
-            f"{where} は使えません（ノード「{source_id}」は、出力を持たない種類です）"
-        )
-    if variable != expected:
-        raise GraphError(
-            f"{where} は使えません（ノード「{source_id}」の変数は {source_id}.{expected} です）"
-        )
-    if source_id not in upstream:
-        raise GraphError(
-            f"{where} は使えません（ノード「{source_id}」は、このノードより前に動きません）"
-        )
-
-
-def _check_retrieval_link(
-    node: FlowNode, by_id: Mapping[str, FlowNode], upstream: set[str]
-) -> None:
-    """生成AI ノードが引用資料に使う検索ノード（config.retrieval）が、使えることを確かめる。
-
-    Parameters
-    ----------
-    node : FlowNode
-        生成AI ノード。
-    by_id : Mapping[str, FlowNode]
-        ノード ID → ノード。
-    upstream : set[str]
-        そのノードより前に動くノードの ID。
-
-    Raises
-    ------
-    GraphError
-        検索ノードがない・検索ノードでない・このノードより前に動かないとき。
-    """
-    link = node.config.get("retrieval")
-    if link is None:
-        return
-    where = f"ノード「{node.id}」: retrieval「{link}」"
-    source = by_id.get(link)
-    if source is None or source.type != NODE_RETRIEVAL:
-        raise GraphError(f"{where} は、検索ノードではありません")
-    if link not in upstream:
-        raise GraphError(f"{where} は、このノードより前に動きません")
-
-
-def _check_references(
-    nodes: tuple[FlowNode, ...], outgoing: Mapping[str, list[str]]
-) -> None:
-    """テンプレート・条件分岐の変数の参照と、生成AI の検索の紐づけが、使えることを確かめる。
-
-    Parameters
-    ----------
-    nodes : tuple[FlowNode, ...]
-        ノード。
-    outgoing : Mapping[str, list[str]]
-        ノード ID → 出る線の入力先。
-
-    Raises
-    ------
-    GraphError
-        使えない参照があるとき（どのノードのどの項目かを含める）。
-    """
-    by_id = {node.id: node for node in nodes}
-    for node in nodes:
-        upstream = _ancestors(node.id, outgoing)
-        for field_name, token in _node_references(node):
-            _check_token(node, field_name, token, by_id, upstream)
-        if node.type == NODE_LLM:
-            _check_retrieval_link(node, by_id, upstream)
-
-
-def parse_flow(data: Any) -> FlowDefinition:
-    """JSON（読み込み済み）から、版 2 のワークフローの定義を作る。
-
-    接続（プロパティ）の検証と環境変数の展開は `compile_flow` で行う。
-
-    Parameters
-    ----------
-    data : Any
-        JSON の値。
-
-    Returns
-    -------
-    FlowDefinition
-        定義。
-
-    Raises
-    ------
-    GraphError
-        定義が不正なとき。
-    """
-    if not isinstance(data, dict):
-        raise GraphError("ワークフローの定義はオブジェクトにしてください")
-    unknown = set(data) - ROOT_KEYS
-    if unknown:
-        raise GraphError(f"未知の項目です: {sorted(unknown)}")
-    version = data.get("version")
-    # 2.0 や True を、2 として通さない（bool は int の仲間のため、型で確かめる）
-    if type(version) is not int or version != FLOW_VERSION:
-        raise GraphError(f"未対応の version です（このデータは {FLOW_VERSION}）")
-    flow_id = data.get("id")
-    if not isinstance(flow_id, str) or GRAPH_ID_PATTERN.fullmatch(flow_id) is None:
-        raise GraphError("id は英小文字・数字・-・_ の 1〜64 文字にしてください")
-    name = text_value(data.get("name"), "name", MAX_NAME_LENGTH)
-    service_ids = service_ids_value(data.get("serviceIds"))
-    raw_nodes, raw_edges = data.get("nodes"), data.get("edges")
-    if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
-        raise GraphError("nodes と edges は配列にしてください")
-    nodes = tuple(_node(raw, i) for i, raw in enumerate(raw_nodes))
-    edges = tuple(_edge(raw, i) for i, raw in enumerate(raw_edges))
-    outgoing = _check_structure(nodes, edges)
-    _check_references(nodes, outgoing)
-    return FlowDefinition(flow_id, name, service_ids, nodes, edges)
-
-
 def _check_environment_references(
     node: FlowNode, properties: Mapping[str, Any], environ: Mapping[str, str]
 ) -> None:
@@ -928,12 +727,91 @@ def _check_environment_references(
             raise GraphError(f"ノード「{node.id}」: {name}: {e}") from e
 
 
+def _check_sources(
+    nodes: tuple[FlowNode, ...], outgoing: Mapping[str, list[str]]
+) -> None:
+    """`config.source`（入力にするノード）が、使えるノードであることを確かめる。
+
+    使えるのは、そのノードより前に動く、開始・生成AI のノード。
+
+    Parameters
+    ----------
+    nodes : tuple[FlowNode, ...]
+        ノード。
+    outgoing : Mapping[str, list[str]]
+        ノード ID → 出る線の入力先。
+
+    Raises
+    ------
+    GraphError
+        使えないノードのとき（どのノードかを含める）。
+    """
+    by_id = {node.id: node for node in nodes}
+    for node in nodes:
+        source_id = node.config.get("source")
+        if source_id is None:
+            continue
+        where = f"ノード「{node.id}」: 入力にするノード「{source_id}」"
+        source = by_id.get(source_id)
+        if source is None:
+            raise GraphError(f"{where}がありません")
+        if source.type not in SOURCE_TYPES:
+            raise GraphError(f"{where}は、開始か生成AI のノードにしてください")
+        if source_id not in _ancestors(node.id, outgoing):
+            raise GraphError(f"{where}は、このノードより前に動きません")
+
+
+def parse_flow(data: Any) -> FlowDefinition:
+    """JSON（読み込み済み）から、版 3 のワークフローの定義を作る。
+
+    接続（プロパティ）の検証と環境変数の展開は `compile_flow` で行う。
+
+    Parameters
+    ----------
+    data : Any
+        JSON の値。
+
+    Returns
+    -------
+    FlowDefinition
+        定義。
+
+    Raises
+    ------
+    GraphError
+        定義が不正なとき。
+    """
+    if not isinstance(data, dict):
+        raise GraphError("ワークフローの定義はオブジェクトにしてください")
+    unknown = set(data) - ROOT_KEYS
+    if unknown:
+        raise GraphError(f"未知の項目です: {sorted(unknown)}")
+    version = data.get("version")
+    # 3.0 や True を、3 として通さない（bool は int の仲間のため、型で確かめる）
+    if type(version) is not int or version != FLOW_VERSION:
+        raise GraphError(f"未対応の version です（このデータは {FLOW_VERSION}）")
+    flow_id = data.get("id")
+    if not isinstance(flow_id, str) or GRAPH_ID_PATTERN.fullmatch(flow_id) is None:
+        raise GraphError("id は英小文字・数字・-・_ の 1〜64 文字にしてください")
+    name = text_value(data.get("name"), "name", MAX_NAME_LENGTH)
+    service_ids = service_ids_value(data.get("serviceIds"))
+    raw_nodes, raw_edges = data.get("nodes"), data.get("edges")
+    if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
+        raise GraphError("nodes と edges は配列にしてください")
+    nodes = tuple(_node(raw, i) for i, raw in enumerate(raw_nodes))
+    edges = tuple(_edge(raw, i) for i, raw in enumerate(raw_edges))
+    outgoing = _check_structure(nodes, edges)
+    _check_sources(nodes, outgoing)
+    return FlowDefinition(flow_id, name, service_ids, nodes, edges)
+
+
 def compile_flow(
     flow: FlowDefinition, environ: Mapping[str, str]
 ) -> dict[str, WorkflowDefinition]:
     """生成AI・検索ノードの接続を検証し、アダプターを動かす定義にする。
 
-    `${環境変数}` を展開し、アダプターの保存時チェックを通す。
+    `${環境変数}` を展開し、アダプターの保存時チェックを通す。生成AI は出力モード 0
+    （回答の JSON）で動かす。前に検索があるときは、実行時に RAG（出力モード 1）に切り替える。
 
     Parameters
     ----------
@@ -960,7 +838,7 @@ def compile_flow(
         _check_environment_references(node, properties, environ)
         if node.type == NODE_LLM:
             raw: dict[str, Any] = {
-                "outputType": node.config["outputType"],
+                "outputType": NORMAL_CHAT_OUTPUT_TYPE,
                 "properties": dict(properties),
             }
         else:

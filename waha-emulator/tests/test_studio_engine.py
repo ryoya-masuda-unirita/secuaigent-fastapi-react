@@ -16,10 +16,12 @@ from waha_emulator.sessions import (
     SLOT_TEXTDATA,
     SlotFile,
 )
-from waha_emulator.studio.engine import FlowWorkflow, _evaluate
+from waha_emulator.studio.engine import FlowWorkflow, _evaluate, compose_prompt
 from waha_emulator.studio.flow import compile_flow, parse_flow
+from waha_emulator.workflow_config import ECHO_PROPERTIES
 from waha_emulator.workflows.base import WorkflowError, WorkflowRequest
 
+ECHO = dict(ECHO_PROPERTIES)
 QUESTION = "出張旅費の精算期限は？"
 HISTORY = [
     {"role": "user", "content": "前の質問"},
@@ -99,7 +101,7 @@ def _workflow(
     Parameters
     ----------
     data : dict[str, Any]
-        版 2 の定義。
+        版 3 の定義。
     provider : ScriptedProvider
         偽のプロバイダ。
     search : FakeSearchClient | None
@@ -137,181 +139,307 @@ def _node(data: dict[str, Any], node_id: str) -> dict[str, Any]:
     return next(n for n in data["nodes"] if n["id"] == node_id)
 
 
-async def test_run_chains_two_llm_nodes_with_previous_answer() -> None:
-    """推敲: 2 回の生成AI が呼ばれ、2 回目のプロンプトに 1 回目の回答が入り、最終回答は 2 回目の回答になること"""
+async def test_run_passes_previous_answer_along_the_line() -> None:
+    """推敲: 線に沿って、1 回目の答えが 2 回目に渡り、最終回答は 2 回目の答えになること"""
     provider = SequenceProvider(answers=["下書きの本文", "推敲した回答"])
 
     output = await _workflow(flow_data(), provider).run(_request())
 
     first, second = provider.received
-    assert first.last_user_text() == f"{QUESTION} に回答してください"
-    assert "下書きの本文" in second.last_user_text()
-    assert second.last_user_text().startswith("次の下書きの誤りを直してください:")
-    assert json.loads(output)["answer"] == "推敲した回答"
-
-
-async def test_run_returns_last_llm_output_as_is_when_end_is_single_reference() -> None:
-    """終了の出力が `{{生成AIノード.text}}` 1 つだけなら、そのノードの出力（回答の JSON）をそのまま返すこと"""
-    provider = SequenceProvider(answers=["下書き", "最終"])
-
-    output = await _workflow(flow_data(), provider).run(_request())
-
+    assert first.last_user_text() == f"次の質問に回答してください\n\n{QUESTION}"
+    assert second.last_user_text() == "次の下書きの誤りを直してください\n\n下書きの本文"
     assert json.loads(output) == {
-        "answer": "最終",
+        "answer": "推敲した回答",
         "filepaths": [],
         "references": [],
         "imageExplanations": [],
     }
 
 
-async def test_run_returns_plain_text_when_end_references_plain_answer_node() -> None:
-    """終了が、出力モード 2 のノードを直接参照するときは、そのノードの本文だけを返すこと（版 1 の出力モード 2 と同じ）"""
+async def test_run_llm_without_instruction_sends_only_previous_text() -> None:
+    """指示が空の生成AI は、前から来た文章（質問）だけを送ること（普通のチャット）"""
     data = flow_data()
-    _node(data, "end")["config"]["output"] = "{{draft.text}}"
-    data["nodes"] = [n for n in data["nodes"] if n["id"] != "polish"]
-    data["edges"] = [
-        {"source": "start", "target": "draft"},
-        {"source": "draft", "target": "end"},
-    ]
-    provider = SequenceProvider(answers=["下書きの本文"])
+    _node(data, "draft")["config"]["instruction"] = ""
+    provider = SequenceProvider(answers=["a", "b"])
 
-    output = await _workflow(data, provider).run(_request())
+    await _workflow(data, provider).run(_request())
 
-    assert output == "下書きの本文"
+    assert provider.received[0].last_user_text() == QUESTION
 
 
-async def test_run_builds_answer_json_when_end_output_is_composed_text() -> None:
-    """終了の出力に文字が混ざるときは、埋めた文字列を、回答の JSON にすること"""
+async def test_run_include_question_sends_question_and_previous_output() -> None:
+    """「元の質問も渡す」にチェックすると、元の質問と前のノードの出力を分けて送ること"""
     data = flow_data()
-    _node(data, "end")["config"]["output"] = (
-        "結果: {{polish.text}}（下書き: {{draft.text}}）"
-    )
-    provider = SequenceProvider(answers=["下書き", "最終"])
-
-    output = await _workflow(data, provider).run(_request())
-
-    assert json.loads(output) == {
-        "answer": "結果: 最終（下書き: 下書き）",
-        "filepaths": [],
-        "references": [],
-        "imageExplanations": [],
-    }
-
-
-async def test_run_plain_answer_node_text_is_raw_and_json_node_text_is_answer() -> None:
-    """出力モード 2 のノードは本文が、0 のノードは JSON の answer が、変数になること"""
-    data = flow_data()
-    _node(data, "end")["config"]["output"] = "[{{draft.text}}][{{polish.text}}]"
-    provider = SequenceProvider(answers=["本文A", "本文B"])
-
-    output = await _workflow(data, provider).run(_request())
-
-    assert json.loads(output)["answer"] == "[本文A][本文B]"
-
-
-async def test_run_template_node_output_is_usable_in_later_prompt() -> None:
-    """テンプレートのノードの出力を、あとのプロンプトで使えること"""
-    data = flow_data()
-    data["nodes"].insert(
-        2,
-        {
-            "id": "wrap",
-            "type": "template",
-            "config": {"text": "【参考】{{draft.text}}"},
-        },
-    )
-    data["edges"] = [
-        {"source": "start", "target": "draft"},
-        {"source": "draft", "target": "wrap"},
-        {"source": "wrap", "target": "polish"},
-        {"source": "polish", "target": "end"},
-    ]
-    _node(data, "polish")["config"]["prompt"] = "直して: {{wrap.text}}"
+    _node(data, "polish")["config"]["includeQuestion"] = True
     provider = SequenceProvider(answers=["下書き", "最終"])
 
     await _workflow(data, provider).run(_request())
 
-    assert provider.received[1].last_user_text() == "直して: 【参考】下書き"
-
-
-async def test_run_template_only_workflow_needs_no_llm() -> None:
-    """生成AI がなく、テンプレートだけのワークフローが、質問から固定の文を作れること"""
-    data = flow_data()
-    data["nodes"] = [n for n in data["nodes"] if n["id"] not in ("draft", "polish")]
-    data["nodes"].insert(
-        1,
-        {
-            "id": "greet",
-            "type": "template",
-            "config": {"text": "ご質問「{{question}}」を承りました"},
-        },
+    assert provider.received[1].last_user_text() == (
+        "次の下書きの誤りを直してください\n\n"
+        f"【元の質問】\n{QUESTION}\n\n【前のノードの出力】\n下書き"
     )
-    _node(data, "end")["config"]["output"] = "{{greet.text}}"
-    data["edges"] = [
-        {"source": "start", "target": "greet"},
-        {"source": "greet", "target": "end"},
-    ]
+
+
+async def test_run_include_question_is_ignored_right_after_start() -> None:
+    """入力が開始ノード（質問そのもの）のときは、「元の質問も渡す」でも二重に送らないこと"""
+    data = flow_data()
+    _node(data, "draft")["config"]["includeQuestion"] = True
+    provider = SequenceProvider(answers=["a", "b"])
+
+    await _workflow(data, provider).run(_request())
+
+    assert provider.received[0].last_user_text() == (
+        f"次の質問に回答してください\n\n{QUESTION}"
+    )
+
+
+async def test_run_source_selects_an_earlier_node_instead_of_the_line() -> None:
+    """入力にするノードに開始を選ぶと、直前の答えではなく質問を受け取ること"""
+    data = flow_data()
+    _node(data, "polish")["config"]["source"] = "start"
+    provider = SequenceProvider(answers=["下書き", "最終"])
+
+    await _workflow(data, provider).run(_request())
+
+    assert provider.received[1].last_user_text() == (
+        f"次の下書きの誤りを直してください\n\n{QUESTION}"
+    )
+
+
+async def test_run_end_with_source_returns_that_llm_answer_json() -> None:
+    """終了の入力に、前の生成AI を選ぶと、その回答の JSON を返すこと"""
+    data = flow_data()
+    _node(data, "end")["config"] = {"source": "draft"}
+    provider = SequenceProvider(answers=["下書き", "最終"])
+
+    output = await _workflow(data, provider).run(_request())
+
+    assert json.loads(output)["answer"] == "下書き"
+
+
+async def test_run_end_right_after_start_returns_question_as_answer_json() -> None:
+    """生成AI がなく、開始 → 終了だけなら、質問を回答の JSON にして返すこと"""
+    data = flow_data()
+    data["nodes"] = [n for n in data["nodes"] if n["type"] in ("start", "end")]
+    data["edges"] = [{"source": "start", "target": "end"}]
     provider = SequenceProvider()
 
     output = await _workflow(data, provider).run(_request())
 
-    assert json.loads(output)["answer"] == f"ご質問「{QUESTION}」を承りました"
+    assert json.loads(output)["answer"] == QUESTION
     assert provider.received == []
 
 
-async def test_run_history_is_passed_only_when_inherit_context_is_true() -> None:
-    """会話履歴は、inheritContext が true のノードにだけ渡り、false のノードには渡らないこと"""
+@pytest.mark.parametrize(
+    ("flags", "expected_messages", "expects_attachment"),
+    [
+        ({}, 1, False),
+        ({"includeHistory": True}, len(HISTORY) + 1, False),
+        # 添付は、本文が別のメッセージとして付く
+        ({"includeAttachment": True}, 2, True),
+    ],
+)
+async def test_run_history_and_attachment_are_passed_only_when_checked(
+    flags: dict[str, bool], expected_messages: int, expects_attachment: bool
+) -> None:
+    """会話履歴・添付ファイルは、チェックしたときだけ生成AI に渡ること"""
     data = flow_data()
-    _node(data, "polish")["config"]["inheritContext"] = True
+    _node(data, "draft")["config"].update(flags)
     inputs = {
         SLOT_QUESTION: _slot(QUESTION),
         SLOT_HISTORY: _slot(json.dumps(HISTORY, ensure_ascii=False)),
+        SLOT_ATTACHMENT: _slot("添付の本文", "memo.txt"),
     }
-    provider = SequenceProvider(answers=["下書き", "最終"])
-
-    await _workflow(data, provider).run(_request(inputs))
-
-    without, with_history = provider.received
-    assert len(without.messages) == 1
-    assert len(with_history.messages) == len(HISTORY) + 1
-    assert "前の質問" in str(with_history.messages[0])
-
-
-async def test_run_history_variable_can_be_used_in_prompt() -> None:
-    """`{{history}}` で、会話履歴を、プロンプトの文字列として使えること"""
-    data = flow_data()
-    _node(data, "draft")["config"]["prompt"] = "履歴: {{history}} / 質問: {{question}}"
-    inputs = {SLOT_QUESTION: _slot(QUESTION), SLOT_HISTORY: _slot("H")}
     provider = SequenceProvider(answers=["a", "b"])
 
-    await _workflow(data, provider).run(_request(inputs))
+    trace = await _workflow(data, provider).run_traced(_request(inputs))
 
-    assert provider.received[0].last_user_text() == f"履歴: H / 質問: {QUESTION}"
-
-
-async def test_run_history_variable_is_empty_without_history() -> None:
-    """会話履歴がないとき、`{{history}}` は空の文字列になること"""
-    data = flow_data()
-    _node(data, "draft")["config"]["prompt"] = "[{{history}}]{{question}}"
-    provider = SequenceProvider(answers=["a", "b"])
-
-    await _workflow(data, provider).run(_request())
-
-    assert provider.received[0].last_user_text() == f"[]{QUESTION}"
+    first = provider.received[0]
+    assert len(first.messages) == expected_messages
+    draft_inputs = {i["label"]: i["value"] for i in trace.steps[1].inputs}
+    assert (draft_inputs["添付ファイル"] == "渡した") is expects_attachment
+    assert (draft_inputs["会話履歴"] == "渡した") is ("includeHistory" in flags)
 
 
 async def test_run_always_passes_text_data_to_llm_nodes() -> None:
-    """textData は、inheritContext に関係なく、生成AI ノードに渡ること（保存先の検証・ストリームの指定を失わない）"""
+    """textData は、チェックに関係なく、生成AI ノードに渡ること（保存先の検証・ストリームの指定を失わない）"""
     inputs = {
         SLOT_QUESTION: _slot(QUESTION),
         SLOT_TEXTDATA: _slot(json.dumps({"createLibrary": False})),
-        SLOT_ATTACHMENT: _slot("attachment-body", "a.txt"),
     }
     provider = SequenceProvider(answers=["a", "b"])
 
-    output = await _workflow(flow_data(), provider).run(_request(inputs))
+    trace = await _workflow(flow_data(), provider).run_traced(_request(inputs))
 
-    assert json.loads(output)["answer"] == "b"
+    assert json.loads(trace.output or "")["answer"] == "b"
+    start_outputs = {o["label"]: o["value"] for o in trace.steps[0].outputs}
+    assert start_outputs["textData"] == '{"createLibrary": false}'
+
+
+async def test_run_traced_records_inputs_and_outputs_of_every_node() -> None:
+    """試し実行の記録に、ノードごとの受け取ったもの・渡したものが、動いた順に入ること"""
+    provider = SequenceProvider(answers=["下書き", "最終"])
+
+    trace = await _workflow(flow_data(), provider).run_traced(_request())
+
+    assert trace.error is None
+    assert [step.node.id for step in trace.steps] == ["start", "draft", "polish", "end"]
+    start, draft, polish, end = (step.to_json() for step in trace.steps)
+    assert start["inputs"] == []
+    assert [o["label"] for o in start["outputs"]] == [
+        "質問（次のノードへ）",
+        "添付ファイル",
+        "会話履歴",
+        "textData",
+    ]
+    assert start["outputs"][0]["value"] == QUESTION
+    assert start["outputs"][1]["value"] == "なし"
+    assert draft["inputs"][0] == {
+        "label": "送った文章",
+        "value": f"次の質問に回答してください\n\n{QUESTION}",
+    }
+    assert draft["outputs"] == [{"label": "答え", "value": "下書き"}]
+    assert polish["outputs"] == [{"label": "答え", "value": "最終"}]
+    assert end["inputs"] == [{"label": "回答にした文章", "value": "最終"}]
+    assert json.loads(end["outputs"][0]["value"])["answer"] == "最終"
+
+
+async def test_run_traced_returns_error_and_steps_until_failure() -> None:
+    """失敗したときは、例外にせず、理由と失敗したノードまでの記録を返すこと"""
+    provider = ScriptedProvider(reasoning=[], error=RuntimeError("boom"))
+
+    trace = await _workflow(flow_data(), provider).run_traced(_request())
+
+    assert trace.output is None
+    assert trace.error is not None
+    assert trace.error.startswith(
+        "ノード「下書き」: 生成AIアダプタの実行に失敗しました"
+    )
+    assert [step.node.id for step in trace.steps] == ["start", "draft"]
+    assert trace.steps[-1].to_json()["error"].startswith("生成AIアダプタの実行に失敗")
+
+
+async def test_run_traced_shortens_long_values() -> None:
+    """記録の値が長すぎるときは、上限で切ること"""
+    provider = SequenceProvider(answers=["あ" * 5000, "b"])
+
+    trace = await _workflow(flow_data(), provider).run_traced(_request())
+
+    shown = trace.steps[1].outputs[0]["value"]
+    assert shown.endswith("（以下略）")
+    assert len(shown) < 5000
+
+
+async def test_run_rag_check_returns_answer_with_references_when_judge_says_ok() -> (
+    None
+):
+    """根拠チェック: 判定が OK なら、入力に選んだ回答（引用元つき）が返り、判定にも資料が渡ること"""
+    provider = SequenceProvider(answers=["精算は5営業日以内です", "OK"])
+    search = FakeSearchClient()
+
+    trace = await _workflow(rag_check_flow_data(), provider, search).run_traced(
+        _request()
+    )
+
+    body = json.loads(trace.output or "")
+    assert body["answer"] == "精算は5営業日以内です"
+    assert len(body["references"]) == 2
+    assert len(search.calls) == 1
+    answer_prompt = provider.received[0]
+    judge_prompt = provider.received[1].last_user_text()
+    assert QUESTION in str(answer_prompt.messages)
+    assert "精算は5営業日以内です" in judge_prompt
+    assert "出張終了後5営業日以内に申請する" in str(provider.received[1])
+    retrieval = {o["label"]: o["value"] for o in trace.steps[1].outputs}
+    assert "資料（2 件）" in retrieval
+    assert retrieval["次に渡した文章"] == QUESTION
+    answer_inputs = {i["label"]: i["value"] for i in trace.steps[2].inputs}
+    assert answer_inputs["資料"] == "2 件（引用して答える）"
+    check = {o["label"]: o["value"] for o in trace.steps[4].outputs}
+    assert check["結果"] == "はい"
+
+
+async def test_run_rag_check_returns_fixed_text_when_judge_says_ng() -> None:
+    """根拠チェック: 判定が NG なら、「いいえ」の終了の決まった文が、回答になること（引用元は付かない）"""
+    provider = SequenceProvider(answers=["根拠のない回答", "NG"])
+
+    output = await _workflow(rag_check_flow_data(), provider, FakeSearchClient()).run(
+        _request()
+    )
+
+    assert json.loads(output) == {
+        "answer": "根拠となる文書が見つからず、お答えできません",
+        "filepaths": [],
+        "references": [],
+        "imageExplanations": [],
+    }
+    assert len(provider.received) == 2
+
+
+async def test_run_branch_checks_previous_text_ignoring_case() -> None:
+    """条件分岐は、前から来た文章を、大文字小文字を区別せず調べること"""
+    provider = SequenceProvider(answers=["回答", "結論: ok です"])
+
+    output = await _workflow(rag_check_flow_data(), provider, FakeSearchClient()).run(
+        _request()
+    )
+
+    assert json.loads(output)["answer"] == "回答"
+
+
+async def test_run_branch_on_question_selects_route() -> None:
+    """質問で分岐し、「はい」「いいえ」でそれぞれ別の生成AI の答えが返ること"""
+    data = flow_data()
+    data["nodes"] = [
+        {"id": "start", "type": "start"},
+        {
+            "id": "check",
+            "type": "branch",
+            "config": {"operator": "contains", "value": "緊急"},
+        },
+        {
+            "id": "urgent",
+            "type": "llm",
+            "name": "緊急",
+            "config": {"instruction": "急いで", "properties": ECHO},
+        },
+        {
+            "id": "normal",
+            "type": "llm",
+            "name": "通常",
+            "config": {"instruction": "丁寧に", "properties": ECHO},
+        },
+        {"id": "end-a", "type": "end"},
+        {"id": "end-b", "type": "end"},
+    ]
+    data["edges"] = [
+        {"source": "start", "target": "check"},
+        {"source": "check", "target": "urgent", "sourceHandle": "true"},
+        {"source": "check", "target": "normal", "sourceHandle": "false"},
+        {"source": "urgent", "target": "end-a"},
+        {"source": "normal", "target": "end-b"},
+    ]
+    urgent = SequenceProvider(answers=["すぐ対応します"])
+    normal = SequenceProvider(answers=["承りました"])
+    urgent_request = _request({SLOT_QUESTION: _slot("緊急: サーバーが落ちた")})
+
+    first = await _workflow(data, urgent).run(urgent_request)
+    second = await _workflow(data, normal).run(_request())
+
+    assert json.loads(first)["answer"] == "すぐ対応します"
+    assert urgent.received[0].last_user_text().startswith("急いで")
+    assert json.loads(second)["answer"] == "承りました"
+    assert normal.received[0].last_user_text().startswith("丁寧に")
+
+
+def test_compose_prompt_joins_instruction_and_text() -> None:
+    """送る文章: 指示と文章を空行でつなぎ、指示が空なら文章だけ、質問を渡すときは見出しで分けること"""
+    assert compose_prompt("一言で", "本文", None) == "一言で\n\n本文"
+    assert compose_prompt("  ", "本文", None) == "本文"
+    assert compose_prompt("", "本文", "質問") == (
+        "【元の質問】\n質問\n\n【前のノードの出力】\n本文"
+    )
 
 
 async def test_run_failure_prefixes_node_name() -> None:
@@ -378,105 +506,6 @@ async def test_run_rejects_question_that_is_not_utf8() -> None:
         await _workflow(flow_data(), SequenceProvider()).run(_request(inputs))
 
 
-async def test_run_fails_when_json_answer_is_unreadable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """出力モード 0 のノードの出力に answer がなければ、そのノードの失敗にすること"""
-
-    class _BrokenLlm:
-        """answer のない JSON を返す、生成AI のワークフロー。"""
-
-        def __init__(self, *args: object) -> None:
-            """引数は使わない。"""
-
-        async def run(self, request: WorkflowRequest) -> str:
-            """answer のない出力を返す。
-
-            Parameters
-            ----------
-            request : WorkflowRequest
-                使わない。
-
-            Returns
-            -------
-            str
-                answer のない JSON。
-            """
-            return '{"no": "answer"}'
-
-    monkeypatch.setattr("waha_emulator.studio.engine.GenerativeAiWorkflow", _BrokenLlm)
-    data = flow_data()
-    _node(data, "draft")["config"]["outputType"] = 0
-    flow = parse_flow(data)
-    workflow = FlowWorkflow(flow, compile_flow(flow, {}))
-
-    with pytest.raises(
-        WorkflowError, match=r"ノード「下書き」: 生成AIの出力から answer を読めません"
-    ):
-        await workflow.run(_request())
-
-
-async def test_run_rag_check_returns_answer_with_references_when_judge_says_ok() -> (
-    None
-):
-    """根拠チェック: 判定が OK なら、引用元つきの回答が返り、判定のプロンプトに、検索した本文と回答が入ること"""
-    provider = SequenceProvider(answers=["精算は5営業日以内です", "OK"])
-    search = FakeSearchClient()
-
-    output = await _workflow(rag_check_flow_data(), provider, search).run(_request())
-
-    body = json.loads(output)
-    assert body["answer"] == "精算は5営業日以内です"
-    assert len(body["references"]) == 2
-    assert len(search.calls) == 1
-    judge_prompt = provider.received[1].last_user_text()
-    assert "出張終了後5営業日以内に申請する" in judge_prompt
-    assert "精算は5営業日以内です" in judge_prompt
-
-
-async def test_run_rag_check_returns_fixed_text_when_judge_says_ng() -> None:
-    """根拠チェック: 判定が NG なら、「いいえ」の終了の固定の文が、回答になること（引用元は付かない）"""
-    provider = SequenceProvider(answers=["根拠のない回答", "NG"])
-
-    output = await _workflow(rag_check_flow_data(), provider, FakeSearchClient()).run(
-        _request()
-    )
-
-    assert json.loads(output) == {
-        "answer": "根拠となる文書が見つからず、お答えできません",
-        "filepaths": [],
-        "references": [],
-        "imageExplanations": [],
-    }
-    assert len(provider.received) == 2
-
-
-async def test_run_branch_contains_ignores_case_and_surrounding_text() -> None:
-    """条件分岐の「含む」は、大文字小文字を区別せず、前後に文字があっても「はい」になること"""
-    provider = SequenceProvider(answers=["回答", "結論: ok です"])
-
-    output = await _workflow(rag_check_flow_data(), provider, FakeSearchClient()).run(
-        _request()
-    )
-
-    assert json.loads(output)["answer"] == "回答"
-
-
-async def test_run_retrieval_variable_joins_contents_with_blank_line() -> None:
-    """検索ノードの `{{ret.contexts_text}}` が、引用資料の本文を、空行で区切ってつないだ文字列になること"""
-    data = rag_check_flow_data()
-    end_ok = next(n for n in data["nodes"] if n["id"] == "end-ok")
-    end_ok["config"]["output"] = "{{ret.contexts_text}}"
-    provider = SequenceProvider(answers=["回答", "OK"])
-
-    output = await _workflow(data, provider, FakeSearchClient()).run(_request())
-
-    answer = json.loads(output)["answer"]
-    first, second = answer.split("\n\n")
-    assert "5営業日以内" in first
-    assert second == "就業規則の抜粋。"
-
-
 async def test_run_retrieval_failure_names_retrieval_node() -> None:
     """検索アダプターが失敗したら、検索ノードの名前が付いた失敗になり、生成AI は動かないこと"""
 
@@ -510,34 +539,6 @@ async def test_run_retrieval_failure_names_retrieval_node() -> None:
         )
 
     assert provider.received == []
-
-
-async def test_run_branch_on_empty_variable_takes_true_side() -> None:
-    """演算子 empty は、変数が空のとき（会話履歴がない `{{history}}`）「はい」になること"""
-    data = flow_data()
-    data["nodes"] = [n for n in data["nodes"] if n["id"] not in ("draft", "polish")]
-    data["nodes"][1:1] = [
-        # 会話履歴がないとき {{history}} は空の文字列になる
-        {"id": "blank", "type": "template", "config": {"text": "{{history}}"}},
-        {
-            "id": "check",
-            "type": "branch",
-            "config": {"variable": "blank.text", "operator": "empty"},
-        },
-        {"id": "end-yes", "type": "end", "config": {"output": "空でした"}},
-    ]
-    end = next(n for n in data["nodes"] if n["id"] == "end")
-    end["config"]["output"] = "空ではありません"
-    data["edges"] = [
-        {"source": "start", "target": "blank"},
-        {"source": "blank", "target": "check"},
-        {"source": "check", "target": "end-yes", "sourceHandle": "true"},
-        {"source": "check", "target": "end", "sourceHandle": "false"},
-    ]
-
-    output = await _workflow(data, SequenceProvider()).run(_request())
-
-    assert json.loads(output)["answer"] == "空でした"
 
 
 @pytest.mark.parametrize(
@@ -596,3 +597,35 @@ async def test_run_retrieval_with_unreadable_output_names_retrieval_node(
         )
 
     assert provider.received == []
+
+
+async def test_run_traced_says_when_checked_history_is_absent() -> None:
+    """会話履歴を渡す設定でも、入力に会話履歴がないときは、そう分かるように記録すること"""
+    data = flow_data()
+    _node(data, "draft")["config"]["includeHistory"] = True
+    provider = SequenceProvider(answers=["a", "b"])
+
+    trace = await _workflow(data, provider).run_traced(_request())
+
+    draft_inputs = {i["label"]: i["value"] for i in trace.steps[1].inputs}
+    assert draft_inputs["会話履歴"] == "渡す設定（今回の入力にはなし）"
+    assert draft_inputs["添付ファイル"] == "渡していない"
+
+
+async def test_run_include_question_is_ignored_when_question_passes_through() -> None:
+    """検索を素通りしてきた文章が質問そのものなら、「元の質問も渡す」でも二重に送らず、資料があるときの添付は送れないと記録すること"""
+    data = rag_check_flow_data()
+    _node(data, "answer")["config"].update(includeQuestion=True, includeAttachment=True)
+    inputs = {
+        SLOT_QUESTION: _slot(QUESTION),
+        SLOT_ATTACHMENT: _slot("添付の本文", "memo.txt"),
+    }
+    provider = SequenceProvider(answers=["回答", "OK"])
+
+    trace = await _workflow(data, provider, FakeSearchClient()).run_traced(
+        _request(inputs)
+    )
+
+    answer_inputs = {i["label"]: i["value"] for i in trace.steps[2].inputs}
+    assert answer_inputs["送った文章"] == QUESTION
+    assert answer_inputs["添付ファイル"].startswith("渡していない")

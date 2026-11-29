@@ -290,7 +290,7 @@ async def test_retrieval_output_missing_is_attributed_to_retrieval_node() -> Non
 async def test_execute_runs_saved_flow_workflow_with_two_llm_calls(
     tmp_path: Path,
 ) -> None:
-    """保存した版 2（推敲）を、server-local と同じ execute で動かすと、2 回目のプロンプトに 1 回目の回答が入り、最終回答が返ること"""
+    """保存した版 3（推敲）を、server-local と同じ execute で動かすと、2 回目に 1 回目の回答が線で渡り、最終回答が返ること"""
     provider = SequenceProvider(answers=["下書きの本文", "推敲した回答"])
     settings = make_settings(WAHA_STUDIO_DIR=str(tmp_path))
     async with running_emulator(settings, provider=provider) as (_, client):
@@ -303,12 +303,12 @@ async def test_execute_runs_saved_flow_workflow_with_two_llm_calls(
     assert executed == "SUCCESS"
     assert json.loads(output)["answer"] == "推敲した回答"
     first, second = provider.received
-    assert first.last_user_text() == f"{QUESTION} に回答してください"
-    assert "下書きの本文" in second.last_user_text()
+    assert first.last_user_text() == f"次の質問に回答してください\n\n{QUESTION}"
+    assert second.last_user_text() == "次の下書きの誤りを直してください\n\n下書きの本文"
 
 
 async def test_execute_flow_failure_names_the_failed_node(tmp_path: Path) -> None:
-    """版 2 の生成AI が失敗したとき、失敗理由に、ノードの名前が付くこと"""
+    """版 3 の生成AI が失敗したとき、失敗理由に、ノードの名前が付くこと"""
     provider = ScriptedProvider(reasoning=[], error=RuntimeError("boom"))
     settings = make_settings(WAHA_STUDIO_DIR=str(tmp_path))
     async with running_emulator(settings, provider=provider) as (_, client):

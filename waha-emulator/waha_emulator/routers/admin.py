@@ -258,7 +258,7 @@ def delete_workflow(request: Request, graph_id: str) -> Response:
 @router.post("/{graph_id}/run")
 async def run_workflow(
     request: Request, graph_id: str, body: DefinitionBody
-) -> dict[str, str]:
+) -> dict[str, Any]:
     """保存したワークフローを、質問 1 つで 1 回動かす（画面の試し実行）。
 
     Parameters
@@ -272,25 +272,24 @@ async def run_workflow(
 
     Returns
     -------
-    dict[str, str]
-        `{"output": outputfile の中身}`。
+    dict[str, Any]
+        `output`（outputfile の中身。失敗は null）・`error`（ノードの失敗の理由）・
+        `steps`（ノードごとの受け取ったもの・渡したもの）。ノードの失敗も 200 で返す。
 
     Raises
     ------
     HTTPException
-        本文が不正・質問が空か長い（400）、ワークフローがない（404）、
-        ワークフローが失敗（502）、時間切れ（504）。
+        本文が不正・質問が空か長い（400）、ワークフローがない（404）、時間切れ（504）。
     """
     question = body.get("question") if isinstance(body, dict) else None
     if not isinstance(question, str):
         raise HTTPException(HTTPStatus.BAD_REQUEST, "question（文字列）が必要です")
     try:
-        output = await _service(request).run(graph_id, question)
+        return await _service(request).run(graph_id, question)
     except StudioNotFoundError as e:
         raise _not_found() from e
     except StudioRunError as e:
         raise HTTPException(e.status, str(e)) from e
-    return {"output": output}
 
 
 @catalog_router.get("/property-catalog")
