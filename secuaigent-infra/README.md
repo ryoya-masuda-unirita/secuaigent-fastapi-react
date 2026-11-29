@@ -337,7 +337,7 @@ RDS は、手動で停止しても、AWS が 7 日後に自動で再起動しま
 移植元の `scripts/db-init`（pgvector の拡張とアプリ用ロールの作成）は、持ち込んでいません。
 
 - `server/`（この RDS をアプリの DB として使う側）は、pgvector を使っていない
-- `generative-ai-adapter/embedding-adapter` は、ベクトル DB の種類として「PostgreSQL(PGVector)」を扱える。ただし接続先は、アダプタの設定（`VectorDBConfig`）で指定される別の DB（`onprem/vector-db` など）で、**この RDS が自動的にその役を担うわけではない**
+- `generative-ai-adapter/embedding-adapter` は、ベクトル DB の種類として「PostgreSQL(PGVector)」を扱える。ただし接続先は、アダプタの設定（`VectorDBConfig`）で指定される別の DB（`onprem/secuaigent-onprem-db` など）で、**この RDS が自動的にその役を担うわけではない**
 - この RDS をベクトル DB として使う場合は、事前に `CREATE EXTENSION vector` と、アプリ用ロールの作成が要る。別の変更として扱うこと
 
 ## シークレット（Secrets Manager）

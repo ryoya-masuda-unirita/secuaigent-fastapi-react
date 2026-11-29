@@ -17,6 +17,7 @@ from generative_ai_core.retrieval.models import (
 from generative_ai_core.retrieval.pgroonga_gateway import JdbcPgroongaSearchGateway
 from generative_ai_core.retrieval.query_embedding import echo_vector
 from generative_ai_core.retrieval.runtime import CoreRetrievalRuntime
+from generative_ai_core.vector.schema import qualified_table_name
 from generative_ai_core.vector.target import (
     CoreVectorDbTarget,
     connect,
@@ -64,19 +65,21 @@ def target() -> CoreVectorDbTarget:
         TABLE,
         False,
     )
+    # 検索は VECTOR_DB_SCHEMA のスキーマを見るので、同じスキーマに作る
+    qualified = qualified_table_name(TABLE)
     with connect(base) as conn:
-        conn.execute(f"DROP TABLE IF EXISTS public.{TABLE}")
+        conn.execute(f"DROP TABLE IF EXISTS {qualified}")
         conn.execute(
-            f"CREATE TABLE public.{TABLE} (id uuid PRIMARY KEY, fileid text NOT NULL, "
+            f"CREATE TABLE {qualified} (id uuid PRIMARY KEY, fileid text NOT NULL, "
             "filepath text, content text NOT NULL, embedding vector(1536) NOT NULL)"
         )
         conn.execute(
-            f"CREATE INDEX {TABLE}_pgroonga_content_idx ON public.{TABLE} USING pgroonga (content)"
+            f"CREATE INDEX {TABLE}_pgroonga_content_idx ON {qualified} USING pgroonga (content)"
         )
         for chunk_id, file_id, path, content in DOCS:
             vector = "[" + ",".join(repr(v) for v in echo_vector(content)) + "]"
             conn.execute(
-                f"INSERT INTO public.{TABLE} VALUES (%s, %s, %s, %s, %s::vector)",
+                f"INSERT INTO {qualified} VALUES (%s, %s, %s, %s, %s::vector)",
                 (chunk_id, file_id, path, content, vector),
             )
         ensure_age_session(conn)

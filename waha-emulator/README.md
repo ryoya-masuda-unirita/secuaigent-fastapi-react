@@ -38,6 +38,7 @@ curl -s "$BASE/endsession?sessionid=$SID"                                   # �
 
 - `execute` のサービス ID（`any-service`）は、ワークフローに登録がなければ既定のワークフロー（`echo`）で動く
 - uvicorn のアクセスログは出さない（`startsession` のクエリの authkey がログに残るため）。止めるときは Ctrl+C
+- onprem の DB（`secuaigent-onprem-db`、ホストから `127.0.0.1:15432`）に学習・検索するときは、onprem の compose と同じく `VECTOR_DB_SCHEMA=vector` を付けて起動する。付けないと移植元どおり `public` のテーブルを使い、compose のエミュレーターが学習した `vector` のテーブルが見えない
 
 ## やりたいこと別の手順
 

@@ -731,6 +731,33 @@ def test_schema_initializer_runs_idempotent_ddl() -> None:
     ) in sqls
 
 
+def test_schema_initializer_does_not_create_public_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """既定（public）では CREATE SCHEMA を流さないこと"""
+    monkeypatch.delenv("VECTOR_DB_SCHEMA", raising=False)
+    db = FakeDb(lambda sql, _p: ([(True,)], 1) if "pg_constraint" in sql else None)
+    PgVectorSchemaInitializer(JdbcTemplate(TARGET, db.factory)).initialize("docs")
+    assert not any(s.startswith("CREATE SCHEMA") for s in db.sqls())
+
+
+def test_schema_initializer_creates_configured_schema_before_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """VECTOR_DB_SCHEMA=vector のとき、テーブルの前にスキーマを作り、vector のテーブルを作ること"""
+    monkeypatch.setenv("VECTOR_DB_SCHEMA", "vector")
+    db = FakeDb(lambda sql, _p: ([(True,)], 1) if "pg_constraint" in sql else None)
+    PgVectorSchemaInitializer(JdbcTemplate(TARGET, db.factory)).initialize("docs")
+    sqls = db.sqls()
+    schema_at = sqls.index("CREATE SCHEMA IF NOT EXISTS vector")
+    table_at = next(
+        i
+        for i, s in enumerate(sqls)
+        if s.startswith("CREATE TABLE IF NOT EXISTS vector.docs")
+    )
+    assert schema_at < table_at
+
+
 def test_schema_initializer_keeps_existing_primary_key() -> None:
     """主キーが既にあれば追加しないこと"""
     db = FakeDb(lambda sql, _p: ([(True,)], 1) if "pg_constraint" in sql else None)

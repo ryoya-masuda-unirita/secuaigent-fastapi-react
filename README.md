@@ -32,12 +32,12 @@ docker compose up -d --build   # 初回は数分。DB・デモデータ・画面
 ```bash
 docker rm -f naw-fastapi-postgres naw-fastapi-vector-db naw-fastapi-redis naw-fastapi-localstack naw-fastapi-backend naw-fastapi-frontend
 docker compose up -d --build                          # ルート。新しいボリュームで DB・seed から作り直す
-(cd onprem && docker compose -p naw-onprem down -v)   # 古いオンプレの compose（プロジェクト名 naw-onprem）を止めてボリュームも消す
+(cd onprem && docker compose -p naw-onprem down -v --remove-orphans)   # 古いオンプレの compose（プロジェクト名 naw-onprem）を止める。vector-db はファイルから消えたので --remove-orphans が要る
 (cd onprem && docker compose up -d --build)
 docker exec -i secuaigent-postgres psql -U root -d postgres < onprem/cloud-seed.sql
 ```
 
-古いボリューム（`docker volume ls | grep naw`）が要らなければ `docker volume rm` で消してよい。
+古いボリューム（`docker volume ls | grep naw`。`naw-onprem_vector-db-data` はファイルから消えたため `down -v` では消えない）が要らなければ `docker volume rm` で消してよい。
 
 ## 詳しくはここ
 
