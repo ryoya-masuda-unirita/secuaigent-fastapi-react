@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from datetime import datetime
 
 import sqlalchemy as sa
-from sqlalchemy import func, select
+from sqlalchemy import func, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql import Subquery
@@ -10,6 +10,7 @@ from sqlalchemy.sql import Subquery
 from app.core.search import escape_like_pattern
 from app.core.sort import SortOrder, build_order_by
 from app.models.file import File, FileStatus
+from app.models.local_feedback_learning_file import LocalFeedbackLearningFile
 
 # 移植元は`Pageable`でエンティティの項目名をそのまま並べ替えキーにするため、`userId`は
 # ユーザー名ではなく`user_id`列、`status`は序数（ENABLE→DISABLE→DELETED）で並べ替える。
@@ -29,7 +30,7 @@ class FileRepository:
         """対象ごとに、最新の有効な学習ファイルの学習先フォルダを1件ずつ返す副問い合わせを作る。
 
         移植元 `FileRepository.LATEST_LEARNING_FOLDER` と同じく、削除・無効化したファイルは
-        候補から外し、作成日時が新しい順（同時刻ならIDの大きい順）の先頭を採る。移植元の
+        候補から外し、ローカル学習の未削除の参照も候補に含めて、作成日時が新しい順（同時刻ならIDの大きい順）の先頭を採る。移植元の
         `DISTINCT ON` は PostgreSQL 専用のため、SQLite でも動くようウィンドウ関数で選ぶ。
 
         Parameters
@@ -45,22 +46,39 @@ class FileRepository:
             `subject_id`（ルームIDまたはフィードバックID）と `index_id` の列を持つ副問い合わせ。
         """
         subject = File.room_id if by_room else File.feedback_id
-        ranked = (
+        local = LocalFeedbackLearningFile
+        local_subject = local.room_id if by_room else local.feedback_id
+        # 移植元 `ENABLED_LEARNING_FILES` と同じく、クラウドの有効なファイルとローカルの
+        # 未削除の参照（NAW-1415）を合わせた中から最新を採る
+        learning_files = union_all(
             select(
                 subject.label("subject_id"),
                 File.index_id.label("index_id"),
+                File.created_at.label("created_at"),
+                File.id.label("id"),
+            ).where(File.tenant_id == tenant_id, File.status == FileStatus.ENABLE),
+            select(
+                local_subject.label("subject_id"),
+                local.index_id.label("index_id"),
+                local.created_at.label("created_at"),
+                local.id.label("id"),
+            ).where(local.tenant_id == tenant_id, local.deleted.is_(False)),
+        ).subquery("learning_files")
+        ranked = (
+            select(
+                learning_files.c.subject_id,
+                learning_files.c.index_id,
                 func.row_number()
                 .over(
-                    partition_by=subject,
-                    order_by=(File.created_at.desc(), File.id.desc()),
+                    partition_by=learning_files.c.subject_id,
+                    order_by=(
+                        learning_files.c.created_at.desc(),
+                        learning_files.c.id.desc(),
+                    ),
                 )
                 .label("rank"),
             )
-            .where(
-                File.tenant_id == tenant_id,
-                File.status == FileStatus.ENABLE,
-                subject.is_not(None),
-            )
+            .where(learning_files.c.subject_id.is_not(None))
             .subquery("ranked_learning_files")
         )
         return (
@@ -132,6 +150,50 @@ class FileRepository:
         """
         latest = FileRepository.latest_learning_folders_subquery(tenant_id, by_room)
         stmt = select(latest.c.subject_id).where(latest.c.index_id == index_id)
+        result = await session.execute(stmt)
+        return list(result.scalars().all())
+
+    @staticmethod
+    async def find_feedback_learning_files(
+        tenant_id: str,
+        feedback_id: str | None,
+        room_id: str | None,
+        session: AsyncSession,
+    ) -> list[File]:
+        """対象に紐づく未削除のクラウド学習ファイルを新しい順に取得する。
+
+        移植元 `FeedbackLearningFileRepository.findCloudFiles` に対応する。
+
+        Parameters
+        ----------
+        tenant_id : str
+            テナントID。
+        feedback_id : str | None
+            フィードバックID。`room_id` と排他。
+        room_id : str | None
+            ルームID。`feedback_id` と排他。
+        session : AsyncSession
+            非同期DBセッション。
+
+        Returns
+        -------
+        list[File]
+            学習ファイル一覧。作成日時の新しい順（同時刻はIDの大きい順）。
+        """
+        subject = (
+            File.room_id == room_id
+            if room_id is not None
+            else File.feedback_id == feedback_id
+        )
+        stmt = (
+            select(File)
+            .where(
+                File.tenant_id == tenant_id,
+                File.status != FileStatus.DELETED,
+                subject,
+            )
+            .order_by(File.created_at.desc(), File.id.desc())
+        )
         result = await session.execute(stmt)
         return list(result.scalars().all())
 

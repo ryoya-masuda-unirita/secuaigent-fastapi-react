@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, File, Query, UploadFile, status
+from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_session
@@ -6,6 +7,7 @@ from app.core.file_storage import FileStorage, get_file_storage
 from app.core.security import get_verified_tenant_id, require_admin_or_group_admin
 from app.core.sort import SortOrder, sort_query
 from app.models.user import User
+from app.schemas.feedback_learning_file import FeedbackLearningFileResponse
 from app.schemas.index import (
     IndexAdditionalLearningForm,
     IndexRequest,
@@ -102,19 +104,26 @@ async def sync_index(
 
 
 @admin_router.post(
-    "/{index_id}/additionalLearning", status_code=status.HTTP_204_NO_CONTENT
+    "/{index_id}/additionalLearning",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_model=None,
+    responses={200: {"model": FeedbackLearningFileResponse}},
 )
 async def add_additional_learning(
     index_id: str,
     content: UploadFile = File(...),
     form: IndexAdditionalLearningForm = Depends(),
+    include_file: bool = Query(False, alias="includeFile"),
     x_tenant_id: str = Depends(get_verified_tenant_id),
     current_user: User = Depends(require_admin_or_group_admin),
     storage: FileStorage = Depends(get_file_storage),
     session: AsyncSession = Depends(get_session),
-) -> None:
-    """インデックスへ追加学習用のファイルを登録する"""
-    await IndexService.additional_learning(
+) -> Response | FeedbackLearningFileResponse:
+    """インデックスへ追加学習用のファイルを登録する。
+
+    `includeFile=true` のときは、学習したファイルの情報を200で返す（移植元 NAW-1415）。
+    """
+    learned_file = await IndexService.additional_learning(
         index_id,
         x_tenant_id,
         current_user,
@@ -124,3 +133,8 @@ async def add_additional_learning(
         storage,
         session,
     )
+    if include_file:
+        return JSONResponse(
+            FeedbackLearningFileResponse.from_file(learned_file).model_dump(mode="json")
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
