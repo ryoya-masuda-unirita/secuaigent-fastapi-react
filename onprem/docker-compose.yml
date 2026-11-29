@@ -1,4 +1,4 @@
-name: naw-onprem
+name: secuaigent-onprem
 
 services:
   # 社内の SECURE の窓口（ブラウザから質問を受け、Waha! で回答を作る）
@@ -46,6 +46,8 @@ services:
       WAHA_STUDIO_DIR: ${WAHA_STUDIO_DIR:-/app/data/workflows}
       # サービス ID ごとの設定（/app/config の例、Bedrock の定義など）。Bedrock の拡張とは別に使う
       WAHA_WORKFLOWS_FILE: ${WAHA_WORKFLOWS_FILE:-}
+      # アダプタがベクトルのテーブルを置くスキーマ（オンプレの DB の vector スキーマ。#645）
+      VECTOR_DB_SCHEMA: ${VECTOR_DB_SCHEMA:-vector}
       # bedrock-ext: Bedrock で動かすときだけ使う（手順は README の「Bedrock で動かす」）
       BEDROCK_API_KEY: ${BEDROCK_API_KEY:-}  # bedrock-ext
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -81,21 +83,23 @@ services:
       waha-emulator:
         condition: service_healthy
 
-  # アダプタが使うベクトルDB（PostgreSQL + pgvector + PGroonga + Apache AGE）
-  vector-db:
-    build: ./vector-db
+  # オンプレの DB（PostgreSQL + pgvector + PGroonga + Apache AGE）。アダプタのベクトルは vector スキーマ、
+  # ワークフローの保存（#644）は waha スキーマに置く
+  secuaigent-onprem-db:
+    build: ./secuaigent-onprem-db
+    container_name: secuaigent-onprem-db
     ports:
       - "127.0.0.1:15432:5432"
     environment:
-      POSTGRES_DB: onprem_vector
-      POSTGRES_USER: onprem_vector
-      POSTGRES_PASSWORD: onprem_vector_password
+      POSTGRES_DB: secuaigent_onprem
+      POSTGRES_USER: secuaigent_onprem
+      POSTGRES_PASSWORD: secuaigent_onprem_password
       TZ: Asia/Tokyo
     volumes:
-      - vector-db-data:/var/lib/postgresql/data
-      - ./vector-db/init:/docker-entrypoint-initdb.d:ro
+      - secuaigent-onprem-db-data:/var/lib/postgresql/data
+      - ./secuaigent-onprem-db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U onprem_vector -d onprem_vector"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U secuaigent_onprem -d secuaigent_onprem"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -104,4 +108,4 @@ volumes:
   server-local-data:
   stream-output:
   waha-workflows:
-  vector-db-data:
+  secuaigent-onprem-db-data:

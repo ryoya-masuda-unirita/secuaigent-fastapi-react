@@ -7,7 +7,7 @@ services:
   # backend の DB（PostgreSQL）
   postgres:
     image: postgres:18
-    container_name: naw-fastapi-postgres
+    container_name: secuaigent-postgres
     environment:
       POSTGRES_DB: postgres
       POSTGRES_USER: root
@@ -17,7 +17,7 @@ services:
     ports:
       - "5433:5432"
     volumes:
-      - naw_fastapi_pgdata:/var/lib/postgresql
+      - secuaigent_postgres_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U root -d postgres"]
       interval: 5s
@@ -25,21 +25,21 @@ services:
       retries: 20
 
   # クラウドの RAG のベクトル DB（pgvector）。#461。bedrock-ext と同じ Python 版だけの拡張
-  # backend からは postgresql://vector@vector-db:5432/vector（パスワード vector）
+  # backend からは postgresql://secuaigent_vector@vector-db:5432/secuaigent_vector（パスワード secuaigent_vector_password）
   vector-db:
     image: pgvector/pgvector:pg17
-    container_name: naw-fastapi-vector-db
+    container_name: secuaigent-vector-db
     environment:
-      POSTGRES_DB: vector
-      POSTGRES_USER: vector
-      POSTGRES_PASSWORD: vector
+      POSTGRES_DB: secuaigent_vector
+      POSTGRES_USER: secuaigent_vector
+      POSTGRES_PASSWORD: secuaigent_vector_password
       TZ: Asia/Tokyo
     ports:
       - "5434:5432"
     volumes:
-      - naw_fastapi_vectordata:/var/lib/postgresql/data
+      - secuaigent_vector_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U vector -d vector"]
+      test: ["CMD-SHELL", "pg_isready -U secuaigent_vector -d secuaigent_vector"]
       interval: 5s
       timeout: 5s
       retries: 20
@@ -47,11 +47,11 @@ services:
   # ログインセッションの保存先
   redis:
     image: redis:7
-    container_name: naw-fastapi-redis
+    container_name: secuaigent-redis
     ports:
       - "6380:6379"
     volumes:
-      - naw_fastapi_redisdata:/data
+      - secuaigent_redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -61,14 +61,14 @@ services:
   # AWS（S3・SQS）の偽物。ユーザーの一括登録で使う
   localstack:
     image: localstack/localstack:3
-    container_name: naw-fastapi-localstack
+    container_name: secuaigent-localstack
     environment:
       SERVICES: s3,sqs
       DEFAULT_REGION: ap-northeast-1
     ports:
       - "4566:4566"
     volumes:
-      - naw_fastapi_localstack_data:/var/lib/localstack
+      - secuaigent_localstack_data:/var/lib/localstack
       - ./server/localstack-init.sh:/etc/localstack/init/ready.d/init-aws.sh
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:4566/_localstack/health"]
@@ -81,10 +81,10 @@ services:
     build:
       context: ./server
       dockerfile: Dockerfile.dev
-    image: naw-fastapi-backend
+    image: secuaigent-backend
     volumes:
       - ./server:/app
-      - naw_fastapi_backend_venv:/app/.venv
+      - secuaigent_backend_venv:/app/.venv
     # 値は .env.example（既定値）。変えたい値は .env に書く（あとに読むので勝つ。.env がなくても動く）
     env_file:
       - .env.example
@@ -115,16 +115,16 @@ services:
     build:
       context: ./server
       dockerfile: Dockerfile.dev
-    image: naw-fastapi-backend
+    image: secuaigent-backend
     volumes:
       - ./server:/app
-      - naw_fastapi_backend_venv:/app/.venv
+      - secuaigent_backend_venv:/app/.venv
     # 値は .env.example（既定値）。変えたい値は .env に書く（あとに読むので勝つ。.env がなくても動く）
     env_file:
       - .env.example
       - path: .env
         required: false
-    container_name: naw-fastapi-backend
+    container_name: secuaigent-backend
     ports:
       # ログイン用のデータ（admin / admin@1234）が入るため、既定はホストの 127.0.0.1 だけに公開する（BACKEND_HOST で変える）
       - "${BACKEND_HOST:-127.0.0.1}:${BACKEND_PORT:-8001}:8000"
@@ -146,7 +146,7 @@ services:
     build:
       context: ./client
       dockerfile: Dockerfile.dev
-    container_name: naw-fastapi-frontend
+    container_name: secuaigent-frontend
     environment:
       # ブラウザ（ホスト）から見た backend の URL
       VITE_API_URL: http://localhost:${BACKEND_PORT:-8001}
@@ -162,8 +162,8 @@ services:
         condition: service_healthy
 
 volumes:
-  naw_fastapi_vectordata:
-  naw_fastapi_pgdata:
-  naw_fastapi_redisdata:
-  naw_fastapi_localstack_data:
-  naw_fastapi_backend_venv:
+  secuaigent_vector_data:
+  secuaigent_postgres_data:
+  secuaigent_redis_data:
+  secuaigent_localstack_data:
+  secuaigent_backend_venv:

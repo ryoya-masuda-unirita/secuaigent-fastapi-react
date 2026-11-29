@@ -1,8 +1,8 @@
 """実際の PostgreSQL（pgvector + PGroonga + Apache AGE）に接続する確認。
 
 通常のテストでは動かさない（`NAW_RETRIEVAL_REAL_DB=host:port` を設定したときだけ）。接続先は
-`onprem/vector-db` の Docker と同じ構成で、DB・ユーザー `onprem_vector`、パスワード
-`onprem_vector_password`。結果は docs/issue-299/08_動作確認.md に貼る。
+`onprem/secuaigent-onprem-db` の Docker と同じ構成で、DB・ユーザー `secuaigent_onprem`、パスワード
+`secuaigent_onprem_password`。結果は docs/issue-299/08_動作確認.md に貼る。
 """
 
 import os
@@ -57,7 +57,12 @@ def target() -> CoreVectorDbTarget:
         接続先。
     """
     base = CoreVectorDbTarget.pg_vector(
-        HOST, "onprem_vector", "onprem_vector_password", "onprem_vector", TABLE, False
+        HOST,
+        "secuaigent_onprem",
+        "secuaigent_onprem_password",
+        "secuaigent_onprem",
+        TABLE,
+        False,
     )
     with connect(base) as conn:
         conn.execute(f"DROP TABLE IF EXISTS public.{TABLE}")

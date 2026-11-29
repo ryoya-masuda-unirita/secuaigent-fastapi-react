@@ -20,7 +20,7 @@ npm run spec:all
 ```
 
 - 必要なもの: Docker（compose v2）と Node.js 22.18 以上
-- カテゴリ 20〜22（Waha!・オンプレ側）を流すときは、さらに [uv](https://docs.astral.sh/uv/) が要ります。ホストで `waha-emulator/` を `uv run uvicorn` で起動するためです。初回は、`onprem/vector-db` のイメージのビルド（Apache AGE のコンパイル。上限 900 秒）が長くかかります
+- カテゴリ 20〜22（Waha!・オンプレ側）を流すときは、さらに [uv](https://docs.astral.sh/uv/) が要ります。ホストで `waha-emulator/` を `uv run uvicorn` で起動するためです。初回は、`onprem/secuaigent-onprem-db` のイメージのビルド（Apache AGE のコンパイル。上限 900 秒）が長くかかります
 
 ## このモジュールは何のためにあるか
 
@@ -121,7 +121,7 @@ E2E_SPEC_PROJECT=naw-e2e-spec-b E2E_SPEC_FRONTEND_PORT=55283 E2E_SPEC_BACKEND_PO
 
 `docker/compose.yml` を、**別のプロジェクト名 `naw-e2e-spec`・別ポート**で起動します。中身は、backend・frontend・PostgreSQL・Redis・LocalStack・LLM のモックです。デモデータ（`server/seed.sql` + `server/seed-demo.sql`）が入ります。
 
-- 既存の開発用コンテナ（`naw-fastapi-*`）・`e2e-explorer`（55173/58000）には触れません。ネットワーク・ボリューム・イメージ名（`naw-e2e-spec-backend`）も別です
+- 既存の開発用コンテナ（`secuaigent-*`）・`e2e-explorer`（55173/58000）には触れません。ネットワーク・ボリューム・イメージ名（`naw-e2e-spec-backend`）も別です
 - ホストに公開するのは、画面（`127.0.0.1:55273`）と backend（`127.0.0.1:58100`）だけです
 - `env:up` は、標準の seed に無いシステム管理者（`system-admin`、`docker/spec-seed.sql`）を追加します
 - **安全策**: 実行先の URL がローカル（`localhost`・`127.0.0.1`・`::1`）以外のときは、起動もテストも拒否します（テストはデータを作成・削除するため）

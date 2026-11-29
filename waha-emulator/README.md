@@ -356,8 +356,8 @@ curl -X POST http://127.0.0.1:8091/admin/workflows -H 'content-type: application
     "learn-svc": {
       "adapter": "embedding", "operation": "learn", "defaultSplitLength": 1000,
       "properties": {"VENDOR": "Echo", "URL": "http://echo.invalid", "API_KEY": "echo", "MODEL_NAME": "echo",
-        "TENANT_ID": "tenant-a", "VDB_VENDOR": "PostgreSQL(PGVector)", "VDB_URL": "vector-db:5432",
-        "VDB_USER_NAME": "onprem_vector", "VDB_PASSWORD": "onprem_vector_password", "VDB_DATABASE_NAME": "onprem_vector",
+        "TENANT_ID": "tenant-a", "VDB_VENDOR": "PostgreSQL(PGVector)", "VDB_URL": "secuaigent-onprem-db:5432",
+        "VDB_USER_NAME": "secuaigent_onprem", "VDB_PASSWORD": "secuaigent_onprem_password", "VDB_DATABASE_NAME": "secuaigent_onprem",
         "VDB_TABLE_NAME": "docs"}
     }
   }

@@ -1,7 +1,7 @@
 \set ON_ERROR_STOP on
 
 -- 開発用シードデータ
--- 実行: docker exec -i naw-fastapi-postgres psql -U root -d postgres < server/seed.sql
+-- 実行: docker exec -i secuaigent-postgres psql -U root -d postgres < server/seed.sql
 
 -- テストテナント
 INSERT INTO tenants (id, name, owner)

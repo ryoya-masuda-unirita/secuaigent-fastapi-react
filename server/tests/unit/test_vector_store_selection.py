@@ -76,13 +76,15 @@ class TestVectorStoreSelection:
 
     async def test_rag_uses_pgvector_for_postgresql_vdb(self) -> None:
         """VDB の接続先が PostgreSQL なら、pgvector で検索されること"""
-        pg_search, _, _ = await _run(_vdb("postgresql://vector@vector-db:5432/vector"))
+        pg_search, _, _ = await _run(
+            _vdb("postgresql://secuaigent_vector@vector-db:5432/secuaigent_vector")
+        )
 
         pg_search.assert_awaited_once()
         assert pg_search.await_args is not None
         args = pg_search.await_args.args
         assert args[:3] == (
-            "postgresql://vector@vector-db:5432/vector",
+            "postgresql://secuaigent_vector@vector-db:5432/secuaigent_vector",
             "vdb-password",
             "tenant-1",
         )

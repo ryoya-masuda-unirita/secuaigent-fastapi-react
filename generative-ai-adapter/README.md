@@ -105,23 +105,25 @@ server-local から「こんにちは、通しの確認です」（履歴 2 件�
 
 ## 実 DB での確認
 
-自動テストは DB に接続しない（偽の接続）。実 DB で確かめるには、`onprem/vector-db` のイメージ（pgvector + PGroonga + Apache AGE）を使う。
+自動テストは DB に接続しない（偽の接続）。実 DB で確かめるには、`onprem/secuaigent-onprem-db` のイメージ（pgvector + PGroonga + Apache AGE）を使う。
 
 ```bash
-docker build -t naw-onprem-vector-db onprem/vector-db
-docker run -d --name naw-vdb -e POSTGRES_DB=onprem_vector -e POSTGRES_USER=onprem_vector \
-  -e POSTGRES_PASSWORD=onprem_vector_password -p 127.0.0.1:35432:5432 \
-  -v "$PWD/onprem/vector-db/init:/docker-entrypoint-initdb.d:ro" naw-onprem-vector-db
+docker build -t secuaigent-onprem-db onprem/secuaigent-onprem-db
+docker run -d --name secuaigent-onprem-db-test -e POSTGRES_DB=secuaigent_onprem -e POSTGRES_USER=secuaigent_onprem \
+  -e POSTGRES_PASSWORD=secuaigent_onprem_password -p 127.0.0.1:35432:5432 \
+  -v "$PWD/onprem/secuaigent-onprem-db/init:/docker-entrypoint-initdb.d:ro" secuaigent-onprem-db
 ```
 
 接続先（環境変数）:
 
 - `VDB_URL=127.0.0.1:35432`
-- `VDB_USER_NAME=onprem_vector`
-- `VDB_PASSWORD=onprem_vector_password`
-- `VDB_DATABASE_NAME=onprem_vector`
+- `VDB_USER_NAME=secuaigent_onprem`
+- `VDB_PASSWORD=secuaigent_onprem_password`
+- `VDB_DATABASE_NAME=secuaigent_onprem`
 - `VDB_TABLE_NAME=<テーブル名>`
 - `VDB_VENDOR=PostgreSQL(PGVector)`
+
+ベクトルのテーブルを置くスキーマは環境変数 `VECTOR_DB_SCHEMA`（既定は移植元どおり `public`。onprem の compose は `vector`）。拡張（`vector` 型・PGroonga）は `public` に作るので、`search_path` は変えない。
 
 検索の実 DB 確認用テストは「検索アダプタ」の節を参照。
 
@@ -225,8 +227,8 @@ RAG チャットは「検索 → 生成AI」の順に 2 つのアダプタを動
 その他:
 
 - クエリの埋め込みは、プロパティ 30（OpenAI・AzureOpenAI・SecuAiGent）の埋め込み API。**Python 版だけ** `99`（Echo）は、HTTP なしの擬似ベクトル（文字 2-gram のハッシュ。同じ文章は同じベクトル）で、キーなしで動かせる
-- 動かして理解する手順（Docker の `onprem/vector-db` を使う）と、チャット 1 回のログの読み方は [docs/issue-299/08_動作確認.md](../docs/issue-299/08_動作確認.md) と [waha-emulator/README.md](../waha-emulator/README.md)
-- 実 DB の確認用テスト（通常は skip。`onprem/vector-db` と同じ構成の DB が必要）: `NAW_RETRIEVAL_REAL_DB=127.0.0.1:15432 uv run pytest generative-ai-core/tests/test_retrieval_real_postgres.py`
+- 動かして理解する手順（Docker の `onprem/secuaigent-onprem-db` を使う）と、チャット 1 回のログの読み方は [docs/issue-299/08_動作確認.md](../docs/issue-299/08_動作確認.md) と [waha-emulator/README.md](../waha-emulator/README.md)
+- 実 DB の確認用テスト（通常は skip。`onprem/secuaigent-onprem-db` と同じ構成の DB が必要）: `NAW_RETRIEVAL_REAL_DB=127.0.0.1:15432 uv run pytest generative-ai-core/tests/test_retrieval_real_postgres.py`
 
 ## Apache Tika の呼び方（移植元との違い）
 

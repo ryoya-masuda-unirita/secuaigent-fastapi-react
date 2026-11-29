@@ -19,7 +19,7 @@ from app.core.pgvector_store import (
     vector_literal,
 )
 
-ENDPOINT = "postgresql://vector@vector-db:5434/vector"
+ENDPOINT = "postgresql://secuaigent_vector@vector-db:5434/secuaigent_vector"
 PASSWORD = "s3cret-password"
 VECTOR = [0.5] * EMBEDDING_DIMENSIONS
 
@@ -116,9 +116,9 @@ class TestHelpers:
 
         assert arguments["host"] == "vector-db"
         assert arguments["port"] == 5434
-        assert arguments["user"] == "vector"
+        assert arguments["user"] == "secuaigent_vector"
         assert arguments["password"] == PASSWORD
-        assert arguments["database"] == "vector"
+        assert arguments["database"] == "secuaigent_vector"
 
     def test_default_port_is_used_when_omitted(self) -> None:
         """ポートを省略すると、5432 になること"""

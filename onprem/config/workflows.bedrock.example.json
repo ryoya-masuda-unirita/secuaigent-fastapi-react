@@ -24,10 +24,10 @@
           "API_KEY": "${BEDROCK_API_KEY}",
           "MODEL_NAME": "amazon.titan-embed-text-v1",
           "VDB_VENDOR": "PostgreSQL(PGVector)",
-          "VDB_URL": "vector-db:5432",
-          "VDB_USER_NAME": "onprem_vector",
-          "VDB_PASSWORD": "onprem_vector_password",
-          "VDB_DATABASE_NAME": "onprem_vector",
+          "VDB_URL": "secuaigent-onprem-db:5432",
+          "VDB_USER_NAME": "secuaigent_onprem",
+          "VDB_PASSWORD": "secuaigent_onprem_password",
+          "VDB_DATABASE_NAME": "secuaigent_onprem",
           "VDB_TABLE_NAME": "docs",
           "SEARCH_COUNT": "5"
         }
@@ -44,10 +44,10 @@
         "MODEL_NAME": "amazon.titan-embed-text-v1",
         "TENANT_ID": "tenant-default",
         "VDB_VENDOR": "PostgreSQL(PGVector)",
-        "VDB_URL": "vector-db:5432",
-        "VDB_USER_NAME": "onprem_vector",
-        "VDB_PASSWORD": "onprem_vector_password",
-        "VDB_DATABASE_NAME": "onprem_vector",
+        "VDB_URL": "secuaigent-onprem-db:5432",
+        "VDB_USER_NAME": "secuaigent_onprem",
+        "VDB_PASSWORD": "secuaigent_onprem_password",
+        "VDB_DATABASE_NAME": "secuaigent_onprem",
         "VDB_TABLE_NAME": "docs"
       }
     },
@@ -61,10 +61,10 @@
         "MODEL_NAME": "amazon.titan-embed-text-v1",
         "TENANT_ID": "tenant-default",
         "VDB_VENDOR": "PostgreSQL(PGVector)",
-        "VDB_URL": "vector-db:5432",
-        "VDB_USER_NAME": "onprem_vector",
-        "VDB_PASSWORD": "onprem_vector_password",
-        "VDB_DATABASE_NAME": "onprem_vector",
+        "VDB_URL": "secuaigent-onprem-db:5432",
+        "VDB_USER_NAME": "secuaigent_onprem",
+        "VDB_PASSWORD": "secuaigent_onprem_password",
+        "VDB_DATABASE_NAME": "secuaigent_onprem",
         "VDB_TABLE_NAME": "docs"
       }
     },
@@ -78,10 +78,10 @@
         "MODEL_NAME": "amazon.titan-embed-text-v1",
         "TENANT_ID": "tenant-default",
         "VDB_VENDOR": "PostgreSQL(PGVector)",
-        "VDB_URL": "vector-db:5432",
-        "VDB_USER_NAME": "onprem_vector",
-        "VDB_PASSWORD": "onprem_vector_password",
-        "VDB_DATABASE_NAME": "onprem_vector",
+        "VDB_URL": "secuaigent-onprem-db:5432",
+        "VDB_USER_NAME": "secuaigent_onprem",
+        "VDB_PASSWORD": "secuaigent_onprem_password",
+        "VDB_DATABASE_NAME": "secuaigent_onprem",
         "VDB_TABLE_NAME": "docs"
       }
     },
@@ -96,10 +96,10 @@
         "MODEL_NAME": "amazon.titan-embed-text-v1",
         "TENANT_ID": "tenant-default",
         "VDB_VENDOR": "PostgreSQL(PGVector)",
-        "VDB_URL": "vector-db:5432",
-        "VDB_USER_NAME": "onprem_vector",
-        "VDB_PASSWORD": "onprem_vector_password",
-        "VDB_DATABASE_NAME": "onprem_vector",
+        "VDB_URL": "secuaigent-onprem-db:5432",
+        "VDB_USER_NAME": "secuaigent_onprem",
+        "VDB_PASSWORD": "secuaigent_onprem_password",
+        "VDB_DATABASE_NAME": "secuaigent_onprem",
         "VDB_TABLE_NAME": "docs_{name}"
       }
     },
@@ -113,10 +113,10 @@
         "MODEL_NAME": "amazon.titan-embed-text-v1",
         "TENANT_ID": "tenant-default",
         "VDB_VENDOR": "PostgreSQL(PGVector)",
-        "VDB_URL": "vector-db:5432",
-        "VDB_USER_NAME": "onprem_vector",
-        "VDB_PASSWORD": "onprem_vector_password",
-        "VDB_DATABASE_NAME": "onprem_vector",
+        "VDB_URL": "secuaigent-onprem-db:5432",
+        "VDB_USER_NAME": "secuaigent_onprem",
+        "VDB_PASSWORD": "secuaigent_onprem_password",
+        "VDB_DATABASE_NAME": "secuaigent_onprem",
         "VDB_TABLE_NAME": "docs_{name}"
       }
     },
@@ -130,10 +130,10 @@
         "MODEL_NAME": "amazon.titan-embed-text-v1",
         "TENANT_ID": "tenant-default",
         "VDB_VENDOR": "PostgreSQL(PGVector)",
-        "VDB_URL": "vector-db:5432",
-        "VDB_USER_NAME": "onprem_vector",
-        "VDB_PASSWORD": "onprem_vector_password",
-        "VDB_DATABASE_NAME": "onprem_vector",
+        "VDB_URL": "secuaigent-onprem-db:5432",
+        "VDB_USER_NAME": "secuaigent_onprem",
+        "VDB_PASSWORD": "secuaigent_onprem_password",
+        "VDB_DATABASE_NAME": "secuaigent_onprem",
         "VDB_TABLE_NAME": "docs_{name}"
       }
     },
@@ -152,10 +152,10 @@
           "API_KEY": "${BEDROCK_API_KEY}",
           "MODEL_NAME": "amazon.titan-embed-text-v1",
           "VDB_VENDOR": "PostgreSQL(PGVector)",
-          "VDB_URL": "vector-db:5432",
-          "VDB_USER_NAME": "onprem_vector",
-          "VDB_PASSWORD": "onprem_vector_password",
-          "VDB_DATABASE_NAME": "onprem_vector",
+          "VDB_URL": "secuaigent-onprem-db:5432",
+          "VDB_USER_NAME": "secuaigent_onprem",
+          "VDB_PASSWORD": "secuaigent_onprem_password",
+          "VDB_DATABASE_NAME": "secuaigent_onprem",
           "VDB_TABLE_NAME": "docs_{name}",
           "SEARCH_COUNT": "5"
         }

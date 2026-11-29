@@ -1,7 +1,7 @@
 # onprem
 
 顧客の社内（オンプレ）側の環境を、Docker でまとめて立ち上げるローカル検証用の compose（Issue #301）。
-server-local・Waha! の代わり（waha-emulator）・ベクトルDB が一度に起動する。`.env` がなくても動く。
+server-local・Waha! の代わり（waha-emulator）・オンプレの DB（secuaigent-onprem-db）が一度に起動する。compose のプロジェクト名は `secuaigent-onprem`。`.env` がなくても動く。
 
 - 既定値を変えるときだけ、`.env.example` を `.env` にコピーする
 - ルートの compose（クラウド側）とつなぐと、SECURE アシスタントの経路（backend → server-local → Waha!）を通しで確かめられる
@@ -10,7 +10,7 @@ server-local・Waha! の代わり（waha-emulator）・ベクトルDB が一度�
 
 ```bash
 cd onprem
-docker compose up -d --build   # 初回はベクトルDB のビルド（Apache AGE のコンパイル）に数分かかる
+docker compose up -d --build   # 初回はオンプレの DB のビルド（Apache AGE のコンパイル）に数分かかる
 docker compose ps              # すべて healthy になれば起動完了
 docker compose down            # 停止（データも消すなら down -v）
 ```
@@ -32,9 +32,11 @@ curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
 | server-local | 18090 | 社内の SECURE の窓口（`secuaigent-server-local/`）。認証キーは `onprem-local-key` |
 | waha-emulator | 18091 | Waha!（とアダプタ）の代わり（`waha-emulator/`）。LLM は既定で echo |
 | waha-emulator-ui | 18092 | ワークフローエディターの画面（`waha-emulator/ui/`） |
-| vector-db | 15432 | アダプタが使うベクトルDB（pgvector + PGroonga + Apache AGE） |
+| secuaigent-onprem-db | 15432 | オンプレの DB（pgvector + PGroonga + Apache AGE）。コンテナ名も `secuaigent-onprem-db` |
 
-- vector-db の DB・ユーザーは `onprem_vector`、パスワードは `onprem_vector_password`
+- secuaigent-onprem-db の DB・ユーザーは `secuaigent_onprem`、パスワードは `secuaigent_onprem_password`。compose の中からは `secuaigent-onprem-db:5432`
+- アダプタのベクトルのテーブルは `vector` スキーマに置く（waha-emulator の環境変数 `VECTOR_DB_SCHEMA=vector`。既定は移植元どおり `public`）。`waha` スキーマはワークフローの保存（#644）用
+- 古い名前（プロジェクト `naw-onprem`、DB `onprem_vector`）から作り直す手順は [ルートの README](../README.md#名前を変えた後の作り直し645)
 - `file-server/` は、顧客のファイルサーバーの代わりのサンプル文書（コンテナではない）。ベクトルDB とともに、アダプタの取り込み後に使う
 - server-local とエミュレーターの接続、ストリームファイルの共有は設定済み
 
@@ -78,7 +80,7 @@ curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
 
    ```bash
    docker compose up -d --build              # リポジトリのルートで
-   docker exec -i naw-fastapi-postgres psql -U root -d postgres < onprem/cloud-seed.sql
+   docker exec -i secuaigent-postgres psql -U root -d postgres < onprem/cloud-seed.sql
    ```
 
 2. `cloud-seed.sql` が、`test-tenant` に次を登録する

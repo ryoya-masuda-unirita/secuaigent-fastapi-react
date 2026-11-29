@@ -33,7 +33,7 @@ from tests.integration.test_files import (
     override_file_storage,
 )
 
-PGVECTOR_URL = "postgresql://vector@vector-db:5432/vector"
+PGVECTOR_URL = "postgresql://secuaigent_vector@vector-db:5432/secuaigent_vector"
 FV = "app.core.file_vectorization"
 SENTENCE = "あ" * 60
 

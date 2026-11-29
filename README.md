@@ -14,6 +14,31 @@ docker compose up -d --build   # 初回は数分。DB・デモデータ・画面
 
 見られる画面・困ったときは [docs/demo.md](./docs/demo.md)。
 
+### ローカルの DB
+
+| DB | コンテナ | ホストから | DB 名 | ユーザー / パスワード |
+|---|---|---|---|---|
+| メイン（backend） | `secuaigent-postgres` | `127.0.0.1:5433` | `postgres` | `root` / `root` |
+| クラウドのベクトル（RAG） | `secuaigent-vector-db` | `127.0.0.1:5434` | `secuaigent_vector` | `secuaigent_vector` / `secuaigent_vector_password` |
+| オンプレ（ベクトル・ワークフロー） | `secuaigent-onprem-db` | `127.0.0.1:15432` | `secuaigent_onprem` | `secuaigent_onprem` / `secuaigent_onprem_password` |
+
+- オンプレの DB は `onprem/` の compose で起動する（[onprem/README.md](./onprem/README.md)）。ベクトルは `vector` スキーマ、ワークフローは `waha` スキーマに置く
+- クラウドのベクトル DB は、backend（コンテナの中）からは `postgresql://secuaigent_vector@vector-db:5432/secuaigent_vector` でつなぐ
+
+### 名前を変えた後の作り直し（#645）
+
+#645 でコンテナ・DB・ボリュームの名前を `naw-fastapi-*` / `onprem_vector` から変えた。古い名前のボリュームのデータは引き継がない（ローカルの検証用データのみ）。古いコンテナを止めてから作り直す。
+
+```bash
+docker rm -f naw-fastapi-postgres naw-fastapi-vector-db naw-fastapi-redis naw-fastapi-localstack naw-fastapi-backend naw-fastapi-frontend
+docker compose up -d --build                          # ルート。新しいボリュームで DB・seed から作り直す
+(cd onprem && docker compose -p naw-onprem down -v)   # 古いオンプレの compose（プロジェクト名 naw-onprem）を止めてボリュームも消す
+(cd onprem && docker compose up -d --build)
+docker exec -i secuaigent-postgres psql -U root -d postgres < onprem/cloud-seed.sql
+```
+
+古いボリューム（`docker volume ls | grep naw`）が要らなければ `docker volume rm` で消してよい。
+
 ## 詳しくはここ
 
 | やりたいこと | 見る場所 |
