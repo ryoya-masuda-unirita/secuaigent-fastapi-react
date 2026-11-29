@@ -3,15 +3,13 @@ from collections.abc import Sequence
 from fastapi import HTTPException, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import credit_quota, file_creation
+from app.core import credit_quota, file_creation, index_visibility
 from app.core.file_storage import FileStorage
 from app.core.sort import SortOrder
 from app.models.file import FileStatus
 from app.models.index import Index, IndexType
 from app.models.user import User, is_tenant_admin
-from app.repositories.assistant_repository import AssistantRepository
 from app.repositories.file_repository import FileRepository
-from app.repositories.group_assistant_repository import GroupAssistantRepository
 from app.repositories.group_repository import GroupRepository
 from app.repositories.group_user_repository import GroupUserRepository
 from app.repositories.index_repository import IndexRepository
@@ -31,49 +29,6 @@ SAAS_INDEX_LIMIT = 15
 
 class IndexService:
     """インデックスに関するビジネスロジック。"""
-
-    @staticmethod
-    async def _resolve_visibility_scope(
-        tenant_id: str, current_user: User, session: AsyncSession
-    ) -> tuple[list[str] | None, list[str] | None]:
-        """一覧・詳細取得の可視性スコープを解決する。
-
-        移植元（Spring Boot）の`IndexService.getIndexes`相当。テナント管理者、または
-        いずれの管理グループも持たない一般ユーザーの場合は絞り込みなし（`None, None`）を返す
-        （移植元の「グループ管理者でなければ全件」という挙動をそのまま踏襲する）。
-        グループ管理者（テナント管理者でない）の場合は、自分の管理グループのアシスタントが
-        使用しているインデックスID一覧と、管理グループID一覧を返す。
-
-        Parameters
-        ----------
-        tenant_id : str
-            テナントID。
-        current_user : User
-            認証済みユーザー。
-        session : AsyncSession
-            非同期DBセッション。
-
-        Returns
-        -------
-        tuple[list[str] | None, list[str] | None]
-            (許可インデックスID一覧, 許可グループID一覧) のタプル。絞り込み不要な場合は両方None。
-        """
-        if is_tenant_admin(current_user):
-            return None, None
-
-        admin_group_ids = await GroupUserRepository.find_admin_group_ids_for_user(
-            tenant_id, current_user.id, session
-        )
-        if not admin_group_ids:
-            return None, None
-
-        assistant_ids = await GroupAssistantRepository.find_assistant_ids_by_group_ids(
-            admin_group_ids, tenant_id, session
-        )
-        allowed_index_ids = await AssistantRepository.find_distinct_index_ids_by_ids(
-            assistant_ids, tenant_id, session
-        )
-        return allowed_index_ids, admin_group_ids
 
     @staticmethod
     async def _to_response(
@@ -237,7 +192,7 @@ class IndexService:
             (
                 allowed_index_ids,
                 allowed_group_ids,
-            ) = await IndexService._resolve_visibility_scope(
+            ) = await index_visibility.resolve_visibility_scope(
                 tenant_id, current_user, session
             )
             indexes, total = await IndexRepository.find_page(
@@ -255,58 +210,6 @@ class IndexService:
         return await IndexService._to_paged_response(
             indexes, total, tenant_id, page, size, session
         )
-
-    @staticmethod
-    async def _ensure_visible(
-        index: Index, tenant_id: str, current_user: User, session: AsyncSession
-    ) -> None:
-        """インデックスがログインユーザーの可視範囲内かを検証する。
-
-        一覧取得と同じ可視性ロジック（`_resolve_visibility_scope`）を再利用し、
-        取得・更新・削除のいずれについても、グループ管理者が自分の管理範囲外の
-        インデックスを操作できないようにする（見えないインデックスは存在しないものとして404）。
-
-        Parameters
-        ----------
-        index : Index
-            検証対象のインデックス。
-        tenant_id : str
-            テナントID。
-        current_user : User
-            認証済みユーザー。
-        session : AsyncSession
-            非同期DBセッション。
-
-        Raises
-        ------
-        HTTPException
-            可視範囲外の場合404を返す。
-        """
-        if is_tenant_admin(current_user):
-            return
-
-        (
-            allowed_index_ids,
-            allowed_group_ids,
-        ) = await IndexService._resolve_visibility_scope(
-            tenant_id, current_user, session
-        )
-        if allowed_index_ids is None and allowed_group_ids is None:
-            return
-
-        group_ids_by_index_id = (
-            await IndexRepository.find_group_ids_grouped_by_index_ids(
-                [index.id], tenant_id, session
-            )
-        )
-        visible = index.id in (allowed_index_ids or []) or bool(
-            set(group_ids_by_index_id.get(index.id, [])) & set(allowed_group_ids or [])
-        )
-        if not visible:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="インデックスが存在しません。",
-            )
 
     @staticmethod
     async def get_index(
@@ -346,7 +249,7 @@ class IndexService:
                 detail="インデックスが存在しません。",
             )
 
-        await IndexService._ensure_visible(index, tenant_id, current_user, session)
+        await index_visibility.ensure_visible(index, tenant_id, current_user, session)
 
         tenant_endpoints_by_index_id = (
             await IndexRepository.find_tenant_endpoints_grouped_by_index_ids(
@@ -551,7 +454,7 @@ class IndexService:
                 detail="インデックスが存在しません。",
             )
 
-        await IndexService._ensure_visible(index, tenant_id, current_user, session)
+        await index_visibility.ensure_visible(index, tenant_id, current_user, session)
 
         endpoint_ids = await IndexService._resolve_endpoint_ids(
             tenant_id, req.endpointIds, session
@@ -638,7 +541,7 @@ class IndexService:
         if not index:
             return
 
-        await IndexService._ensure_visible(index, tenant_id, current_user, session)
+        await index_visibility.ensure_visible(index, tenant_id, current_user, session)
 
         if index.type != IndexType.LOCAL:
             files = await FileRepository.find_by_index_id_and_tenant_id(

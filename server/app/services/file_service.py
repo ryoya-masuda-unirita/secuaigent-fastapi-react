@@ -6,7 +6,7 @@ from datetime import datetime
 from fastapi import HTTPException, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core import credit_quota, file_creation, file_vectorization
+from app.core import credit_quota, file_creation, file_deletion, file_vectorization
 from app.core.file_storage import FileStorage
 from app.core.sort import SortOrder
 from app.models.file import File, FileStatus
@@ -608,23 +608,6 @@ class FileService:
                 status_code=status.HTTP_404_NOT_FOUND, detail="ファイルが存在しません。"
             )
 
-        if file.storage_url is not None:
-            await storage.delete(file.storage_url)
-
-        if physical_delete:
-            await FileRepository.delete(file, session)
-        else:
-            file.status = FileStatus.DELETED
-            await FileRepository.save(file, session)
-        # ベクトルは最後に消す。失敗しても、ファイルは消えている。ファイルのないベクトルは、
-        # RAG の検索で読み飛ばされる（削除済みのファイルを引かない）ため、記録して続ける
-        vdb = await file_vectorization.resolve_vdb(tenant_id, session)
-        if vdb is not None:
-            try:
-                await file_vectorization.delete_vectors(vdb, file.id)
-            except Exception as error:
-                logger.error(
-                    "ベクトルの削除に失敗しました（ファイルは削除済み）: file_id=%s, %s",
-                    file.id,
-                    type(error).__name__,
-                )
+        await file_deletion.delete_file_record(
+            file, tenant_id, physical_delete, storage, session
+        )
