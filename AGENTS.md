@@ -20,7 +20,8 @@ Codex の運用ルールは、この `AGENTS.md` と `.codex/skills/` を正と�
 | `generative-ai-adapter/`（Java。Waha! 向けの生成AI・埋め込み・検索アダプター。`generative-ai-core`・`generative-ai-adapter`・`embedding-adapter`・`retrieval-adapter` の 4 プロジェクト） | `generative-ai-adapter/`（Python。移植元と同じ 4 つの分け方で uv ワークスペースにする。#298 で `generative-ai-core/`・`generative-ai-adapter/`（チャット・RAG 回答）、#300 で `embedding-adapter/`（文書の分割・ベクトル保存・更新・削除・Graph Candidate と、core の embedding・vector・ファイル前処理）を移植。#299 で `retrieval-adapter/`（検索）を移植。手順は `generative-ai-adapter/README.md`） |
 | `secuaigent-server-local/`（Java。オンプレ配布用サーバー） | `secuaigent-server-local/`（Python / FastAPI + SQLite。Linux（Docker）で動かす。#210 で新設。手順は `secuaigent-server-local/README.md`） |
 | （移植元なし。Waha! 本体はユニリタの製品で、どちらのリポジトリにもない） | `waha-emulator/`（Python / FastAPI。Waha! の servicerun API の代わり。server-local から SECURE のチャットを通しで動かすために #274 で新設。アダプタはここのワークフローに差し込む。手順は `waha-emulator/README.md`） |
-| `secuaigent-infra/`・`e2e-test/`・`ops-scripts/`・`ci-runner/`・`test-reporting/`・`documents/` | 着手時に決める（`secuaigent-infra/` とこのリポジトリの `secuaigent-infra/` の関係も着手時に確認する） |
+| `secuaigent-infra/` | `secuaigent-infra/`（Terraform。名前は移植元と同じ。#399 で `infra/` から変更） |
+| `e2e-test/`・`ops-scripts/`・`ci-runner/`・`test-reporting/`・`documents/` | 着手時に決める |
 
 参照リポジトリは日々更新される。移植作業を始める前に、必ず参照リポジトリの最新状態と `git log` を確認し、どの変更をどう取り込むか判断してから実装すること。
 
@@ -67,7 +68,7 @@ secuaigent-fastapi-react/
 ├── server/           # FastAPI 実装
 ├── waha-emulator/     # Waha! の servicerun API のエミュレーター（FastAPI。独立した uv プロジェクト）
 ├── generative-ai-adapter/  # Python（generative-ai-adapter/ の移植先。uv ワークスペース: generative-ai-core/・generative-ai-adapter/・embedding-adapter/）
-└── secuaigent-infra/             # Terraform（存在する場合）
+└── secuaigent-infra/             # Terraform（AWS インフラ定義）
 ```
 
 - 全体方針はこの `AGENTS.md`
