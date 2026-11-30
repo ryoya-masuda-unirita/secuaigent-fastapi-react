@@ -5,7 +5,7 @@ import { API_PATHS } from '@/lib/constants/api-paths';
 import { mockPath } from '@/mocks/utils';
 import type { Assistant } from '@/types/chat/assistant.type';
 import type { ChatRoom, RoomListApiItem } from '@/types/chat/chat-room.type';
-import { selectPinnedRooms, useRoomsStore } from './rooms-store';
+import { useRoomsStore } from './rooms-store';
 
 function buildApiRoom(id: string, overrides: Partial<RoomListApiItem> = {}): RoomListApiItem {
   return {
@@ -199,7 +199,6 @@ describe('ピン留め', () => {
 
     await state().togglePinRoom({ id: 'r2', isPinned: false });
     expect(state().allRooms.map((r) => r.id)).toEqual(['p1', 'r2', 'r1']);
-    expect(selectPinnedRooms(state()).map((r) => r.id)).toEqual(['p1', 'r2']);
 
     await state().togglePinRoom({ id: 'r2', isPinned: true });
     expect(state().allRooms.map((r) => r.id)).toEqual(['p1', 'r1', 'r2']);

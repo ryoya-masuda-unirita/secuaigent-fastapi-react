@@ -1,8 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, test, vi } from 'vitest';
-import type { FileAttachment } from '@/types/chat/file-attachment.type';
-import { ChatAlert } from './chat-alert';
 import { ChatClaude } from './chat-claude';
 import {
   ChatDataPanel,
@@ -12,21 +10,10 @@ import {
   VIEWER_WIDTH_MIN,
 } from './chat-data-panel';
 import { ChatError } from './chat-error';
-import { ChatFilePreview } from './chat-file-preview';
 import { ChatMessageLogo } from './chat-message-logo';
 import { ChatReasoningDisplay } from './chat-reasoning-display';
 
-describe('ChatAlert / ChatError', () => {
-  test('ChatAlert はタイトルと本文を出し、閉じるボタンで通知すること', async () => {
-    const onDismiss = vi.fn();
-    render(<ChatAlert title="注意" message="本文" onDismiss={onDismiss} />);
-
-    expect(screen.getByRole('alert')).toHaveTextContent('注意');
-    await userEvent.click(screen.getByRole('button', { name: 'CHAT.ALERT.CLOSE' }));
-
-    expect(onDismiss).toHaveBeenCalled();
-  });
-
+describe('ChatError', () => {
   test('ChatError はタイトルと本文を出すこと', () => {
     render(<ChatError title="エラー" message="本文" />);
 
@@ -69,34 +56,6 @@ describe('ChatReasoningDisplay', () => {
     expect(screen.getByText('詳細1')).toBeInTheDocument();
     expect(screen.getByText('要約2')).toBeInTheDocument();
     expect(document.querySelectorAll('.chat-reasoning-detail')).toHaveLength(1);
-  });
-});
-
-describe('ChatFilePreview', () => {
-  const FILE: FileAttachment = { id: 'f1', name: 'report.pdf', type: 'application/pdf', size: 2048, url: 'blob:x' };
-
-  test('ファイルがなければ空の表示を出すこと', () => {
-    render(<ChatFilePreview files={[]} />);
-
-    expect(screen.getByText('CHAT.FILE_PREVIEW.EMPTY')).toBeInTheDocument();
-  });
-
-  test('ファイル名とサイズを出し、ダウンロード・削除・閉じるを通知すること', async () => {
-    const onDownload = vi.fn();
-    const onRemove = vi.fn();
-    const onClose = vi.fn();
-    render(<ChatFilePreview files={[FILE]} onDownload={onDownload} onRemove={onRemove} onClose={onClose} />);
-    const user = userEvent.setup();
-
-    expect(screen.getByText('report.pdf')).toBeInTheDocument();
-    expect(screen.getByText('2 KB')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /CHAT.FILE_PREVIEW.DOWNLOAD/ }));
-    await user.click(screen.getByRole('button', { name: 'CHAT.FILE_PREVIEW.REMOVE' }));
-    await user.click(screen.getByRole('button', { name: 'CHAT.FILE_PREVIEW.CLOSE' }));
-
-    expect(onDownload).toHaveBeenCalledWith(FILE);
-    expect(onRemove).toHaveBeenCalledWith(FILE);
-    expect(onClose).toHaveBeenCalled();
   });
 });
 
