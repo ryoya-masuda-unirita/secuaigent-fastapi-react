@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
@@ -52,7 +52,11 @@ test('waits for a fresh lock instead of breaking it', async () => {
   const claiming = new SharedRegistry(file).claim('k', 'w');
   await new Promise((r) => setTimeout(r, 200));
   expect(await readFile(path.join(lockDir, 'owner'), 'utf-8')).toBe('busy-worker');
-  await rm(lockDir, { recursive: true });
+  // 持ち主が外すのと同じく、付け替えてから消す。ロックの名前のまま消すと、空になった瞬間に
+  // 待っている側がロックを取り、こちらの削除が ENOTEMPTY で失敗する
+  const released = `${lockDir}.released`;
+  await rename(lockDir, released);
+  await rm(released, { recursive: true });
   expect(await claiming).toBe(true);
 });
 
