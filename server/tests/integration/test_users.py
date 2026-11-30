@@ -1479,7 +1479,6 @@ class TestGetUsersPageSize:
         assert response.status_code == 400
 
 
-@pytest.mark.asyncio
 class TestGetUsersRoleFilterAndMultiSort:
     """GET /api/admin/users の権限の絞り込みと複数の並べ替え指定（Issue #225）"""
 

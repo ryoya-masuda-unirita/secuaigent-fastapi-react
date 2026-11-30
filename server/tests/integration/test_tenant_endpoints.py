@@ -182,7 +182,6 @@ def client(override_get_session: None) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-@pytest.mark.asyncio
 class TestGetEndpoints:
     """GET /api/admin/tenants/{tenantId}/endpoints"""
 
@@ -228,7 +227,6 @@ class TestGetEndpoints:
         assert response.status_code == 403
 
 
-@pytest.mark.asyncio
 class TestGetEndpointsByType:
     """GET /api/admin/tenants/endpoints/{type}"""
 
@@ -251,7 +249,6 @@ class TestGetEndpointsByType:
         assert body[0]["type"] == "AZURE_OPENAI_CHAT"
 
 
-@pytest.mark.asyncio
 class TestCreateEndpoint:
     """POST /api/admin/tenants/{tenantId}/endpoints"""
 
@@ -311,7 +308,6 @@ class TestCreateEndpoint:
         assert response.status_code == 400
 
 
-@pytest.mark.asyncio
 class TestUpdateEndpoint:
     """PATCH /api/admin/tenants/{tenantId}/endpoints/{endpointId}"""
 
@@ -401,7 +397,6 @@ class TestUpdateEndpoint:
         assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 class TestDeleteEndpoint:
     """DELETE /api/admin/tenants/{tenantId}/endpoints/{endpointId}"""
 
@@ -450,7 +445,6 @@ class TestDeleteEndpoint:
         assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 class TestGetLocalServerEndpoint:
     """GET /api/tenants/endpoints/local/{endpointId}"""
 

@@ -565,7 +565,6 @@ def client(override_get_session: None) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-@pytest.mark.asyncio
 class TestIndexRouter:
     """インデックスAPIのテスト。"""
 
@@ -1766,7 +1765,6 @@ class TestIndexRouter:
             assert response.status_code == 403
 
 
-@pytest.mark.asyncio
 class TestListIndexesSort:
     """GET /api/admin/indexes の並べ替え（Issue #225）"""
 

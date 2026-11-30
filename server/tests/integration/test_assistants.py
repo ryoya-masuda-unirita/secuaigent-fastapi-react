@@ -296,7 +296,6 @@ def client(override_get_session: None) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-@pytest.mark.asyncio
 class TestGetAssistants:
     """GET /api/assistants"""
 
@@ -425,7 +424,6 @@ class TestGetAssistants:
         assert response.status_code == 401
 
 
-@pytest.mark.asyncio
 class TestGetAssistantsEndpoints:
     """GET /api/assistants のendpoints項目"""
 
@@ -566,7 +564,6 @@ class TestGetAssistantsEndpoints:
         assert response.json()[0]["endpoints"] == []
 
 
-@pytest.mark.asyncio
 class TestGetAssistantsCategory:
     """GET /api/assistants のcategory/categories項目"""
 
@@ -600,7 +597,6 @@ class TestGetAssistantsCategory:
         assert body[0]["category"]["updatedAt"] is None
 
 
-@pytest.mark.asyncio
 class TestCreateAssistant:
     """POST /api/admin/assistants"""
 
@@ -798,7 +794,6 @@ class TestCreateAssistant:
         assert body["groups"] == [group_with_assistant.id]
 
 
-@pytest.mark.asyncio
 class TestUpdateAssistant:
     """PATCH /api/admin/assistants/{id}"""
 
@@ -976,7 +971,6 @@ class TestUpdateAssistant:
         assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 class TestDeleteAssistant:
     """DELETE /api/admin/assistants/{assistant_id}"""
 
@@ -1098,7 +1092,6 @@ class TestDeleteAssistant:
         assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 class TestListAdminAssistants:
     """GET /api/admin/assistants"""
 
@@ -1374,7 +1367,6 @@ class TestListAdminAssistants:
         assert types.index("SAAS_CHAT") < types.index("SECURE")
 
 
-@pytest.mark.asyncio
 class TestGetAssistantEndpoints:
     """GET /api/admin/assistants/endpoints/{type}"""
 
@@ -1424,7 +1416,6 @@ class TestGetAssistantEndpoints:
         assert all(e["type"].endswith("CHAT") for e in body)
 
 
-@pytest.mark.asyncio
 class TestGetAIModels:
     """GET /api/admin/assistants/AIModels"""
 
@@ -1556,7 +1547,6 @@ async def _add_categorized_assistants(
     return ids
 
 
-@pytest.mark.asyncio
 class TestListAdminAssistantsSort:
     """GET /api/admin/assistants の並べ替え（Issue #225）"""
 

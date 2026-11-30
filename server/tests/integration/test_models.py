@@ -14,7 +14,6 @@ class TestTenantModel:
     class TestInsert:
         """テナントの登録のテスト。"""
 
-        @pytest.mark.asyncio
         async def test_insert_tenant(self, session: AsyncSession) -> None:
             """テナントをインサートできること"""
             tenant = Tenant(id="t1", name="テナント1", owner="owner1")
@@ -24,7 +23,6 @@ class TestTenantModel:
             assert result is not None
             assert result.name == "テナント1"
 
-        @pytest.mark.asyncio
         async def test_default_values(self, session: AsyncSession) -> None:
             """デフォルト値が正しく設定されること"""
             tenant = Tenant(id="t2", name="テナント2", owner="owner2")
@@ -40,7 +38,6 @@ class TestTenantModel:
     class TestConstraints:
         """テナントの制約のテスト。"""
 
-        @pytest.mark.asyncio
         async def test_check_constraint_pw_histories_limit_zero(
             self, session: AsyncSession
         ) -> None:
@@ -52,7 +49,6 @@ class TestTenantModel:
             with pytest.raises(sqlalchemy.exc.IntegrityError):
                 await session.commit()
 
-        @pytest.mark.asyncio
         async def test_primary_key_duplicate(self, session: AsyncSession) -> None:
             """id が重複すると PK 制約違反になること"""
             t1 = Tenant(id="dup", name="テナントA", owner="owner")
@@ -70,7 +66,6 @@ class TestUserModel:
     class TestInsert:
         """ユーザーの登録のテスト。"""
 
-        @pytest.mark.asyncio
         async def test_insert_user(self, session: AsyncSession) -> None:
             """ユーザーをインサートできること"""
             tenant = Tenant(id="ut1", name="テナント", owner="owner")
@@ -91,7 +86,6 @@ class TestUserModel:
             assert result is not None
             assert result.login_id == "user01"
 
-        @pytest.mark.asyncio
         async def test_id_auto_generated_as_uuid(self, session: AsyncSession) -> None:
             """id が UUID として自動生成されること"""
             tenant = Tenant(id="ut2", name="テナント", owner="owner")
@@ -110,7 +104,6 @@ class TestUserModel:
 
             assert isinstance(user.id, uuid.UUID)
 
-        @pytest.mark.asyncio
         async def test_is_required_password_reset_default_true(
             self, session: AsyncSession
         ) -> None:
@@ -135,7 +128,6 @@ class TestUserModel:
     class TestConstraints:
         """ユーザーの制約のテスト。"""
 
-        @pytest.mark.asyncio
         async def test_unique_constraint_login_id_tenant_id(
             self, session: AsyncSession
         ) -> None:
@@ -164,7 +156,6 @@ class TestUserModel:
             with pytest.raises(sqlalchemy.exc.IntegrityError):
                 await session.commit()
 
-        @pytest.mark.asyncio
         async def test_foreign_key_constraint_nonexistent_tenant(
             self, session: AsyncSession
         ) -> None:
@@ -180,7 +171,6 @@ class TestUserModel:
             with pytest.raises(sqlalchemy.exc.IntegrityError):
                 await session.commit()
 
-        @pytest.mark.asyncio
         async def test_cascade_delete_user_on_tenant_delete(
             self, session: AsyncSession
         ) -> None:

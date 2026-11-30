@@ -75,7 +75,6 @@ def _message_body(job: UserImportJob, tenant_id: str | None = None) -> str:
     )
 
 
-@pytest.mark.asyncio
 class TestUserImportListener:
     """ユーザーインポートリスナーのテスト"""
 

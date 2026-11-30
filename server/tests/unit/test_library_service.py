@@ -148,7 +148,6 @@ def mocks() -> Iterator[_Mocks]:
         )
 
 
-@pytest.mark.asyncio
 class TestGetLibraryContent:
     """LibraryService.get_library_content のテスト"""
 
@@ -314,7 +313,6 @@ class TestGetLibraryContent:
         mocks.find_library.assert_not_called()
 
 
-@pytest.mark.asyncio
 class TestGetLibrary:
     """LibraryService.get_library のテスト"""
 
@@ -477,7 +475,6 @@ class TestGetLibrary:
         assert exc_info.value.detail == "Library not found"
 
 
-@pytest.mark.asyncio
 class TestCreateLibraryStub:
     """LibraryService.create_library_stub のテスト"""
 
@@ -567,7 +564,6 @@ class TestCreateLibraryStub:
         mock_save.assert_not_called()
 
 
-@pytest.mark.asyncio
 class TestUpdateLibraryTitle:
     """LibraryService.update_library_title のテスト"""
 

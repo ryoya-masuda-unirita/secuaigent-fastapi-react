@@ -680,7 +680,6 @@ def _last_visible_message_id(
         parent_id = active["id"]
 
 
-@pytest.mark.asyncio
 class TestMessageRouter:
     """メッセージ API のテスト"""
 
