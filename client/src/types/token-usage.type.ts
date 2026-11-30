@@ -38,24 +38,3 @@ export interface TokenUsageListResponse {
   totalCount: number;
   hasNext: boolean;
 }
-
-export interface TokenUsagePeriod {
-  period: string;
-  used: number;
-  limit: number;
-  remaining: number;
-  unit: 'tokens';
-}
-
-export interface TokenUsageHistory {
-  date: string;
-  tokens: number;
-  roomId: string;
-  roomTitle: string;
-  model: string;
-}
-
-export interface TokenUsagesResponse {
-  current: TokenUsagePeriod;
-  history: TokenUsageHistory[];
-}

@@ -63,9 +63,3 @@ export interface User {
   role: 'USER' | 'ADMIN';
   groups: GroupDTO[];
 }
-
-export interface PwResetNavigationState {
-  username?: string;
-  oldPassword?: string;
-  reason?: PasswordResetReason;
-}

@@ -17,28 +17,6 @@ export interface TenantInfo {
   subscription: SubscriptionResponse;
 }
 
-export interface UsageHistory {
-  id: string;
-  datetime: string;
-  user: string;
-  amount: string;
-}
-
-export interface UsageHistoryResponse {
-  data: UsageHistory[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
-
-export interface ApiConfig {
-  id: string;
-  displayName: string;
-  functionName: string;
-  url: string;
-  apiKey: string;
-}
-
 export interface Endpoint {
   id: string;
   tenantId: string;

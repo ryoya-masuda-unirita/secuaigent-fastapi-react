@@ -65,17 +65,6 @@ export interface GroupNamePayload {
   name: string;
 }
 
-/**
- * @deprecated Membership is managed via child-resource APIs. Kept for legacy references.
- */
-export interface GroupWritePayload {
-  name: string;
-  adminUserIds: string[];
-  users: string[];
-  assistants: string[];
-  promptTemplates: string[];
-}
-
 /** Server contract — `GET/POST/PATCH /api/admin/groups/{id}` (`GroupDetailResponse`). */
 export interface GroupDetailApiItem {
   id: string;
@@ -125,15 +114,6 @@ export interface GroupAssistantItem extends Omit<AssistantApiItem, 'includeHisto
 }
 
 // ─── Group Templates ────────────────────────────────────────────────────────
-
-/** View-model rendered by the 所属テンプレート table. */
-export interface GroupTemplateItem {
-  id: string;
-  name: string;
-  description: string;
-  prompt: string;
-  addedAt?: string;
-}
 
 /** Server contract — paginated template-list under `/api/admin/groups/{id}/templates`. */
 

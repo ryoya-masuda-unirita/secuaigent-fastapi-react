@@ -147,11 +147,6 @@ export function buildSendMessageTextData(params: {
   return data;
 }
 
-/** POST /api/messages/contents — request body */
-export interface MessageContentsRequest {
-  messageIds: string[];
-}
-
 /** POST /api/messages/contents — single item (wire format) */
 export interface MessageContentApiItem {
   id: string;

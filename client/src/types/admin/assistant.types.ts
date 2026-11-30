@@ -1,11 +1,3 @@
-export interface AdminAssistantCategory {
-  id: string;
-  name: string;
-  desc: string;
-  createdAt: Date;
-  updatedAt: Date;
-}
-
 // ─── API Contract Types ─────────────────────────────────────
 
 export interface AssistantApiItem {
@@ -44,13 +36,6 @@ export interface AssistantMutationPayload {
   includeHistory: boolean;
   iconColor: string;
   categoryIds: string[];
-}
-
-export interface AssistantApiResponse {
-  data: AssistantApiItem[];
-  total: number;
-  page: number;
-  size: number;
 }
 
 export interface AssistantCategoryApiItem {

@@ -126,25 +126,6 @@ export const API_PATHS = {
     CONTENT: (libraryId: string) => `${API_PREFIX}/libraries/${libraryId}/content`,
   },
 
-  // ─── Admin: Glossary ──────────────────────────────────────
-  GLOSSARY: {
-    TERMS: `${API_PREFIX}/admin/glossary/terms`,
-    TAGS: `${API_PREFIX}/admin/glossary/tags`,
-    TAG_DETAIL: (id: string) => `${API_PREFIX}/admin/glossary/tags/${id}`,
-    /** Rows inside a dictionary (term-word-admin). */
-    DICTIONARY_WORDS: (glossaryId: string) =>
-      `${API_PREFIX}/admin/glossary/terms/${glossaryId}/words`,
-    DICTIONARY_WORDS_BULK_DELETE: (glossaryId: string) =>
-      `${API_PREFIX}/admin/glossary/terms/${glossaryId}/words/bulk-delete`,
-    DICTIONARY_WORD: (glossaryId: string, wordId: string) =>
-      `${API_PREFIX}/admin/glossary/terms/${glossaryId}/words/${wordId}`,
-    /** Assistants linked to a dictionary (term-word-assistant-admin). */
-    DICTIONARY_ASSISTANTS: (glossaryId: string) =>
-      `${API_PREFIX}/admin/glossary/terms/${glossaryId}/assistants`,
-    DICTIONARY_ASSISTANTS_BULK_DELETE: (glossaryId: string) =>
-      `${API_PREFIX}/admin/glossary/terms/${glossaryId}/assistants/bulk-delete`,
-  },
-
   // ─── Admin: Training Data (Indexes) ────────────────────────
   INDEXES: {
     LIST: `${API_PREFIX}/admin/indexes`,
@@ -182,22 +163,6 @@ export const API_PATHS = {
       `api/admin/indexes/${indexId}/files/${fileId}/deletion`,
     FILE_DELETION_STATUS: (indexId: string, fileId: string) =>
       `api/admin/indexes/${indexId}/files/${fileId}/deletion-status`,
-  },
-
-  // ─── User: Glossary ───────────────────────────────────────
-  USER_GLOSSARY: {
-    TERMS: `${API_PREFIX}/user/glossary/terms`,
-    TERM_DETAIL: (id: string) => `${API_PREFIX}/user/glossary/terms/${id}`,
-    DICTIONARY_WORDS: (glossaryId: string) =>
-      `${API_PREFIX}/user/glossary/terms/${glossaryId}/words`,
-    DICTIONARY_WORDS_BULK_DELETE: (glossaryId: string) =>
-      `${API_PREFIX}/user/glossary/terms/${glossaryId}/words/bulk-delete`,
-    DICTIONARY_WORD: (glossaryId: string, wordId: string) =>
-      `${API_PREFIX}/user/glossary/terms/${glossaryId}/words/${wordId}`,
-    DICTIONARY_ASSISTANTS: (glossaryId: string) =>
-      `${API_PREFIX}/user/glossary/terms/${glossaryId}/assistants`,
-    DICTIONARY_ASSISTANTS_BULK_DELETE: (glossaryId: string) =>
-      `${API_PREFIX}/user/glossary/terms/${glossaryId}/assistants/bulk-delete`,
   },
 
   ADMIN: {
