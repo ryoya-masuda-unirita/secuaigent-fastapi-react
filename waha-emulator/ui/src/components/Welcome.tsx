@@ -80,7 +80,7 @@ export function Welcome({ workflows, onSelect, onDelete, onCreate, onInspectServ
               <span className="block text-sm font-semibold text-fg">サービス ID を調べる</span>
               <span className="block text-sm text-muted">
                 どのサービス ID
-                が、どの定義（この画面／設定ファイル／既定）とモデルで動くか。最近の呼び出しも見られます
+                が、どのワークフロー（完全一致・末尾 *・受け皿 *）とモデルで動くか。最近の呼び出しも見られます
               </span>
             </span>
           </button>

@@ -476,7 +476,7 @@ async def test_waha_client_sync_with_suffix_workflow(tmp_path: Path) -> None:
         await env.waha.end_session(session_id)
 
     assert tsv == ('"/mnt/fs/a.txt"\t"p-1"\t"f-1"\r\n"/mnt/fs/a.txt"\t"p-2"\t"f-1"\r\n')
-    assert "FROM docs_hr " in connection.queries[0][0]
+    assert "FROM public.docs_hr " in connection.queries[0][0]
     assert connection.queries[0][1] == (0, 100)
 
 

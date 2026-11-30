@@ -17,6 +17,7 @@ from app.core.jsonutil import java_split
 from app.schemas.message import UploadedFile
 from app.services import file_service
 from embedding_adapter.app import App
+from embedding_adapter.constants import PropertyIds
 from embedding_adapter.controller.embedding_controller import EmbeddingController
 from embedding_adapter.domain import Embedding, VectorDBConfig
 from embedding_adapter.model import AbstractEmbeddingModel, AbstractVectorStoreService
@@ -796,3 +797,37 @@ def test_parse_adapter_tsv_reads_paths_with_quotes_when_source_is_known() -> Non
     text = f'"{path}"\t"本文\n"\t"p1"\t"f1"\n'
     assert parse_adapter_tsv(text)[0].path != path
     assert [c.part_id for c in parse_adapter_tsv(text, path)] == ["p1"]
+
+
+def _pg_config(table: str) -> VectorDBConfig:
+    """PostgreSQL のベクトルDB の設定を作る（テーブル名だけを変える）。
+
+    Parameters
+    ----------
+    table : str
+        VDB_TABLE_NAME。
+
+    Returns
+    -------
+    VectorDBConfig
+        ベクトルDB の設定。
+    """
+    app = App()
+    app.set_property(PropertyIds.VDB_VENDOR, "1")
+    app.set_property(PropertyIds.VDB_TABLE_NAME, table)
+    return app.vector_db_config
+
+
+def test_quote_table_adds_vector_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    """スキーマのないテーブル名には、アダプタと同じ VECTOR_DB_SCHEMA のスキーマを付けること"""
+    monkeypatch.setenv("VECTOR_DB_SCHEMA", "vector")
+
+    assert embedding_node._quote_table(_pg_config("docs_hr")) == "vector.docs_hr"
+    assert embedding_node._quote_table(_pg_config("other.docs")) == "other.docs"
+
+
+def test_quote_table_defaults_to_public(monkeypatch: pytest.MonkeyPatch) -> None:
+    """VECTOR_DB_SCHEMA がなければ、移植元どおり public を付けること"""
+    monkeypatch.delenv("VECTOR_DB_SCHEMA", raising=False)
+
+    assert embedding_node._quote_table(_pg_config("docs")) == "public.docs"

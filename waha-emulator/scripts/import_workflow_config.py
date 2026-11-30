@@ -53,6 +53,8 @@ MAX_WORKFLOW_ID_LENGTH = 64
 WILDCARD = "*"
 TEMPLATE_ID_SUFFIX = "template"
 CATCH_ALL_ID = "default"
+CATCH_ALL_NAME = "既定（受け皿 *。登録のないチャット）"
+OPERATION_LABELS = {"learn": "学習", "sync": "同期", "delete": "削除"}
 ADAPTER_EMBEDDING = "embedding"
 NORMAL_CHAT = 0
 RAG = 1
@@ -312,6 +314,30 @@ def _graph_nodes(
     return [start, answer, _node("end", "end", "終了", 2, {})]
 
 
+def _workflow_name(key: str, nodes: list[dict[str, Any]]) -> str:
+    """画面に出すワークフローの名前を作る（種類とサービス ID。`examples/` と同じ付け方）。
+
+    Parameters
+    ----------
+    key : str
+        設定ファイルのキー（`default` かサービス ID）。
+    nodes : list[dict[str, Any]]
+        変換したノード。
+
+    Returns
+    -------
+    str
+        名前（例: `学習 kb-learn-*`）。
+    """
+    if key == "default":
+        return CATCH_ALL_NAME
+    types = {node["type"] for node in nodes}
+    if "embedding" in types:
+        operation = next(n for n in nodes if n["type"] == "embedding")["config"]
+        return f"{OPERATION_LABELS[operation['operation']]} {key}"
+    return f"{'RAG チャット' if 'retrieval' in types else 'チャット'} {key}"
+
+
 def convert_config(
     data: Any, secret_env: Mapping[str, str] | None = None
 ) -> Conversion:
@@ -364,7 +390,7 @@ def convert_config(
             {
                 "version": FLOW_VERSION,
                 "id": graph_id,
-                "name": f"{key}（設定ファイルから取り込み）",
+                "name": _workflow_name(key, nodes),
                 "serviceIds": service_ids,
                 "nodes": nodes,
                 "edges": _chain(nodes),

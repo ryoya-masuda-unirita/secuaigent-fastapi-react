@@ -249,3 +249,13 @@ def test_main_posts_and_reports_conflicts(
     assert "error kb-learn" in output
     assert "saved bedrock-rag" in output
     assert len(sent) == 5
+
+
+def test_convert_names_workflows_by_kind() -> None:
+    """名前は、種類とサービス ID（受け皿は決まった名前）にすること"""
+    names = {w["id"]: w["name"] for w in convert_config(_config()).workflows}
+
+    assert names["default"] == "既定（受け皿 *。登録のないチャット）"
+    assert names["bedrock-rag"] == "RAG チャット bedrock-rag"
+    assert names["kb-learn"] == "学習 kb-learn"
+    assert names["kb-delete-template"] == "削除 kb-delete-*"

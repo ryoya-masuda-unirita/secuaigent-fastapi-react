@@ -40,6 +40,7 @@ from generative_ai_core.graphrag.bootstrap import (
     GraphRagRuntimeBootstrapService,
     GraphRagRuntimeTargetDescriptor,
 )
+from generative_ai_core.vector.target import vector_schema
 
 from waha_emulator.servicerun.sessions import SLOT_FILE, SlotFile
 from waha_emulator.studio.context import (
@@ -234,7 +235,9 @@ def _quote_table(config: VectorDBConfig) -> str:
     Returns
     -------
     str
-        テーブル名。
+        スキーマ付きのテーブル名。`VDB_TABLE_NAME` にスキーマがなければ、アダプタと同じ
+        スキーマ（環境変数 `VECTOR_DB_SCHEMA`。既定 `public`）を付ける（#645。付けないと、
+        アダプタが `vector` スキーマに書いた行を、削除・同期で読めない）。
 
     Raises
     ------
@@ -246,7 +249,12 @@ def _quote_table(config: VectorDBConfig) -> str:
     table = (config.table_name or "").strip()
     if not TABLE_NAME_PATTERN.match(table):
         raise WorkflowError(f"VDB_TABLE_NAME が不正です: {table}")
-    return table
+    if "." in table:
+        return table
+    try:
+        return f"{vector_schema()}.{table}"
+    except ValueError as e:
+        raise WorkflowError(str(e)) from e
 
 
 class EmbeddingRunner:

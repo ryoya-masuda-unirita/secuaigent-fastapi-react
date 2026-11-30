@@ -27,6 +27,8 @@ ENV_VAR_SUFFIXES = (
     "_DEPLOYMENT",
 )
 
+# 学習・削除の行に付けるテナント ID の既定（onprem の例と同じ）
+DEFAULT_TENANT_ID = "tenant-default"
 # Echo は外部に送らないため、URL・キー・モデル名は決まったダミーを隠して入れる
 _ECHO_FIXED = {"URL": "http://echo.invalid", "API_KEY": "echo", "MODEL_NAME": "echo"}
 
@@ -216,9 +218,9 @@ def _embedding_vendors() -> list[dict[str, Any]]:
     Returns
     -------
     list[dict[str, Any]]
-        OpenAI・AzureOpenAI・Bedrock・SecuAiGent・Echo。
+        OpenAI・AzureOpenAI・Bedrock・SecuAiGent・Echo。どれも欄にテナント ID を持つ。
     """
-    return [
+    vendors = [
         _vendor(
             "OpenAI",
             "OpenAI",
@@ -251,10 +253,7 @@ def _embedding_vendors() -> list[dict[str, Any]]:
         _vendor(
             "SecuAiGent",
             "SecuAiGent",
-            [
-                *_llm_fields("https://...", "", "SECUAIGENT_API_KEY"),
-                _field("TENANT_ID", "テナント ID"),
-            ],
+            _llm_fields("https://...", "", "SECUAIGENT_API_KEY"),
             vendor_id=_table_id(EMBEDDING_VENDOR_NAMES, "SecuAiGent"),
         ),
         _vendor(
@@ -265,6 +264,13 @@ def _embedding_vendors() -> list[dict[str, Any]]:
             vendor_id=_table_id(EMBEDDING_VENDOR_NAMES, "Echo"),
         ),
     ]
+    # テナント ID は、どの VENDOR でも学習した行に付き、削除（GraphRAG の片付け）で必須になる。
+    # VENDOR を替えても外れないよう、すべての VENDOR の欄に入れる
+    for vendor in vendors:
+        vendor["fields"].append(
+            _field("TENANT_ID", "テナント ID", default=DEFAULT_TENANT_ID)
+        )
+    return vendors
 
 
 def _vector_db_vendors() -> list[dict[str, Any]]:

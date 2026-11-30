@@ -1054,3 +1054,15 @@ async def test_execute_runs_saved_rag_check_flow_for_both_branches() -> None:
         json.loads(ng_output)["answer"]
         == "根拠となる文書が見つからず、お答えできません"
     )
+
+
+def test_catalog_embedding_vendors_keep_tenant_id() -> None:
+    """埋め込みのどの VENDOR にもテナント ID の欄があること（VENDOR を替えても外れず、削除で使える）"""
+    from waha_emulator.studio.catalog import property_catalog
+
+    vendors = property_catalog()["vendors"]["embedding"]
+
+    for vendor in vendors:
+        tenant = [f for f in vendor["fields"] if f["name"] == "TENANT_ID"]
+        assert tenant, vendor["name"]
+        assert tenant[0]["default"] == "tenant-default"
