@@ -61,8 +61,8 @@ LIBRARY_GENERATION_DEFAULT = property_setup.LIBRARY_GENERATION_DEFAULT
 LIBRARY_GENERATION_OFF = property_setup.LIBRARY_GENERATION_OFF
 
 SECUAIGENT = "SecuAiGent"
-NORMAL_CHAT_OUTPUT_TYPES = (0, 2)
-PLAIN_ANSWER_OUTPUT_TYPE = 2
+NORMAL_CHAT_OUTPUT_TYPES = record_writer.NORMAL_CHAT_OUTPUT_TYPES
+PLAIN_ANSWER_OUTPUT_TYPE = record_writer.PLAIN_ANSWER_OUTPUT_TYPE
 INDEX_HISTORY = 4
 INDEX_RAG_JSON = 6
 INDEX_CONTEXT_PATH = 3
@@ -607,7 +607,7 @@ class App:
         return f"{self.output_dir}/{self.view_name}"
 
     def write(self, record: Sequence[ColumnData]) -> None:
-        "1 レコードを処理する（通常 chat か RAG）。\n\ntextData・tools の失敗が先にあれば、それを出力して終わる。\n\nParameters\n----------\nrecord : Sequence[ColumnData]\n    列の値（`set_column_information` の列と同じ順）。\n\nRaises\n------\nRuntimeError\n    実行・書き込みに失敗したとき。\nWahaPropertyValidationError\n    必須のプロパティがない・実行できないプロバイダの\n    とき。"
+        """1 レコードを通常 chat または RAG として処理する。"""
         record_writer.write(self, record)
 
     def _validate_normal_answer_runtime_properties(self) -> None:
@@ -663,7 +663,7 @@ class App:
         )
 
     def _write_failure_message(self, message: str, output_path: str) -> None:
-        "textData・tools の失敗を出力モードに合わせて書く。\n\nParameters\n----------\nmessage : str\n    失敗のメッセージ。\noutput_path : str\n    出力ファイルのパス。\n\nRaises\n------\nRuntimeError\n    書けないとき。"
+        """失敗メッセージを出力モードに合わせて書く。"""
         record_writer.write_failure_message(self, message, output_path)
 
 
