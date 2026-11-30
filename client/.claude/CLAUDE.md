@@ -221,7 +221,7 @@ src/
   - 文言は移植元の辞書と同じにする。画面の移植でキーが要るときは、移植元の `public/i18n/ja.json`・`en.json` から必要なキーだけを値ごと写す。並べる位置は移植元と同じにする（並行作業で衝突したとき機械的に解けるように）
   - ja と en は同じキー集合にする（片方だけのキーは作らない）。移植元が ja にしか持たないキーは、en にも英訳を足す（今は 17 件。`COMMON.COMPLETE`・`LEARNING_DATA.EDIT_*_ID_*`・`VALIDATION.PASSWORD_MISMATCH` など）
   - 使わなくなったキーは消す。`src/lib/i18n-dictionary.test.ts` が「ja・en のキーの一致」「辞書の全キーが本番コードから参照されている」「本番コードが参照するキーが辞書にある」を確かめる。テストの `t()` は辞書を読まずキー名を返すため、画面のテストではキーの消し漏れ・足し忘れは見つからない
-  - キーは文字列リテラル（`'COMMON.SAVE'`）で書く。前方一致で組み立てるのは `FEEDBACK.${message}`（`feedback-learning-operation.ts` の notify）だけで、残りの部分（`'LEARNING_DATA_CHANGED'` など）もリテラルで書く。新しく組み立てるときは、テストの `DYNAMIC_KEY_PREFIXES` に足す
+  - キーは文字列リテラル（`'COMMON.SAVE'`）で書く。前方一致で組み立てるのは `FEEDBACK.${message}`（`feedback-learning-operation.ts` の notify）だけで、残りの部分（`'LEARNING_DATA_CHANGED'` など）もリテラルで書く。新しく組み立てるときは、テストの `DYNAMIC_KEYS` に足す
   - React 独自のキー（移植元の ja・en のどちらにもない）: `AUTH.LOGIN.TENANT_ID_LABEL`・`AUTH.LOGIN.TENANT_ID_PLACEHOLDER`・`COMMON.CLEAR`・`COMMON.OPEN_MENU`・`COMMON.SELECT_ROW`・`ADMIN.LIBRARY.TAGS.CREATE_FAILED`・`ADMIN.LIBRARY.TAGS.UPDATE_FAILED`・`TENANT.FILTER_USER_SUPPORT`
   - `AUTH.PERMISSION` は移植元でも辞書にないまま参照している（移植元と同じ表示）。テストで例外にしている
 

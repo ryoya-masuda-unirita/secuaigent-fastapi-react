@@ -149,7 +149,8 @@ interface PagedResponse<T> {
 
 ### API パス・型・api-client（#279）
 
-- **API パス**は `src/lib/constants/api-paths.ts` の `API_PATHS` を使い、文字列を直書きしない。移植元 `api-paths.config.ts` の全パスに加え、移植元で画面ごとに持っていた定数（`TEMPLATE_LIST_API_PATH`・`ASSISTANT_LIST_API_PATH`・`TRAINING_DATA_API_PATH`・`USER_LIST_API_PATH`）のパスもここにある。キー名は移植元と同じ
+- **API パス**は `src/lib/constants/api-paths.ts` の `API_PATHS` を使い、文字列を直書きしない。移植元 `api-paths.config.ts` のパスのうち React から呼ぶものと、移植元で画面ごとに持っていた定数（`TEMPLATE_LIST_API_PATH`・`ASSISTANT_LIST_API_PATH`・`TRAINING_DATA_API_PATH`・`USER_LIST_API_PATH`）のパスもここにある。キー名は移植元と同じ
+  - 呼ばない API のパスは持たない（#662 で、移植元でも呼ばれていない `TAGS.*` などを消した）。画面を移植して使うときに移植元から足す
   - 移植元と違い、値に `/api` を含める（例: 移植元 `/rooms` → `/api/rooms`）。ログイン系の `/auth/...` だけは `/api` を付けない（api-client が `VITE_AUTH_API_URL` を前置する。#240）
   - 足りないパスが見つかったら、画面のファイルではなく `API_PATHS` に足す
 - **API の型**は `src/types/` にある（移植元 `src/types/` と同じファイル名・構成。`chat/`・`admin/` 配下も同じ）。画面ごとに API の型を作り直さない。UI だけで使う型は画面側に置いてよい
@@ -163,7 +164,7 @@ interface PagedResponse<T> {
   - `http(s)://` で始まる絶対 URL はベース URL を付けずに送り、401 でもセッションを破棄しない（移植元の `*FromCustomUrl`。ローカルサーバ向け）
   - SSE など `Response` をそのまま読むときは `apiClient.stream(path, { body, headers })`（共通のエラー処理は通らない）
   - 移植元 `errorInterceptor` 相当（エラートースト・401 でログイン画面へ）は `hooks/use-api-error-interceptor.ts` が `main.tsx` で登録している。共通のエラートーストは `main.tsx` で `showErrorToast`（`components/shared/toast-store.ts`）を渡して接続済み（#278）
-- **共通 util**: `src/lib/utils/`（`api-datetime`・`display-date`・`validation`・`form-errors`・`scroll-to-error`・`tab-query-param`）、hooks は `use-debounced-value`・`use-tab-query-param`・`use-credit-usage`・`use-token-usage`
+- **共通 util**: `src/lib/utils/`（`api-datetime`・`display-date`・`validation`・`form-errors`・`scroll-to-error`・`tab-query-param`）、hooks は `use-debounced-value`・`use-tab-query-param`・`use-credit-usage`
 
 ### MSW のハンドラー（#279 で決定）
 
@@ -203,7 +204,7 @@ src/
 │   ├── api-client.ts             # fetch のラッパー
 │   └── constants/                # routes.ts（ルート定数）・layout.ts（サイドバー設定）・api-paths.ts（API パス）
 ├── types/                        # 型定義（API レスポンス型等）
-└── test/                         # テストの共通設定・ヘルパー（render-app.tsx）
+└── test/                         # テストの共通設定・ヘルパー（render-app.tsx・icon-queries.ts・sort-menu.tsx）。テスト専用のコードは本番の場所に置かない
 ```
 
 ### ルート・ガード・サイドバーの前提（#277 で定義済み）
@@ -219,14 +220,20 @@ src/
 - モバイルでサイドバーを開くボタンは移植元どおり `PageHeader`（`components/shared/page-header.tsx`）が持つ（`AdminLayout` の仮のボタンは #278 で削除した）。画面を作るときは `AdminPageShell` の `header` に `PageHeader` を渡す
 - サイドバーは `/dashboard`・`/chat/new` へ移るたびに TanStack Query の `['assistants']`・`['prompt-templates']` を無効化する（移植元と同じ）。アシスタント一覧・テンプレート一覧の query key はこの 2 つを先頭にする
 - 用語集（`/glossary` 配下）・データソースは移植元で非表示にした機能のため、ルートもサイドバー項目も作らない
-- i18n 辞書（`public/i18n/ja.json`・`en.json`）の扱い（キーを足してよいか、移植元との揃え方）は、方針を見直し中のため `client/.claude/CLAUDE.md` の「ルート・ガード・サイドバーの前提」の i18n 辞書の項に従う（この節には書かない）
+- i18n 辞書（`public/i18n/ja.json`・`en.json`）は、**`src` の本番コードが参照するキーだけを持つ**（#662 で「移植元を丸ごと持つ」から変えた。移植元でも使われていない部品のキーなど、未参照のキーを ja から 465 件・en から 460 件（和集合 486 件）消した）
+  - 文言は移植元の辞書と同じにする。画面の移植でキーが要るときは、移植元の `public/i18n/ja.json`・`en.json` から必要なキーだけを値ごと写す。並べる位置は移植元と同じにする（並行作業で衝突したとき機械的に解けるように）
+  - ja と en は同じキー集合にする（片方だけのキーは作らない）。移植元が ja にしか持たないキーは、en にも英訳を足す（今は 17 件。`COMMON.COMPLETE`・`LEARNING_DATA.EDIT_*_ID_*`・`VALIDATION.PASSWORD_MISMATCH` など）
+  - 使わなくなったキーは消す。`src/lib/i18n-dictionary.test.ts` が「ja・en のキーの一致」「辞書の全キーが本番コードから参照されている」「本番コードが参照するキーが辞書にある」を確かめる。テストの `t()` は辞書を読まずキー名を返すため、画面のテストではキーの消し漏れ・足し忘れは見つからない
+  - キーは文字列リテラル（`'COMMON.SAVE'`）で書く。前方一致で組み立てるのは `FEEDBACK.${message}`（`feedback-learning-operation.ts` の notify）だけで、残りの部分（`'LEARNING_DATA_CHANGED'` など）もリテラルで書く。新しく組み立てるときは、テストの `DYNAMIC_KEYS` に足す
+  - React 独自のキー（移植元の ja・en のどちらにもない）: `AUTH.LOGIN.TENANT_ID_LABEL`・`AUTH.LOGIN.TENANT_ID_PLACEHOLDER`・`COMMON.CLEAR`・`COMMON.OPEN_MENU`・`COMMON.SELECT_ROW`・`ADMIN.LIBRARY.TAGS.CREATE_FAILED`・`ADMIN.LIBRARY.TAGS.UPDATE_FAILED`・`TENANT.FILTER_USER_SUPPORT`
+  - `AUTH.PERMISSION` は移植元でも辞書にないまま参照している（移植元と同じ表示）。テストで例外にしている
 
 ### 画面を直す・足す手順
 
 全画面を移植済みで、仮ファイル（`NotPortedPage`）はもうない（#536）。
 
-1. 既存の画面を移植元に合わせて直すときは、`src/routes/index.tsx` で対象のパスと import 先を確認し、その画面のファイル（例: `src/routes/admin/users/user-list.tsx`）だけを直す。**export 名（例: `AdminUserListPage`）は変えない**（`routes/index.tsx` が名前で遅延読み込みしているため）
-2. 移植元に新しい画面（ルート）が増えたときだけ、移植元の `routes.config.ts`・`*.routes.ts` に合わせて、`lib/constants/routes.ts` の `ROUTES`（同じ名前・同じ値）、`routes/index.tsx` の `lazyNamed()` とガード、必要ならサイドバー（`components/layouts/sidebar.tsx`・`lib/constants/layout.ts`）を足す。i18n 辞書は `client/.claude/CLAUDE.md` の i18n 辞書の項に従う
+1. 既存の画面を移植元に合わせて直すときは、`src/routes/index.tsx` で対象のパスと import 先を確認し、その画面のファイル（例: `src/routes/admin/users/user-list.tsx`）だけを直す。i18n のキーが足りなければ、上の「i18n 辞書」の項に従って移植元から写す。**export 名（例: `AdminUserListPage`）は変えない**（`routes/index.tsx` が名前で遅延読み込みしているため）
+2. 移植元に新しい画面（ルート）が増えたときだけ、移植元の `routes.config.ts`・`*.routes.ts` に合わせて、`lib/constants/routes.ts` の `ROUTES`（同じ名前・同じ値）、`routes/index.tsx` の `lazyNamed()` とガード、必要ならサイドバー（`components/layouts/sidebar.tsx`・`lib/constants/layout.ts`）を足す。i18n 辞書は上の「i18n 辞書」の項に従う
 3. 管理画面は `AdminPageShell` で包み、`header` に共通 UI（#278）の `PageHeader` を渡す（移植元の `<app-admin-page-shell [titleKey]="...">` に相当）
 
    ```tsx
@@ -241,7 +248,7 @@ src/
 
 4. その画面だけで使う部品は `src/components/features/<機能>/`、API 呼び出しは `src/hooks/use-xxx.ts`、型は `src/types/`、API パスは `src/lib/constants/api-paths.ts`（#279 で整備。足りなければ追加）に置く
 5. 子ルートを持つ画面（グループ詳細のタブ）は、親の画面に `<Outlet />` を置く（子ルートは定義済み）
-6. テストはページと同じ場所に `*.test.tsx` を置く。ガード・レイアウト込みで描画したいときは `src/test/render-app.tsx` の `renderApp(path)` と `setAuthUser(FIXTURE_TENANT_ADMIN)` 等を使う。`src/routes/index.test.tsx`・`guards.test.tsx` は画面の中身に依存しない（パスの一致と遷移先 URL だけを見る）ため直さなくてよい。ただし画面が描画時に API を呼ぶ場合、`guards.test.tsx` で MSW の未定義リクエストのエラーが出ることがあるので、そのときは `src/mocks/handlers/` に自分の API のハンドラーのファイルを足す（自動で登録される）
+6. テストはページ・部品と同じ場所に、対象と同じ名前で `*.test.tsx` を置く（チケット番号ごとのテストファイルは作らず、対象部品のテストに足す）。ガード・レイアウト込みで描画したいときは `src/test/render-app.tsx` の `renderApp(path)` と `setAuthUser(FIXTURE_TENANT_ADMIN)` 等を使う。`src/routes/index.test.tsx`・`guards.test.tsx` は画面の中身に依存しない（パスの一致と遷移先 URL だけを見る）ため直さなくてよい。ただし画面が描画時に API を呼ぶ場合、`guards.test.tsx` で MSW の未定義リクエストのエラーが出ることがあるので、そのときは `src/mocks/handlers/` に自分の API のハンドラーのファイルを足す（自動で登録される）
 
 
 ---
