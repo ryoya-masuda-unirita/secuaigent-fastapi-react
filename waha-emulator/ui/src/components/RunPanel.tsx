@@ -44,9 +44,9 @@ const MAX_HISTORY_TURNS = 50;
 const MAX_HISTORY_CONTENT_LENGTH = 4000;
 const ROLE_LABELS: Record<HistoryRole, string> = { USER: 'ユーザー', ASSISTANT: 'アシスタント' };
 const NO_ATTACHMENT_RECEIVER_TEXT =
-  '添付ファイルを受け取る生成AI ノードがありません。生成AI の「添付ファイルを渡す」をチェックしてください（資料を使って答える生成AI には渡せません）。';
+  '添付ファイルを受け取る生成AI がありません。開始の添付ファイルから生成AI の入口へ線をつないでください（資料とは同時に使えません）。';
 const NO_HISTORY_RECEIVER_TEXT =
-  '会話履歴を受け取る生成AI ノードがありません。生成AI の「会話履歴を渡す」をチェックしてください。';
+  '会話履歴を受け取る生成AI がありません。開始の会話履歴から生成AI の入口へ線をつないでください。';
 /** 学習・削除は、実際のベクトル DB を書き換える（送る前に、利用者に確かめる）。 */
 export const WRITES_VECTOR_DB_TEXT =
   '学習・削除は、実際のベクトル DB を変えます（試し実行でも、登録・削除した行は残ります）。';

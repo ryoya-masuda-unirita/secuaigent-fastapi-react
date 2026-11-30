@@ -6,6 +6,7 @@ export { FLOW_NODE_TYPE } from './flowTypes';
 export type { FlowNode, FlowNodeData } from './flowTypes';
 import { cleanConfig } from './nodeConfig';
 import { edgeId, makeEdge, sourceOptions } from './graphOps';
+import { cleanPortConfig, edgeFromGraph, edgeToGraph } from './portGraph';
 export { DEFAULT_SPLIT_LENGTH, NODE_LABELS, ECHO_PROPERTIES, OPERATION_NAMES, defaultConfig } from './nodeDefaults';
 
 import {
@@ -63,18 +64,18 @@ export const START_OUTPUTS: readonly IoItem[] = [
     name: '添付ファイル',
     kind: 'ファイル',
     description:
-      'チャットで添付したファイル（attachmentfile）。生成AI の「添付ファイルを渡す」で使う',
+      'チャットで添付した先頭のファイル。接続した生成AI に渡す',
   },
   {
     name: '会話履歴',
     kind: '会話履歴（JSON）',
-    description: 'これまでのやり取り（history）。生成AI の「会話履歴を渡す」で使う',
+    description: 'これまでのやり取り。接続した生成AI に渡す',
   },
   {
     name: 'textData',
     kind: 'JSON',
     description:
-      'SecuAiGent からの付加情報（textdata。ライブラリ作成・ツール・アクセストークンなど）。生成AI・検索にいつも自動で渡る',
+      'SecuAiGent からの付加情報（ライブラリ作成・ツール・アクセストークンなど）。接続した生成AI・検索に渡す',
   },
 ];
 
@@ -158,6 +159,7 @@ function withDefaults(type: NodeType, config: NodeConfig): NodeConfig {
 }
 
 function edgeOf(edge: GraphEdgeData): Edge {
+  if (edge.kind) return edgeFromGraph(edge);
   return makeEdge(edge.source, edge.target, edge.sourceHandle);
 }
 
@@ -165,7 +167,7 @@ export function toFlow(graph: GraphData): { nodes: FlowNode[]; edges: Edge[] } {
   const nodes: FlowNode[] = graph.nodes.map((node) => ({
     id: node.id,
     type: FLOW_NODE_TYPE,
-    position: { x: node.position.x, y: node.position.y },
+    position: { x: node.position?.x ?? 0, y: node.position?.y ?? 0 },
     deletable: node.type !== 'start',
     data: {
       nodeType: node.type,
@@ -177,12 +179,12 @@ export function toFlow(graph: GraphData): { nodes: FlowNode[]; edges: Edge[] } {
 }
 
 export function fromFlow(
-  base: Pick<GraphData, 'id' | 'name' | 'serviceIds'>,
+  base: Pick<GraphData, 'id' | 'name' | 'serviceIds'> & Partial<Pick<GraphData, 'version'>>,
   nodes: FlowNode[],
   edges: Edge[],
 ): GraphData {
   return {
-    version: GRAPH_VERSION,
+    version: base.version ?? GRAPH_VERSION,
     id: base.id,
     name: base.name,
     serviceIds: [...base.serviceIds],
@@ -196,10 +198,10 @@ export function fromFlow(
         name: label,
         // 動かしたときの小数で、未保存の判定が揺れないよう、整数にそろえる
         position: { x: Math.round(node.position.x), y: Math.round(node.position.y) },
-        config: cleanConfig(nodeType, config, valid),
+        config: base.version === 4 ? cleanPortConfig(nodeType, config) : cleanConfig(nodeType, config, valid),
       };
     }),
-    edges: edges.map((edge) => ({
+    edges: base.version === 4 ? edges.map(edgeToGraph) : edges.map((edge) => ({
       source: edge.source,
       target: edge.target,
       ...(edge.sourceHandle === 'true' || edge.sourceHandle === 'false'
@@ -223,8 +225,8 @@ function sortedForCompare(graph: GraphData): GraphData {
     ...graph,
     nodes: [...graph.nodes].sort((a, b) => a.id.localeCompare(b.id)),
     edges: [...graph.edges].sort((a, b) =>
-      edgeId(a.source, a.target, a.sourceHandle).localeCompare(
-        edgeId(b.source, b.target, b.sourceHandle),
+      `${a.kind ?? ''}:${edgeId(a.source, a.target, a.sourceHandle)}:${a.targetHandle ?? ''}`.localeCompare(
+        `${b.kind ?? ''}:${edgeId(b.source, b.target, b.sourceHandle)}:${b.targetHandle ?? ''}`,
       ),
     ),
   };

@@ -1,4 +1,6 @@
 import { createContext, useContext } from 'react';
+import type { Edge } from '@xyflow/react';
+import type { WorkflowKind } from '../api/types';
 
 /** 試し実行での、ノードの状態。 */
 export type NodeStatus = 'running' | 'success' | 'error';
@@ -18,6 +20,8 @@ export interface CanvasActions {
   errorNodeIds: ReadonlySet<string>;
   /** 線がつながっている出口（`ノードID:出口`。出口の名前がなければ空）。＋ は線のない出口にだけ出す。 */
   usedExits: ReadonlySet<string>;
+  kind: WorkflowKind;
+  edges: readonly Edge[];
 }
 
 /** usedExits のキー。 */
@@ -34,6 +38,8 @@ export const CanvasContext = createContext<CanvasActions>({
   statuses: {},
   errorNodeIds: new Set(),
   usedExits: new Set(),
+  kind: 'chat',
+  edges: [],
 });
 
 export function useCanvas(): CanvasActions {

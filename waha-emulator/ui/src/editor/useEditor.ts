@@ -14,6 +14,8 @@ import {
   type WorkflowSummary,
 } from '../api/types';
 import type { NodeStatus } from './context';
+import { planPortConnection, reconcilePortEdges } from './portGraph';
+import { portId } from './ports';
 import {
   START_UNDELETABLE_REASON,
   addConnected,
@@ -80,6 +82,7 @@ export function useEditor() {
   const [catalog, setCatalog] = useState<PropertyCatalog | null>(null);
   const [saved, setSaved] = useState<GraphData | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const [needsMigration, setNeedsMigration] = useState(false);
   const [name, setName] = useState('');
   const [serviceIds, setServiceIds] = useState<string[]>([]);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
@@ -136,11 +139,11 @@ export function useEditor() {
   }, []);
 
   const current = useMemo<GraphData | null>(
-    () => (saved ? fromFlow({ id: saved.id, name, serviceIds }, nodes, edges) : null),
+    () => (saved ? fromFlow({ id: saved.id, version: saved.version, name, serviceIds }, nodes, edges) : null),
     [saved, name, serviceIds, nodes, edges],
   );
   const dirty =
-    saved !== null && current !== null && (isNew || isDirty(saved, current));
+    saved !== null && current !== null && (isNew || needsMigration || isDirty(saved, current));
   const selectedNode = nodes.find((node) => node.selected) ?? null;
 
   const refreshList = useCallback(async () => {
@@ -167,6 +170,7 @@ export function useEditor() {
       const flow = toFlow(graph);
       setSaved(normalize(graph));
       setIsNew(fresh);
+      setNeedsMigration(false);
       setName(graph.name);
       setServiceIds(graph.serviceIds);
       setNodes(flow.nodes.map((n) => ({ ...n, selected: n.id === keepSelectedId })));
@@ -189,8 +193,10 @@ export function useEditor() {
     async (id: string) => {
       try {
         const loaded = await api.getWorkflow(id);
+        const migrated = loaded.version === 3 ? await api.migrateWorkflow(loaded) : loaded;
         resetRun();
-        apply(loaded, false);
+        apply(migrated, false);
+        setNeedsMigration(loaded.version === 3);
       } catch (error) {
         fail(error);
       }
@@ -199,21 +205,23 @@ export function useEditor() {
   );
 
   const createNew = useCallback(
-    (id: string, workflowName: string, ids: string[], template: TemplateId = 'chat') => {
+    async (id: string, workflowName: string, ids: string[], template: TemplateId = 'chat') => {
       const graph = newGraph(id, workflowName, ids, template);
-      resetRun();
-      apply(
-        {
+      try {
+        const migrated = await api.migrateWorkflow(normalize({
           ...graph,
           nodes: graph.nodes.map((node) => ({
             ...node,
             config: initializeEcho(node.type, node.config ?? {}, catalog),
           })),
-        },
-        true,
-      );
+        }));
+        resetRun();
+        apply(migrated, true);
+      } catch (error) {
+        fail(error);
+      }
     },
-    [apply, catalog, resetRun],
+    [apply, catalog, resetRun, fail],
   );
 
   const remove = useCallback(
@@ -304,17 +312,22 @@ export function useEditor() {
     [],
   );
   const onEdgesChange = useCallback<OnEdgesChange>(
-    (changes) => setEdges((previous) => changes.applyTo(previous)),
-    [],
+    (changes) => setEdges((previous) => reconcilePortEdges(nodes, changes.applyTo(previous)).edges),
+    [nodes],
   );
 
   /** 線を引く。置き換えたら知らせる。引けなければ、理由を返す（引こうとした場所に出す）。 */
   const connect = useCallback(
     (connection: Connection): Rejection | null => {
-      const plan = planConnection(nodes, edges, connection);
+      const dataConnection = portId(connection.sourceHandle) !== null || portId(connection.targetHandle) !== null;
+      const plan = dataConnection
+        ? planPortConnection(nodes, edges, connection)
+        : planConnection(nodes, edges, connection);
       if (!plan.ok) return plan;
-      setEdges(plan.edges);
-      if (plan.replaced.length > 0) notify('info', REPLACED_TEXT);
+      const reconciled = dataConnection ? { edges: plan.edges, removed: [] } : reconcilePortEdges(nodes, plan.edges);
+      setEdges(reconciled.edges);
+      if (reconciled.removed.length > 0) notify('info', '実行順序から外れたデータ線を外しました');
+      else if (plan.replaced.length > 0) notify('info', REPLACED_TEXT);
       return null;
     },
     [nodes, edges, notify],
@@ -328,14 +341,19 @@ export function useEditor() {
         return;
       }
       setNodes(result.nodes);
-      setEdges(result.edges);
+      const reconciled = reconcilePortEdges(result.nodes, result.edges);
+      setEdges(reconciled.edges);
+      if (reconciled.removed.length > 0) notify('info', '実行順序から外れたデータ線を外しました');
     },
     [nodes, edges, notify],
   );
 
   const deleteEdge = useCallback((id: string) => {
-    setEdges((previous) => previous.filter((edge) => edge.id !== id));
-  }, []);
+    const remaining = edges.filter((edge) => edge.id !== id);
+    const result = reconcilePortEdges(nodes, remaining);
+    setEdges(result.edges);
+    if (result.removed.length > 0) notify('info', '実行順序から外れたデータ線を外しました');
+  }, [edges, nodes, notify]);
 
   /** 足したノードを選び、右のパネルで、すぐ設定できるようにする。 */
   const placeSelected = useCallback(
@@ -366,18 +384,22 @@ export function useEditor() {
     (from: { source: string; sourceHandle: string | null }, type: NodeType, position: Position) => {
       const result = addConnected(nodes, edges, from, type, position);
       placeSelected(result.nodes, result.node);
-      setEdges(result.edges);
+      const reconciled = reconcilePortEdges(result.nodes, result.edges);
+      setEdges(reconciled.edges);
+      if (reconciled.removed.length > 0) notify('info', '実行順序から外れたデータ線を外しました');
     },
-    [nodes, edges, placeSelected],
+    [nodes, edges, placeSelected, notify],
   );
 
   const insertNode = useCallback(
     (edgeId: string, type: NodeType, position: Position) => {
       const result = insertOnEdge(nodes, edges, edgeId, type, position);
       placeSelected(result.nodes, result.node);
-      setEdges(result.edges);
+      const reconciled = reconcilePortEdges(result.nodes, result.edges);
+      setEdges(reconciled.edges);
+      if (reconciled.removed.length > 0) notify('info', '実行順序から外れたデータ線を外しました');
     },
-    [nodes, edges, placeSelected],
+    [nodes, edges, placeSelected, notify],
   );
 
   const selectNode = useCallback((id: string | null) => {
@@ -391,6 +413,9 @@ export function useEditor() {
   }, []);
 
   const updateNodeConfig = useCallback((id: string, patch: Partial<NodeConfig>) => {
+    if (patch.fixedText != null) {
+      setEdges((previous) => previous.filter((edge) => !(edge.target === id && portId(edge.targetHandle) !== null)));
+    }
     setNodes((previous) =>
       previous.map((node) =>
         node.id === id
