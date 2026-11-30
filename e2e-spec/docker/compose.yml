@@ -1,6 +1,6 @@
 # e2e-spec（移植元の結合テスト項目書どおりに動くかを確かめる E2E）の専用環境。
 # `npm run env:up`（src/environment.ts）が、プロジェクト名 secuaigent-e2e-spec・別ポートで、リポジトリのルートを基準に起動する。
-# 手元の開発環境（ルートの docker-compose.yml、secuaigent-*）・e2e-explorer には触れない（プロジェクト名・ポート・イメージ名・ボリュームが別）。
+# 手元の開発環境（ルートの docker-compose.yml の secuaigent-postgres など）・e2e-explorer には触れない（プロジェクト名・ポート・イメージ名・ボリュームが別）。
 # ルートの compose と違い、backend は本番用のイメージ（server/Dockerfile）で、画面はビルド済みの静的ファイル（nginx）で配信する（#417）。
 name: secuaigent-e2e-spec
 
