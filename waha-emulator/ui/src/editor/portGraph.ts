@@ -75,6 +75,10 @@ export function planPortConnection(
   if (!output || !input || !compatiblePorts(output, input)) {
     return { ok: false, reason: 'つなぐ入出力の種類が一致しません' };
   }
+  if (target.data.nodeType === 'llm' && inputId === 'question' &&
+      (source.data.nodeType !== 'start' || outputId !== 'question')) {
+    return { ok: false, reason: '元の質問には、開始ノードの質問をつないでください' };
+  }
   if (target.data.nodeType === 'end' && target.data.config.fixedText != null) {
     return { ok: false, reason: '決まった文を返す終了にはデータをつなげません' };
   }

@@ -1,5 +1,5 @@
-import { Handle, Position, type NodeProps } from '@xyflow/react';
-import type { MouseEvent } from 'react';
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
+import { useEffect, type MouseEvent } from 'react';
 
 import type { NodeConfig, NodeType } from '../api/types';
 import { exitKey, useCanvas, type NodeStatus } from '../editor/context';
@@ -128,6 +128,9 @@ function Exit({
 
 export function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>) {
   const { deleteNode, statuses, errorNodeIds, kind, edges } = useCanvas();
+  const updateNodeInternals = useUpdateNodeInternals();
+  // ワークフローの種類でハンドルの ID と数が変わるため、接続位置を再計測する。
+  useEffect(() => updateNodeInternals(id), [id, kind, data.nodeType, updateNodeInternals]);
   const { Icon, color } = NODE_STYLES[data.nodeType];
   const status = statuses[id];
   const isError = status === 'error' || errorNodeIds.has(id);

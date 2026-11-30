@@ -37,6 +37,21 @@ describe('版4 の入出力線', () => {
     expect(disconnected.edges).toHaveLength(0);
     expect(disconnected.removed).toHaveLength(1);
   });
+  it('元の質問の入口には開始ノードの質問だけを受け付ける', () => {
+    const nodes: FlowNode[] = [
+      { id: 'start', type: 'workflow', position: { x: 0, y: 0 }, data: { nodeType: 'start', label: '開始', config: {} } },
+      { id: 'first', type: 'workflow', position: { x: 1, y: 0 }, data: { nodeType: 'llm', label: '生成AI1', config: {} } },
+      { id: 'second', type: 'workflow', position: { x: 2, y: 0 }, data: { nodeType: 'llm', label: '生成AI2', config: {} } },
+    ];
+    const edges = [
+      edgeFromGraph({ kind: 'control', source: 'start', target: 'first' }),
+      edgeFromGraph({ kind: 'control', source: 'first', target: 'second' }),
+    ];
+    const wrong = planPortConnection(nodes, edges, { source: 'first', sourceHandle: 'data:answer', target: 'second', targetHandle: 'data:question' });
+    expect(wrong).toEqual({ ok: false, reason: '元の質問には、開始ノードの質問をつないでください' });
+    expect(planPortConnection(nodes, edges, { source: 'start', sourceHandle: 'data:question', target: 'second', targetHandle: 'data:question' }).ok).toBe(true);
+    expect(planPortConnection(nodes, edges, { source: 'first', sourceHandle: 'data:answer', target: 'second', targetHandle: 'data:text' }).ok).toBe(true);
+  });
   it('版4の入出力線を読み書きし、順番だけの変更を未保存としない', () => {
     const graph: GraphData = {
       version: 4, id: 'x', name: '例', serviceIds: ['x'],
