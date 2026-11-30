@@ -52,7 +52,9 @@ RUN_QUESTION_MAX_LENGTH = 4000
 RUN_TIMEOUT_SECONDS = 120
 # 試し実行の添付ファイルは、画面が読んで base64 の JSON で送る。チャットの上限（200 MB）
 # より小さくし、検証用の道具のメモリを使い切らないようにする
-RUN_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024
+BYTES_PER_MB = 1024 * 1024
+RUN_ATTACHMENT_MAX_MB = 20
+RUN_ATTACHMENT_MAX_BYTES = RUN_ATTACHMENT_MAX_MB * BYTES_PER_MB
 RUN_ATTACHMENT_FALLBACK_FILENAME = "attachment"
 RUN_ATTACHMENT_DEFAULT_TYPE = "application/octet-stream"
 RUN_HISTORY_MAX_COUNT = 50
@@ -175,7 +177,7 @@ def _attachment_too_large_message() -> str:
     str
         上限の MB を含む理由。
     """
-    return f"添付ファイルは {RUN_ATTACHMENT_MAX_BYTES // (1024 * 1024)} MB までです"
+    return f"添付ファイルは {RUN_ATTACHMENT_MAX_MB} MB までです"
 
 
 def parse_run_history(value: Any) -> SlotFile | None:

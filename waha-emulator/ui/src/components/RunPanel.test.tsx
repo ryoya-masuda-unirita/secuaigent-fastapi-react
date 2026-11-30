@@ -174,6 +174,33 @@ describe('RunPanel', () => {
     expect(screen.queryByLabelText('選んだ添付ファイル')).not.toBeInTheDocument();
   });
 
+  it('送れないファイルを選び直すと、前のファイルも外れる。空のファイルも選ばない', async () => {
+    const { onRun } = setup();
+    const input = screen.getByLabelText('試し実行の添付ファイル');
+
+    await userEvent.upload(input, new File(['abc'], 'a.png', { type: 'image/png' }));
+    await userEvent.upload(input, new File([], 'empty.txt', { type: 'text/plain' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('empty.txt は空です');
+    expect(screen.queryByLabelText('選んだ添付ファイル')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('試し実行の質問'), 'x');
+    await userEvent.click(screen.getByRole('button', { name: '試し実行' }));
+    expect(onRun).toHaveBeenCalledWith({ question: 'x', attachment: null, history: [] });
+    // 選び直すと、理由は消える
+    await userEvent.upload(input, new File(['abc'], 'b.png', { type: 'image/png' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('会話履歴を全部消しても、欄は開いたまま', async () => {
+    setup();
+
+    await userEvent.click(screen.getByText(/会話履歴（0 件）/));
+    await userEvent.click(screen.getByRole('button', { name: '発言を足す' }));
+    await userEvent.click(screen.getByRole('button', { name: '会話履歴 1 を消す' }));
+
+    expect(screen.getByText(/会話履歴（0 件）/).closest('details')).toHaveAttribute('open');
+  });
+
   it('会話履歴の発言を足して書くと、役割と本文を送る。役割は交互に並ぶ', async () => {
     const { onRun } = setup();
 

@@ -19,13 +19,14 @@ const MAX_QUESTION_LENGTH = 4000;
 /** これより長い値は、たたんで見せる（長い資料・JSON で、一覧が読みにくくならないように）。 */
 const LONG_VALUE_LENGTH = 200;
 /** 試し実行の添付ファイルの上限（エミュレーターの RUN_ATTACHMENT_MAX_BYTES と同じ）。 */
-const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const BYTES_PER_KB = 1024;
+const MAX_ATTACHMENT_MB = 20;
+const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * BYTES_PER_KB * BYTES_PER_KB;
 /** 選べるファイル（移植元のチャット画面が添付できる形式と同じ）。 */
 const ATTACHMENT_ACCEPT = 'image/*,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.xml,.html';
 /** 会話履歴の件数・1 件の長さの上限（エミュレーターと同じ）。 */
 const MAX_HISTORY_TURNS = 50;
 const MAX_HISTORY_CONTENT_LENGTH = 4000;
-const BYTES_PER_KB = 1024;
 const ROLE_LABELS: Record<HistoryRole, string> = { USER: 'ユーザー', ASSISTANT: 'アシスタント' };
 const NO_ATTACHMENT_RECEIVER_TEXT =
   '添付ファイルを受け取る生成AI ノードがありません。生成AI の「添付ファイルを渡す」をチェックしてください（資料を使って答える生成AI には渡せません）。';
@@ -73,12 +74,16 @@ function AttachmentField({
   onChange: (file: File | null) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
-  const [tooLarge, setTooLarge] = useState<string | null>(null);
+  const [rejected, setRejected] = useState<string | null>(null);
+  const select = (next: File | null) => {
+    setRejected(null);
+    onChange(next);
+  };
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-2">
         <span className="text-xs font-semibold text-fg">添付ファイル</span>
-        <span className="text-[11px] text-faint">1 件・20 MB まで</span>
+        <span className="text-[11px] text-faint">1 件・{MAX_ATTACHMENT_MB} MB まで</span>
       </div>
       <input
         ref={inputRef}
@@ -90,12 +95,18 @@ function AttachmentField({
           const picked = event.target.files?.[0] ?? null;
           // 同じファイルを選び直しても onChange が起きるよう、選んだ値を空にしておく
           event.target.value = '';
-          if (picked && picked.size > MAX_ATTACHMENT_BYTES) {
-            setTooLarge(`${picked.name} は ${formatBytes(picked.size)} です。20 MB までのファイルを選んでください`);
+          if (!picked) return;
+          // 送れないファイルは選ばず、前に選んだファイルも外す（どれが送られるか迷わないように）
+          if (picked.size === 0 || picked.size > MAX_ATTACHMENT_BYTES) {
+            onChange(null);
+            setRejected(
+              picked.size === 0
+                ? `${picked.name} は空です。中身のあるファイルを選んでください`
+                : `${picked.name} は ${formatBytes(picked.size)} です。${MAX_ATTACHMENT_MB} MB までのファイルを選んでください`,
+            );
             return;
           }
-          setTooLarge(null);
-          onChange(picked);
+          select(picked);
         }}
       />
       {file ? (
@@ -109,7 +120,7 @@ function AttachmentField({
           </span>
           <button
             type="button"
-            onClick={() => onChange(null)}
+            onClick={() => select(null)}
             aria-label="添付ファイルを外す"
             className="rounded p-1 text-muted hover:bg-surface hover:text-fg"
           >
@@ -126,9 +137,9 @@ function AttachmentField({
           ファイルを選ぶ（画像・PDF・Office・テキスト）
         </button>
       )}
-      {tooLarge && (
+      {rejected && (
         <p role="alert" className="text-xs text-red-600 dark:text-red-300">
-          {tooLarge}
+          {rejected}
         </p>
       )}
     </div>
@@ -147,7 +158,8 @@ function HistoryField({
     onChange(turns.map((turn, i) => (i === index ? { ...turn, ...change } : turn)));
   const nextRole: HistoryRole = turns[turns.length - 1]?.role === 'USER' ? 'ASSISTANT' : 'USER';
   return (
-    <details className="group space-y-2" open={turns.length > 0}>
+    // 開閉は利用者に任せる（件数に結び付けると、全部消したときに勝手に閉じる）
+    <details className="group space-y-2">
       <summary className="cursor-pointer text-xs font-semibold text-fg">
         会話履歴（{turns.length} 件）
         <span className="ml-1.5 font-normal text-faint">これより前のやり取り</span>
