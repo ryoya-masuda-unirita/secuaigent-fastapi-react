@@ -6,7 +6,9 @@ import { mockPath } from '@/mocks/utils';
 export const MOCK_LOCAL_SERVER_URL = 'http://local-server.test';
 
 // 既定は空の一覧と、中身のないクラウド接続のフォルダ。テストごとの応答は server.use で上書きする。
-// 形は backend の PagedIndexResponse・IndexResponse・PagedFileResponse に合わせる。
+// 形は backend の IndexResponse・PagedFileResponse に合わせる。
+// フォルダ一覧（GET /api/admin/indexes）は admin-assistants.ts の既定を使う
+// （同じ URL の既定は、ファイル名順で先に登録した方だけが応答する。ここで重ねても使われない）。
 export const trainingDataHandlers = [
   // ローカルの学習先フォルダ: 接続先の取得と、ローカル用サーバーの一覧（空）。
   // クラウド側のパスは先頭がワイルドカードでローカル用サーバーの URL にも一致するため、先に置く
@@ -15,9 +17,6 @@ export const trainingDataHandlers = [
   ),
   http.get(`${MOCK_LOCAL_SERVER_URL}/${API_PATHS.LOCAL_SERVER.FILES(':id')}`, () =>
     HttpResponse.json({ content: [], totalElements: 0, number: 0, size: 10 }),
-  ),
-  http.get(mockPath(API_PATHS.INDEXES.LIST), () =>
-    HttpResponse.json({ content: [], totalElements: 0, number: 0, size: 5 }),
   ),
   http.get(mockPath(API_PATHS.INDEXES.DETAIL(':id')), ({ params }) =>
     HttpResponse.json({
