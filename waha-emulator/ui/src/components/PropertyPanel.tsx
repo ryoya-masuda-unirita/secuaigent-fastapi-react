@@ -431,7 +431,7 @@ export function PropertyPanel({
                   label="添付ファイルを渡す"
                   checked={(config.includeAttachment ?? false) && !usesDocuments}
                   disabled={usesDocuments}
-                  note={usesDocuments ? '資料を使って答えるときは送れません' : undefined}
+                  note={usesDocuments ? '資料を使って答えるときは、アダプターが添付を使いません' : undefined}
                   onChange={(checked) => change({ includeAttachment: checked })}
                 />
               </div>

@@ -4,6 +4,7 @@ import type {
   LegacyGraphData,
   PropertyCatalog,
   Resolution,
+  RunInput,
   RunResult,
   ServiceIdList,
   WorkflowSummary,
@@ -98,8 +99,33 @@ export function getPropertyCatalog(): Promise<PropertyCatalog> {
   return request(CATALOG_PATH);
 }
 
-export function runWorkflow(id: string, question: string): Promise<RunResult> {
-  return request(`${BASE_PATH}/${encodeURIComponent(id)}/run`, jsonInit('POST', { question }));
+/** ファイルの中身を base64 にする（data URL の「,」より後ろ）。 */
+export function fileToBase64(file: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = String(reader.result);
+      resolve(url.slice(url.indexOf(',') + 1));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('ファイルを読めません'));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** 保存したワークフローを試し実行する。添付ファイルは base64 にして、JSON で送る。 */
+export async function runWorkflow(id: string, input: RunInput): Promise<RunResult> {
+  const body: Record<string, unknown> = { question: input.question };
+  if (input.attachment) {
+    body.attachment = {
+      filename: input.attachment.name,
+      contentType: input.attachment.type || null,
+      data: await fileToBase64(input.attachment),
+    };
+  }
+  // 本文が空の発言は送らない（server-local も、空の履歴は送らない）
+  const history = (input.history ?? []).filter((turn) => turn.content.trim() !== '');
+  if (history.length > 0) body.history = history;
+  return request(`${BASE_PATH}/${encodeURIComponent(id)}/run`, jsonInit('POST', body));
 }
 
 /** サービス ID がチャットで呼ばれたら、どの定義・どのモデルで動くかを調べる。 */

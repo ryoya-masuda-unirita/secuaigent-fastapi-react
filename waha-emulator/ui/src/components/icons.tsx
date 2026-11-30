@@ -114,6 +114,9 @@ export const KeyIcon = make(
     <path d="M10.8 12.2L20 3M16 7l3 3M14 9l2 2" />
   </>,
 );
+export const PaperclipIcon = make(
+  <path d="M20.5 11.5l-8.3 8.3a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8" />,
+);
 export const SpinnerIcon = make(<path d="M12 3a9 9 0 1 0 9 9" />);
 export const GripIcon = make(
   <>

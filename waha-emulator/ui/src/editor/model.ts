@@ -546,6 +546,28 @@ export function upstreamRetrievalNodes(
   return nodes.filter((n) => n.data.nodeType === 'retrieval' && upstream.has(n.id));
 }
 
+/** 試し実行の添付ファイル・会話履歴を受け取る生成AI ノードがあるか。 */
+export interface RunInputReceivers {
+  attachment: boolean;
+  history: boolean;
+}
+
+/**
+ * 試し実行の添付ファイル・会話履歴を、どれかの生成AI ノードが受け取るか。
+ * 資料を使って答える生成AI（前に検索がある）は、添付を受け取らない（アダプターが使わない）。
+ */
+export function runInputReceivers(nodes: FlowNode[], edges: Edge[]): RunInputReceivers {
+  const llms = nodes.filter((n) => n.data.nodeType === 'llm');
+  return {
+    attachment: llms.some(
+      (n) =>
+        (n.data.config.includeAttachment ?? false) &&
+        upstreamRetrievalNodes(nodes, edges, n.id).length === 0,
+    ),
+    history: llms.some((n) => n.data.config.includeHistory ?? false),
+  };
+}
+
 /** そのノードが線で次に渡す文章の呼び名（線のラベルに使う）。 */
 function passedText(nodes: FlowNode[], edges: Edge[], nodeId: string, depth = 0): string {
   const current = nodes.find((n) => n.id === nodeId);

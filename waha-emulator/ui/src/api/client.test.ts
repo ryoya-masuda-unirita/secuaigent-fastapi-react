@@ -8,6 +8,7 @@ import {
   getPropertyCatalog,
   getWorkflow,
   listWorkflows,
+  runWorkflow,
   updateWorkflow,
   validateWorkflow,
 } from './client';
@@ -96,5 +97,43 @@ describe('失敗', () => {
 
     expect(error).toBeInstanceOf(ApiError);
     expect(error).toMatchObject({ status: 0, message: CONNECTION_ERROR_MESSAGE });
+  });
+});
+
+describe('試し実行の呼び出し', () => {
+  const body = () => JSON.parse(String((fetchMock.mock.calls[0]?.[1] as RequestInit).body));
+
+  it('添付ファイルを base64 にし、空でない会話履歴だけを送る', async () => {
+    fetchMock.mockResolvedValue(respond(200, { output: null, error: null, steps: [] }));
+    const file = new File(['予約番号は SK-7731'], 'memo.txt', { type: 'text/plain' });
+
+    await runWorkflow('wf 1', {
+      question: '読んで',
+      attachment: file,
+      history: [
+        { role: 'USER', content: 'こんにちは' },
+        { role: 'ASSISTANT', content: '  ' },
+      ],
+    });
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/admin/workflows/wf%201/run');
+    const bytes = new TextEncoder().encode('予約番号は SK-7731');
+    expect(body()).toEqual({
+      question: '読んで',
+      attachment: {
+        filename: 'memo.txt',
+        contentType: 'text/plain',
+        data: btoa(String.fromCharCode(...bytes)),
+      },
+      history: [{ role: 'USER', content: 'こんにちは' }],
+    });
+  });
+
+  it('添付・会話履歴がなければ、質問だけを送る', async () => {
+    fetchMock.mockResolvedValue(respond(200, { output: null, error: null, steps: [] }));
+
+    await runWorkflow('wf', { question: 'x', attachment: null, history: [] });
+
+    expect(body()).toEqual({ question: 'x' });
   });
 });
