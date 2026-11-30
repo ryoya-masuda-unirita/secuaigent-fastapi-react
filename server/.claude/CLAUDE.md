@@ -415,11 +415,16 @@ from httpx import AsyncClient
 
 ```
 tests/
-├── unit/          # DB を使わないテスト
-│   └── conftest.py  # DB なしのテナント・ユーザー、fakeredis
-└── integration/   # DB を使うテスト（ルーターのテストもここ）
-    └── conftest.py  # インメモリ SQLite の engine（Base.metadata.create_all）・session・client など
+├── conftest.py      # unit・integration で共通の fixture（fakeredis）
+├── helpers.py       # 共通の部品（マイグレーションの読み込み・実行、SSE の解析、ASGI のクライアントなど）
+├── unit/            # DB を使わないテスト
+│   └── conftest.py  # DB なしのテナント・ユーザー
+└── integration/     # DB を使うテスト（ルーターのテストもここ）
+    ├── conftest.py  # インメモリ SQLite の engine（Base.metadata.create_all）・session・client・認証ヘッダーなど
+    └── factories.py # DB に入れるテナント・ユーザー・プランなどを作る関数
 ```
+
+同じ fixture・部品をテストファイルごとに書き写さず、上の共通の場所に置く（#669）。
 
 - テスト用の DB は **インメモリ SQLite**（`sqlite+aiosqlite:///:memory:`）。PostgreSQL もマイグレーション（`alembic upgrade head`）も使わず、モデルから `create_all` で表を作る。テストの後は表の中身を消す。外部キーは接続ごとに `PRAGMA foreign_keys=ON` で有効にする
 - Redis は fakeredis に差し替える
