@@ -8,7 +8,7 @@ server-local の Waha! クライアント・ストリーム処理が変わって
 """
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,8 +27,14 @@ from generative_ai_core.chat.models import Role
 from sqlmodel import SQLModel
 
 from tests.conftest import AUTH_KEY, ScriptedProvider, make_settings
+from tests.fake_store import MemoryStore
+from tests.studio_support import (
+    catch_all_echo_flow,
+    chat_flow_data,
+    embedding_flow_data,
+)
 from waha_emulator.main import create_app as create_emulator_app
-from waha_emulator.workflows.registry import WorkflowRegistry
+from waha_emulator.studio.db_store import WorkflowStore
 
 SERVER_AUTH_HEADERS = {"X-SERVER-AUTH-KEY": "server-key"}
 WAHA_BASE_URL = "http://waha.test/"
@@ -90,11 +96,15 @@ class Environment:
         server-local につないだクライアント。
     stream_dir : Path
         server-local がストリームファイルを作るディレクトリ。
+    waha_http : httpx.AsyncClient
+        エミュレーターに直接つないだクライアント（失敗の理由など、WahaClient が
+        読まないものを確かめるとき）。
     """
 
     waha: Any  # server-local の WahaClient
     server_local: httpx.AsyncClient
     stream_dir: Path
+    waha_http: httpx.AsyncClient
 
 
 @asynccontextmanager
@@ -104,7 +114,9 @@ async def connected(
     wait_for_completion: bool = True,
     provider: ScriptedProvider | None = None,
     result_max_retries: int = 50,
-    registry: WorkflowRegistry | None = None,
+    workflows: list[dict[str, Any]] | None = None,
+    store: WorkflowStore | None = None,
+    connection_opener: Callable[[Any], Any] | None = None,
 ) -> AsyncIterator[Environment]:
     """エミュレーターと server-local を起動し、server-local の WahaClient をつなぐ。
 
@@ -118,17 +130,27 @@ async def connected(
         生成AIアダプタが使うプロバイダの代わり。None なら echo。
     result_max_retries : int
         WahaClient が result を待つ回数の上限。
-    registry : WorkflowRegistry | None
-        サービス ID → ワークフロー。None なら設定（既定は echo の生成AI）から作る。
+    workflows : list[dict[str, Any]] | None
+        エミュレーターの保存場所（メモリ上の偽物）に入れるワークフロー。None なら
+        Echo の受け皿（サービス ID `*`）だけ。
+    store : WorkflowStore | None
+        保存場所。指定すると `workflows` は使わない。
+    connection_opener : Callable[[Any], Any] | None
+        埋め込みの削除・同期で、ベクトル DB への接続を開く関数（偽物に差し替える）。
 
     Yields
     ------
     Environment
         起動したエミュレーターと server-local。
     """
+    if store is None:
+        store = MemoryStore(
+            workflows if workflows is not None else [catch_all_echo_flow()]
+        )
     emulator = create_emulator_app(
         make_settings(EXECUTE_WAIT_FOR_COMPLETION=wait_for_completion),
-        registry=registry,
+        store=store,
+        connection_opener=connection_opener,
         chat_runtime_factory=(
             None if provider is None else provider.chat_runtime_factory
         ),
@@ -178,7 +200,7 @@ async def connected(
                     timeout=None,
                 ) as client,
             ):
-                yield Environment(waha, client, stream_dir)
+                yield Environment(waha, client, stream_dir, waha_http)
     finally:
         # ワーカースレッドをゲートで止めたままにしない
         if provider is not None:
@@ -316,8 +338,10 @@ async def test_waha_client_execute_with_empty_service_id(tmp_path: Path) -> None
     assert json.loads(output)["answer"] == QUESTION
 
 
-async def test_waha_client_learning_fails(tmp_path: Path) -> None:
-    """WahaClient で学習を実行すると、結果待ちで失敗（例外）になること"""
+async def test_waha_client_learning_without_registration_fails(
+    tmp_path: Path,
+) -> None:
+    """登録のないサービス ID で学習すると、受け皿があっても結果待ちで失敗（例外）になること"""
     async with connected(tmp_path) as env:
         session_id = await env.waha.start_session()
         await env.waha.upload_file(
@@ -328,6 +352,132 @@ async def test_waha_client_learning_fails(tmp_path: Path) -> None:
         with pytest.raises(ExternalServiceError):
             await env.waha.get_results(session_id)
         await env.waha.end_session(session_id)
+
+
+async def test_waha_client_learning_to_chat_workflow_fails(tmp_path: Path) -> None:
+    """チャットのワークフローのサービス ID で学習すると、種類が違う失敗になること"""
+    async with connected(tmp_path, workflows=[chat_flow_data("my-chat")]) as env:
+        session_id = await env.waha.start_session()
+        await env.waha.upload_file(
+            filename="doc.txt", content=b"doc", slot="file", session_id=session_id
+        )
+        await env.waha.execute_learning(session_id, "my-chat", "500", None)
+
+        with pytest.raises(ExternalServiceError):
+            await env.waha.get_results(session_id)
+        await env.waha.end_session(session_id)
+        # 理由は、エミュレーターの /result に出る（server-local は FAILURE だけを見る）
+        session_id = await env.waha.start_session()
+        await env.waha.upload_file(
+            filename="doc.txt", content=b"doc", slot="file", session_id=session_id
+        )
+        await env.waha.execute_learning(session_id, "my-chat", "500", None)
+        result = await env.waha_http.get(
+            f"{WAHA_BASE_URL}WahaServer/servicerun/api/result",
+            params={"sessionid": session_id},
+        )
+
+    assert (
+        "チャットのワークフロー「my-chat」ですが、学習として呼ばれました" in result.text
+    )
+
+
+class _FakeCursor:
+    """偽のベクトル DB の SELECT の結果。"""
+
+    def __init__(self, rows: list[tuple[str, str, str]]) -> None:
+        """返す行を受け取る。
+
+        Parameters
+        ----------
+        rows : list[tuple[str, str, str]]
+            （パス、パート ID、ファイル ID）。
+        """
+        self._rows = rows
+
+    def fetchall(self) -> list[tuple[str, str, str]]:
+        """行を返す。
+
+        Returns
+        -------
+        list[tuple[str, str, str]]
+            行。
+        """
+        return self._rows
+
+
+class _FakeConnection:
+    """同期が読む、偽のベクトル DB の接続（SQL と引数を覚える）。"""
+
+    def __init__(self, rows: list[tuple[str, str, str]]) -> None:
+        """返す行を受け取る。
+
+        Parameters
+        ----------
+        rows : list[tuple[str, str, str]]
+            （パス、パート ID、ファイル ID）。
+        """
+        self._rows = rows
+        self.queries: list[tuple[str, Any]] = []
+
+    def execute(self, query: str, params: Any) -> _FakeCursor:
+        """SQL を覚え、OFFSET・LIMIT で切った行を返す。
+
+        Parameters
+        ----------
+        query : str
+            SQL。
+        params : Any
+            （OFFSET、LIMIT）。
+
+        Returns
+        -------
+        _FakeCursor
+            結果。
+        """
+        self.queries.append((query, params))
+        offset, limit = params
+        return _FakeCursor(self._rows[offset : offset + limit])
+
+    def close(self) -> None:
+        """何もしない（接続を閉じたことにする）。"""
+
+
+async def test_waha_client_sync_with_suffix_workflow(tmp_path: Path) -> None:
+    """末尾 * の同期のワークフローに server-local から同期でき、{name} の保存先を読むこと"""
+    connection = _FakeConnection(
+        [("/mnt/fs/a.txt", "p-1", "f-1"), ("/mnt/fs/a.txt", "p-2", "f-1")]
+    )
+    workflow = embedding_flow_data(
+        "kb-sync-folders",
+        "sync",
+        service_ids=["kb-sync-*"],
+        properties={
+            "VENDOR": "Echo",
+            "URL": "http://echo.invalid",
+            "API_KEY": "echo",
+            "MODEL_NAME": "echo",
+            "TENANT_ID": "tenant-a",
+            "VDB_VENDOR": "PostgreSQL(PGVector)",
+            "VDB_URL": "db.invalid:5432",
+            "VDB_USER_NAME": "user",
+            "VDB_PASSWORD": "${WAHA_TEST_VDB_PASSWORD}",
+            "VDB_DATABASE_NAME": "appdb",
+            "VDB_TABLE_NAME": "docs_{name}",
+        },
+    )
+    async with connected(
+        tmp_path, workflows=[workflow], connection_opener=lambda _: connection
+    ) as env:
+        session_id = await env.waha.start_session()
+        await env.waha.execute_sync(session_id, "kb-sync-hr", 0, 100)
+        await env.waha.get_results(session_id)
+        tsv = await env.waha.download_file(session_id, "outputfile")
+        await env.waha.end_session(session_id)
+
+    assert tsv == ('"/mnt/fs/a.txt"\t"p-1"\t"f-1"\r\n"/mnt/fs/a.txt"\t"p-2"\t"f-1"\r\n')
+    assert "FROM docs_hr " in connection.queries[0][0]
+    assert connection.queries[0][1] == (0, 100)
 
 
 @pytest.mark.parametrize("wait_for_completion", [True, False])

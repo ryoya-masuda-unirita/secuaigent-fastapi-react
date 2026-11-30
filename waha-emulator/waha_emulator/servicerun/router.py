@@ -14,18 +14,11 @@ from fastapi.responses import PlainTextResponse
 
 from waha_emulator.config import Settings
 from waha_emulator.errors import EmulatorError
-from waha_emulator.jobs import start_job
-from waha_emulator.sessions import INPUT_SLOTS, SessionStore, SlotFile
-from waha_emulator.workflows.registry import (
-    LEARNING_PARAMS,
-    SYNC_PARAMS,
-    WorkflowRegistry,
-)
-from waha_emulator.workflows.resolution import (
-    ExecutionKind,
-    ExecutionLog,
-    ResolutionSource,
-)
+from waha_emulator.servicerun.executions import ExecutionLog
+from waha_emulator.servicerun.jobs import start_job
+from waha_emulator.servicerun.sessions import INPUT_SLOTS, SessionStore, SlotFile
+from waha_emulator.studio.service import StudioService
+from waha_emulator.studio.service_ids import MatchSource, call_kind
 
 logger = logging.getLogger(__name__)
 
@@ -73,8 +66,8 @@ def _store(request: Request) -> SessionStore:
     return store
 
 
-def _registry(request: Request) -> WorkflowRegistry:
-    """ワークフローの登録簿を取り出す。
+def _studio(request: Request) -> StudioService:
+    """ワークフローの管理（サービス ID → ワークフロー）を取り出す。
 
     Parameters
     ----------
@@ -83,31 +76,11 @@ def _registry(request: Request) -> WorkflowRegistry:
 
     Returns
     -------
-    WorkflowRegistry
-        アプリの状態に載せた登録簿。
+    StudioService
+        アプリの状態に載せたワークフローの管理。
     """
-    registry: WorkflowRegistry = request.app.state.workflow_registry
-    return registry
-
-
-def _execution_kind(params: dict[str, str]) -> ExecutionKind:
-    """execute のパラメータから、チャット・学習・同期のどれかを見分ける。
-
-    Parameters
-    ----------
-    params : dict[str, str]
-        execute のクエリパラメータ（sessionid を除く）。
-
-    Returns
-    -------
-    ExecutionKind
-        用途（削除はパラメータがないため、チャットと見分けられない）。
-    """
-    if LEARNING_PARAMS & params.keys():
-        return ExecutionKind.LEARNING
-    if SYNC_PARAMS & params.keys():
-        return ExecutionKind.SYNC
-    return ExecutionKind.CHAT
+    studio: StudioService = request.app.state.studio
+    return studio
 
 
 @router.get("/startsession")
@@ -309,28 +282,39 @@ async def _execute(
     if session.job_running:
         raise EmulatorError(HTTPStatus.CONFLICT, "ジョブを実行中です")
     params = {k: v for k, v in request.query_params.items() if k != SESSION_ID_PARAM}
-    workflow, resolution = _registry(request).resolve_with_resolution(
-        service_id, params
-    )
+    kind = call_kind(params, session.slots)
+    workflow, resolution = _studio(request).resolve(service_id, kind)
     settings = _settings(request)
+    info = resolution.info
     logger.info(
-        "Execute: sessionId=%s, serviceId=%s, source=%s, workflow=%s, params=%s",
+        "Execute: sessionId=%s, serviceId=%s, kind=%s, source=%s, pattern=%s, "
+        "workflowId=%s, params=%s",
         session_id,
         service_id,
+        kind.value,
         resolution.source.value,
-        type(workflow).__name__,
+        resolution.pattern,
+        info.workflow_id if info else None,
         params,
     )
-    if resolution.source == ResolutionSource.DEFAULT:
-        # サービス ID が一致しないとエラーにならず既定で動くため、間違いに気づけるようにする
+    if resolution.error is not None:
+        # 登録がない・種類が違う。ジョブを失敗にして、/result に理由を出す
         logger.warning(
-            "Service ID not registered; running the default workflow: "
-            "serviceId=%s, default=%s",
+            "Execute will fail: serviceId=%s, kind=%s, reason=%s",
             service_id,
-            resolution.info.origin if resolution.info else "",
+            kind.value,
+            resolution.error,
+        )
+    elif resolution.source == MatchSource.CATCH_ALL:
+        # 受け皿で動くと、サービス ID の打ち間違いに気づきにくいため、知らせる
+        logger.warning(
+            "Service ID not registered; running the catch-all workflow: "
+            "serviceId=%s, workflowId=%s",
+            service_id,
+            info.workflow_id if info else None,
         )
     execution_log: ExecutionLog = request.app.state.execution_log
-    execution_log.record(resolution, _execution_kind(params))
+    execution_log.record(resolution, kind)
     job = start_job(
         session,
         workflow,

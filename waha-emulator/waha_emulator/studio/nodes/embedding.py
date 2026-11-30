@@ -1,12 +1,13 @@
-"""埋め込みアダプタ（embedding-adapter の App）を動かすワークフロー。
+"""埋め込みノード（`embedding`）。埋め込みアダプタ（embedding-adapter の App）で、学習・削除・同期を行う。
 
-server-local の学習・削除・同期の 3 つの呼び出しを、サービス ID の `operation` で受ける。
+server-local の学習・削除・同期の 3 つの呼び出しを、ノードの `operation` で受ける。学習・削除・
+同期のワークフローは「開始 → 埋め込み → 終了」だけで組み、終了は結果をそのまま返す。
 本物の Waha! の定義はどちらのリポジトリにもないため、server-local が読む出力の形から
 決めている（docs/issue-300/03_詳細設計.md）。
 
-| operation | server-local の呼び出し | アダプタの出力モード | outputfile（TSV） |
+| operation | server-local の呼び出し | アダプタの出力モード | 結果（TSV） |
 |---|---|---|---|
-| learn | `file` に学習するファイル（なければ `filepath` のパス）+ `splitLength` | 1（追加登録）または 3（新規登録） | `ファイル ID<TAB>パート ID`（チャンクごと） |
+| learn | `file` に学習するファイル（なければ `filepath` のパス）+ `splitLength` | 3（新規登録。`registerMode: new`）または 1（追加登録。`add`） | `ファイル ID<TAB>パート ID`（チャンクごと） |
 | delete | `file` にパート ID を 1 行ずつ書いたテキスト | 2（削除） | 空 |
 | sync | `start`・`end` | なし（ベクトルDB の行を読むだけ） | `パス<TAB>パート ID<TAB>ファイル ID` |
 
@@ -17,14 +18,18 @@ import asyncio
 import logging
 import re
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePath
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from embedding_adapter.app import App
 from embedding_adapter.constants import (
+    EMBEDDING_VENDOR_MAP,
+    OUTPUT_TYPE_VDB_ADD,
     OUTPUT_TYPE_VDB_DELETE,
+    OUTPUT_TYPE_VDB_NEW,
+    VDB_VENDOR_MAP,
     PropertyIds,
 )
 from embedding_adapter.domain import VectorDBConfig
@@ -36,14 +41,50 @@ from generative_ai_core.graphrag.bootstrap import (
     GraphRagRuntimeTargetDescriptor,
 )
 
-from waha_emulator.sessions import SLOT_FILE, SlotFile
-from waha_emulator.workflow_config import (
-    OPERATION_DELETE,
-    OPERATION_LEARN,
-    OPERATION_SYNC,
-    WorkflowDefinition,
+from waha_emulator.servicerun.sessions import SLOT_FILE, SlotFile
+from waha_emulator.studio.context import (
+    NodeContext,
+    NodeOutput,
+    NodeResult,
+    NodeSpec,
+    WorkflowError,
+    WorkflowRequest,
+    item,
 )
-from waha_emulator.workflows.base import WorkflowError, WorkflowRequest
+from waha_emulator.studio.properties import EMBEDDING, parse_properties
+from waha_emulator.studio.validation import GraphError
+
+if TYPE_CHECKING:
+    # flow.py がノードの一覧を読むため、実行時には読まない（循環を避ける）
+    from waha_emulator.studio.flow import FlowNode
+
+TYPE = "embedding"
+CONFIG_KEYS = frozenset(
+    {"operation", "registerMode", "defaultSplitLength", "properties"}
+)
+OPERATION_LEARN = "learn"
+OPERATION_DELETE = "delete"
+OPERATION_SYNC = "sync"
+OPERATIONS = (OPERATION_LEARN, OPERATION_DELETE, OPERATION_SYNC)
+OPERATION_LABELS = {
+    OPERATION_LEARN: "学習",
+    OPERATION_DELETE: "削除",
+    OPERATION_SYNC: "同期",
+}
+# 学習の登録方法。新規登録（3）が既定。テーブルがなければ作る（あれば消さずに追記する）ので、
+# 最初の学習でテーブルがなくても動く。追加登録（1）はテーブルがあるときだけ動く
+REGISTER_NEW = "new"
+REGISTER_ADD = "add"
+REGISTER_OUTPUT_TYPES = {
+    REGISTER_NEW: OUTPUT_TYPE_VDB_NEW,
+    REGISTER_ADD: OUTPUT_TYPE_VDB_ADD,
+}
+# server-local が splitLength を空で送ったときの分割文字数
+DEFAULT_SPLIT_LENGTH = 1000
+MAX_SPLIT_LENGTH = 1_000_000
+LEARN_ONLY_KEYS = ("registerMode", "defaultSplitLength")
+# 同期で output_type を使わない（ベクトルDB を読むだけ）
+NO_OUTPUT_TYPE = 0
 
 logger = logging.getLogger(__name__)
 
@@ -208,12 +249,12 @@ def _quote_table(config: VectorDBConfig) -> str:
     return table
 
 
-class EmbeddingWorkflow:
-    """埋め込みアダプタで学習・削除・同期を行うワークフロー。"""
+class EmbeddingRunner:
+    """埋め込みアダプタで学習・削除・同期を行う（埋め込みノードが使う）。"""
 
     def __init__(
         self,
-        definition: WorkflowDefinition,
+        plan: "EmbeddingPlan",
         source_allowed_dir: Path | None = None,
         connection_opener: Callable[[VectorDBConfig], Any] = open_connection,
     ) -> None:
@@ -221,19 +262,19 @@ class EmbeddingWorkflow:
 
         Parameters
         ----------
-        definition : WorkflowDefinition
-            サービスの定義（adapter=embedding）。
+        plan : EmbeddingPlan
+            埋め込みノードの定義。
         source_allowed_dir : Path | None
             `filepath` で渡されたパスを読んでよいディレクトリ（SOURCE_ALLOWED_DIR）。
         connection_opener : Callable[[VectorDBConfig], Any]
             PostgreSQL への接続を開く関数（テストで差し替える）。
         """
-        self.definition = definition
+        self.plan = plan
         self._source_allowed_dir = source_allowed_dir
         self._open_connection = connection_opener
 
     async def run(self, request: WorkflowRequest) -> str:
-        """operation に応じてアダプタを別スレッドで動かし、outputfile の中身を返す。
+        """operation に応じてアダプタを別スレッドで動かし、結果（TSV）を返す。
 
         Parameters
         ----------
@@ -266,19 +307,19 @@ class EmbeddingWorkflow:
             入力が不正・アダプタが失敗したとき。
         """
         logger.info(
-            "workflow embedding: serviceId=%s, operation=%s, %s, params=%s",
+            "node embedding: serviceId=%s, operation=%s, %s, params=%s",
             request.service_id,
-            self.definition.operation,
-            self.definition.describe(),
+            self.plan.operation,
+            self.plan.describe(),
             sorted(request.params),
         )
-        if self.definition.operation == OPERATION_LEARN:
+        if self.plan.operation == OPERATION_LEARN:
             return self._learn(request)
-        if self.definition.operation == OPERATION_DELETE:
+        if self.plan.operation == OPERATION_DELETE:
             return self._delete(request)
-        if self.definition.operation == OPERATION_SYNC:
+        if self.plan.operation == OPERATION_SYNC:
             return self._sync(request)
-        raise WorkflowError(f"未知の operation です: {self.definition.operation}")
+        raise WorkflowError(f"未知の operation です: {self.plan.operation}")
 
     # ---- アダプタの呼び出し ----
 
@@ -298,7 +339,7 @@ class EmbeddingWorkflow:
             `connect` まで済ませたアダプタ。
         """
         app = App()
-        for prop_id, value in self.definition.properties.items():
+        for prop_id, value in self.plan.properties.items():
             app.set_property(prop_id, value)
         app.set_property(PropertyIds.OUTPUT_DIR, str(job_dir))
         app.connect(output_type)
@@ -362,7 +403,7 @@ class EmbeddingWorkflow:
         with tempfile.TemporaryDirectory(prefix=JOB_DIR_PREFIX) as directory:
             job_dir = Path(directory)
             source = self._source_file(request, job_dir)
-            app = self._new_app(job_dir, self.definition.output_type)
+            app = self._new_app(job_dir, self.plan.output_type)
             output = job_dir / OUTPUT_VIEW_NAME
             try:
                 self._write_records(
@@ -455,7 +496,7 @@ class EmbeddingWorkflow:
         """
         raw = request.params.get(SPLIT_LENGTH_PARAM, "").strip()
         if not raw:
-            return self.definition.default_split_length
+            return self.plan.default_split_length
         try:
             value = int(raw)
         except ValueError as e:
@@ -512,7 +553,7 @@ class EmbeddingWorkflow:
             ベクトルDB の設定。
         """
         app = App()
-        for prop_id, value in self.definition.properties.items():
+        for prop_id, value in self.plan.properties.items():
             app.set_property(prop_id, value)
         return app.vector_db_config
 
@@ -774,3 +815,198 @@ class EmbeddingWorkflow:
             return int(raw)
         except ValueError as e:
             raise WorkflowError(f"{name} が数値ではありません: {raw}") from e
+
+
+@dataclass(frozen=True)
+class EmbeddingPlan:
+    """埋め込みノードでアダプタを動かす定義。
+
+    Attributes
+    ----------
+    operation : str
+        何をするか（`learn`・`delete`・`sync`）。
+    output_type : int
+        アダプタの出力モード（学習: 1=追加登録、3=新規登録。削除: 2。同期: 使わない）。
+    properties : Mapping[int, str]
+        埋め込みアダプタのプロパティ（ID → 値。`${…}` は展開済み）。
+    default_split_length : int
+        学習で splitLength が空のときの分割文字数。
+    """
+
+    operation: str
+    output_type: int
+    properties: Mapping[int, str]
+    default_split_length: int = DEFAULT_SPLIT_LENGTH
+
+    def describe(self) -> str:
+        """ログに出す要約（接続先・キーは出さない）。
+
+        Returns
+        -------
+        str
+            出力モード・ベンダー・ベクトルDB。
+        """
+        vendor = self.properties.get(PropertyIds.VENDOR, "")
+        vdb = self.properties.get(PropertyIds.VDB_VENDOR, "")
+        return (
+            f"outputType={self.output_type}, "
+            f"vendor={EMBEDDING_VENDOR_MAP.get(vendor, vendor)}, "
+            f"vdb={VDB_VENDOR_MAP.get(vdb, vdb)}"
+        )
+
+
+def parse_config(raw: dict[str, Any], where: str) -> dict[str, Any]:
+    """埋め込みノードの設定（何をするか・登録方法・分割文字数・接続）を検証する。
+
+    Parameters
+    ----------
+    raw : dict[str, Any]
+        JSON の `config`。
+    where : str
+        エラーメッセージに出す場所。
+
+    Returns
+    -------
+    dict[str, Any]
+        `operation`・`registerMode`・`defaultSplitLength`・`properties`。学習以外の
+        `registerMode`・`defaultSplitLength` は None。
+
+    Raises
+    ------
+    GraphError
+        設定が不正なとき。
+    """
+    operation = raw.get("operation")
+    if operation not in OPERATIONS:
+        raise GraphError(
+            f"{where}: config.operation は learn（学習）・delete（削除）・"
+            "sync（同期）のどれかです"
+        )
+    properties = raw.get("properties", {})
+    if not isinstance(properties, dict):
+        raise GraphError(f"{where}: config.properties はオブジェクトにしてください")
+    config: dict[str, Any] = {
+        "operation": operation,
+        "properties": properties,
+        "registerMode": None,
+        "defaultSplitLength": None,
+    }
+    if operation != OPERATION_LEARN:
+        written = [key for key in LEARN_ONLY_KEYS if key in raw]
+        if written:
+            raise GraphError(
+                f"{where}: {'・'.join(written)} は operation が learn のときだけ書けます"
+            )
+        return config
+    mode = raw.get("registerMode", REGISTER_NEW)
+    if mode not in REGISTER_OUTPUT_TYPES:
+        raise GraphError(
+            f"{where}: config.registerMode は new（新規登録）か add（追加登録）です"
+        )
+    split_length = raw.get("defaultSplitLength", DEFAULT_SPLIT_LENGTH)
+    if (
+        not isinstance(split_length, int)
+        or isinstance(split_length, bool)
+        or not 0 < split_length <= MAX_SPLIT_LENGTH
+    ):
+        raise GraphError(
+            f"{where}: config.defaultSplitLength は 1〜{MAX_SPLIT_LENGTH} の整数にしてください"
+        )
+    config["registerMode"] = mode
+    config["defaultSplitLength"] = split_length
+    return config
+
+
+def compile_plan(node: "FlowNode", environ: Mapping[str, str]) -> EmbeddingPlan:
+    """接続のプロパティを検証し、埋め込みアダプタを動かす定義にする。
+
+    Parameters
+    ----------
+    node : FlowNode
+        埋め込みノード（`{name}` は置き換え済み）。
+    environ : Mapping[str, str]
+        環境変数。
+
+    Returns
+    -------
+    EmbeddingPlan
+        アダプタを動かす定義。
+
+    Raises
+    ------
+    GraphError
+        接続が不正なとき。
+    """
+    config = node.config
+    operation = config["operation"]
+    if operation == OPERATION_LEARN:
+        output_type = REGISTER_OUTPUT_TYPES[config["registerMode"]]
+    elif operation == OPERATION_DELETE:
+        output_type = OUTPUT_TYPE_VDB_DELETE
+    else:
+        output_type = NO_OUTPUT_TYPE
+    return EmbeddingPlan(
+        operation,
+        output_type,
+        parse_properties(
+            config["properties"], environ, f"ノード「{node.id}」", EMBEDDING
+        ),
+        config["defaultSplitLength"] or DEFAULT_SPLIT_LENGTH,
+    )
+
+
+def _result_label(operation: str, output: str) -> str:
+    """試し実行で見せる、結果の名前（行数つき）。
+
+    Parameters
+    ----------
+    operation : str
+        何をしたか。
+    output : str
+        結果の TSV。
+
+    Returns
+    -------
+    str
+        名前。
+    """
+    lines = len([line for line in output.split(OUTPUT_LINE_SEPARATOR) if line])
+    return f"{OPERATION_LABELS[operation]}の結果（TSV・{lines} 行）"
+
+
+async def run(ctx: NodeContext) -> NodeResult:
+    """埋め込みノードを動かし、結果（server-local に返す TSV）を渡す。
+
+    Parameters
+    ----------
+    ctx : NodeContext
+        ノードを動かすときに渡すもの。
+
+    Returns
+    -------
+    NodeResult
+        結果を、そのまま回答にするもの（`raw`）として渡す。
+
+    Raises
+    ------
+    WorkflowError
+        入力が不正・アダプタが失敗したとき。
+    """
+    plan: EmbeddingPlan = ctx.plan
+    ctx.step.inputs = [item("何をするか", OPERATION_LABELS[plan.operation])]
+    runner = EmbeddingRunner(
+        plan, ctx.deps.source_allowed_dir, ctx.deps.connection_opener
+    )
+    output = await runner.run(ctx.request)
+    ctx.step.outputs = [item(_result_label(plan.operation, output), output)]
+    return NodeResult(NodeOutput("", raw=output))
+
+
+SPEC = NodeSpec(
+    type=TYPE,
+    config_keys=CONFIG_KEYS,
+    parse_config=parse_config,
+    run=run,
+    compile=compile_plan,
+    accepts_source=False,
+)

@@ -1,9 +1,13 @@
-"""ノードと線で組んだワークフローの管理用 API。
+"""ノードと線で組んだワークフローの管理用 API（画面 `ui/` が使う）。
 
-検証用の道具のため、認証は持たない。ワークフローの管理（`router`・`catalog_router`）は、
-保存先（`WAHA_STUDIO_DIR` か `WAHA_STUDIO_DATABASE_URL`）を設定したときだけ載せる。
-サービス ID の解決・最近の呼び出し（`service_router`）は読むだけで、いつも載せる。
-servicerun API（server-local が呼ぶ経路）とは別のパスに置く。
+検証用の道具のため、認証は持たない。servicerun API（server-local が呼ぶ経路）とは別のパスに
+置く。ワークフローの保存先は DB だけ（`WAHA_STUDIO_DATABASE_URL`）。
+
+| API | 画面 |
+|---|---|
+| `/admin/workflows`（作成・取得・更新・削除・検証・試し実行） | ワークフローの切り替え・保存・試し実行 |
+| `/admin/property-catalog` | サイドパネルの接続先・詳細設定の候補 |
+| `/admin/service-ids`・`/admin/service-ids/resolve`・`/admin/executions` | サービス ID を調べる |
 """
 
 from http import HTTPStatus
@@ -11,18 +15,16 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 
+from waha_emulator.servicerun.executions import ExecutionLog
 from waha_emulator.studio.catalog import property_catalog
 from waha_emulator.studio.service import (
     StudioConflictError,
     StudioNotFoundError,
     StudioRunError,
     StudioService,
-    parse_run_attachment,
-    parse_run_history,
+    parse_run_inputs,
 )
 from waha_emulator.studio.validation import GraphError
-from waha_emulator.workflows.registry import WorkflowRegistry
-from waha_emulator.workflows.resolution import ExecutionLog
 
 ADMIN_PATH = "/admin/workflows"
 NOT_FOUND_MESSAGE = "ワークフローがありません"
@@ -31,7 +33,7 @@ router = APIRouter(prefix=ADMIN_PATH)
 # 候補は /admin/workflows の下ではないため、別のルーターにする
 catalog_router = APIRouter(prefix="/admin")
 
-# サービス ID の解決・最近の呼び出し（#635・#642）。読むだけで、保存先がなくても載せる
+# サービス ID の解決・最近の呼び出し（#635・#642）
 service_router = APIRouter(prefix="/admin")
 SERVICE_ID_REQUIRED_MESSAGE = "サービス ID を入れてください"
 
@@ -269,7 +271,7 @@ def delete_workflow(request: Request, graph_id: str) -> Response:
 async def run_workflow(
     request: Request, graph_id: str, body: DefinitionBody
 ) -> dict[str, Any]:
-    """保存したワークフローを、質問 1 つで 1 回動かす（画面の試し実行）。
+    """保存したワークフローを 1 回動かす（画面の試し実行）。
 
     Parameters
     ----------
@@ -278,28 +280,27 @@ async def run_workflow(
     graph_id : str
         ワークフローの ID。
     body : Any
-        `{"question": "...", "attachment": {...}, "history": [...]}`。`attachment`
-        （`filename`・`contentType`・base64 の `data`）と `history`（`role`・`content`
-        の配列）は省略できる。server-local から呼ばれたときと同じスロットに渡す。
+        チャットは `{"question", "attachment", "history"}`（`attachment` は `filename`・
+        `contentType`・base64 の `data`、`history` は `role`・`content` の配列）。
+        学習は `file`（`attachment` と同じ形）・`splitLength`・`filepath`、同期は `start`・
+        `end`、削除は `partIds`（文字列の配列）。サービス ID が末尾 `*` なら `suffix`。
+        server-local から呼ばれたときと同じスロット・パラメータに渡す。
 
     Returns
     -------
     dict[str, Any]
         `output`（outputfile の中身。失敗は null）・`error`（ノードの失敗の理由）・
-        `steps`（ノードごとの受け取ったもの・渡したもの）。ノードの失敗も 200 で返す。
+        `steps`（ノードごとの受け取ったもの・渡したもの）・`serviceId`。ノードの失敗も
+        200 で返す。
 
     Raises
     ------
     HTTPException
-        本文が不正・質問が空か長い・添付ファイルか会話履歴が不正（400）、ワークフローがない（404）、時間切れ（504）。
+        本文が不正・入力が足りない（400）、ワークフローがない（404）、時間切れ（504）。
     """
-    question = body.get("question") if isinstance(body, dict) else None
-    if not isinstance(question, str):
-        raise HTTPException(HTTPStatus.BAD_REQUEST, "question（文字列）が必要です")
     try:
-        attachment = parse_run_attachment(body.get("attachment"))
-        history = parse_run_history(body.get("history"))
-        return await _service(request).run(graph_id, question, attachment, history)
+        inputs = parse_run_inputs(body)
+        return await _service(request).run(graph_id, inputs)
     except StudioNotFoundError as e:
         raise _not_found() from e
     except StudioRunError as e:
@@ -319,26 +320,9 @@ def get_property_catalog() -> dict[str, Any]:
     return property_catalog()
 
 
-def _registry(request: Request) -> WorkflowRegistry:
-    """アプリの状態から、サービス ID → ワークフローの対応を取り出す。
-
-    Parameters
-    ----------
-    request : Request
-        FastAPI のリクエスト。
-
-    Returns
-    -------
-    WorkflowRegistry
-        サービス ID → ワークフロー。
-    """
-    registry: WorkflowRegistry = request.app.state.workflow_registry
-    return registry
-
-
 @service_router.get("/service-ids")
 def list_service_ids(request: Request) -> dict[str, Any]:
-    """登録のあるサービス ID・ひな形・既定の、使われる定義とモデルを返す。
+    """登録のあるサービス ID を、書き方（完全一致・末尾 `*`・受け皿）ごとに返す。
 
     Parameters
     ----------
@@ -348,30 +332,17 @@ def list_service_ids(request: Request) -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        `services`（サービス ID ごとの解決結果。サービス ID の順）、
-        `templates`（ひな形の前の部分・定義のある場所・モデル）、`default`（既定の解決結果）。
+        `services`（完全一致）・`templates`（末尾 `*`）・`catchAll`（受け皿。0 か 1 件）。
+        どれも解決結果の形（ワークフロー・種類・モデル）。
     """
-    registry = _registry(request)
-    templates = [
-        {
-            "prefix": prefix,
-            "origin": info.origin if info else None,
-            "models": [m.to_json() for m in info.models] if info else [],
-        }
-        for prefix, info in registry.template_entries()
-    ]
-    return {
-        "services": [entry.to_json() for entry in registry.entries()],
-        "templates": templates,
-        "default": registry.default_resolution().to_json(),
-    }
+    return _service(request).service_id_entries()
 
 
 @service_router.get("/service-ids/resolve")
 def resolve_service_id(
     request: Request, service_id: Annotated[str, Query(alias="serviceId")] = ""
 ) -> dict[str, Any]:
-    """サービス ID がチャットで呼ばれたら、どの定義・どのモデルで動くかを返す。
+    """サービス ID が呼ばれたら、どのワークフロー・どのモデルで動くかを返す。
 
     Parameters
     ----------
@@ -383,7 +354,7 @@ def resolve_service_id(
     Returns
     -------
     dict[str, Any]
-        解決結果（`source` は `editor`・`config`・`config-template`・`default`）。
+        解決結果（`source` は `exact`・`prefix`・`catch-all`・`unregistered`）。
 
     Raises
     ------
@@ -393,7 +364,7 @@ def resolve_service_id(
     value = service_id.strip()
     if not value:
         raise HTTPException(HTTPStatus.BAD_REQUEST, SERVICE_ID_REQUIRED_MESSAGE)
-    return _registry(request).explain(value).to_json()
+    return _service(request).explain(value).to_json()
 
 
 @service_router.get("/executions")

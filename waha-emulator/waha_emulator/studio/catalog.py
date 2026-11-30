@@ -4,16 +4,18 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
+from embedding_adapter.constants import PropertyIds as EmbeddingPropertyIds
 from generative_ai_adapter.constants import PropertyIds
 from generative_ai_core.property_ids import EMBEDDING_VENDOR_NAMES, VDB_VENDOR_NAMES
 from generative_ai_core.provider.model import CoreProviderId
 from retrieval_adapter.constants import RetrievalPropertyIds
 
-from waha_emulator.studio.service import is_secret_name
-from waha_emulator.workflow_config import (
-    RESERVED_PROPERTIES,
-    RETRIEVAL_RESERVED_PROPERTIES,
+from waha_emulator.studio.properties import (
+    EMBEDDING_RESERVED,
+    GENERATIVE_AI_RESERVED,
+    RETRIEVAL_RESERVED,
 )
+from waha_emulator.studio.service import is_secret_name
 
 # 画面の「環境変数から選ぶ」に出す名前の末尾。接続の設定に使いそうなものだけに絞る
 # （エミュレーターの内部の設定（WAHA_* の URL など）や、ベースイメージの GPG_KEY まで並べないため）
@@ -209,12 +211,12 @@ def _generative_vendors() -> list[dict[str, Any]]:
 
 
 def _embedding_vendors() -> list[dict[str, Any]]:
-    """検索ノードの埋め込み（VENDOR）の候補を返す。
+    """検索・埋め込みノードの埋め込み（VENDOR）の候補を返す。
 
     Returns
     -------
     list[dict[str, Any]]
-        OpenAI・AzureOpenAI・SecuAiGent・Echo。
+        OpenAI・AzureOpenAI・Bedrock・SecuAiGent・Echo。
     """
     return [
         _vendor(
@@ -234,6 +236,17 @@ def _embedding_vendors() -> list[dict[str, Any]]:
                 "AZURE_OPENAI_API_KEY",
             ),
             vendor_id=_table_id(EMBEDDING_VENDOR_NAMES, "AzureOpenAI"),
+        ),
+        _vendor(
+            "Bedrock",
+            # Titan V2 は次元数（1536）が合わないため、V1 を既定にする（onprem/README.md）
+            "AWS Bedrock（Titan）",
+            _llm_fields(
+                "https://bedrock-runtime.ap-northeast-1.amazonaws.com",
+                "amazon.titan-embed-text-v1",
+                "BEDROCK_API_KEY",
+            ),
+            vendor_id=_table_id(EMBEDDING_VENDOR_NAMES, "Bedrock"),
         ),
         _vendor(
             "SecuAiGent",
@@ -336,19 +349,19 @@ def env_var_names(environ: Mapping[str, str] | None = None) -> list[dict[str, An
 
 
 def property_catalog() -> dict[str, Any]:
-    """生成AI・検索のノードに書けるプロパティ名・VENDOR・環境変数の候補を返す。
+    """生成AI・検索・埋め込みのノードに書けるプロパティ名・VENDOR・環境変数の候補を返す。
 
     Returns
     -------
     dict[str, Any]
-        `generativeAi`・`retrieval`（プロパティ名）、`vendors`（VENDOR ごとの欄）、
-        `envVars`（環境変数の名前）。
+        `generativeAi`・`retrieval`・`embedding`（プロパティ名）、`vendors`（VENDOR ごとの欄。
+        埋め込みのノードは、検索と同じ `embedding`・`vectorDb` を使う）、`envVars`
+        （環境変数の名前）。
     """
     return {
-        "generativeAi": _entries(PropertyIds.by_name(), RESERVED_PROPERTIES),
-        "retrieval": _entries(
-            RetrievalPropertyIds.by_name(), RETRIEVAL_RESERVED_PROPERTIES
-        ),
+        "generativeAi": _entries(PropertyIds.by_name(), GENERATIVE_AI_RESERVED),
+        "retrieval": _entries(RetrievalPropertyIds.by_name(), RETRIEVAL_RESERVED),
+        "embedding": _entries(EmbeddingPropertyIds.by_name(), EMBEDDING_RESERVED),
         "vendors": {
             "generativeAi": _generative_vendors(),
             "embedding": _embedding_vendors(),

@@ -1,11 +1,9 @@
 import logging
 import re
-from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import Self
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # server-local の SSE のタイムアウト（既定 10 分）より十分長くする
@@ -15,13 +13,6 @@ DEFAULT_STUDIO_DB_SCHEMA = "waha"
 # スキーマ名は SQL に埋め込むため、安全な形だけを許す
 DB_SCHEMA_PATTERN = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 RESERVED_SCHEMA_PREFIX = "pg_"
-
-
-class LlmProvider(StrEnum):
-    """`WAHA_WORKFLOWS_FILE` がないときの既定のワークフローのプロバイダ。"""
-
-    ECHO = "echo"
-    AZURE_OPENAI = "azure_openai"
 
 
 class Settings(BaseSettings):
@@ -50,13 +41,7 @@ class Settings(BaseSettings):
         gt=0,
     )
 
-    @field_validator(
-        "workflows_file",
-        "source_allowed_dir",
-        "studio_dir",
-        "studio_database_url",
-        mode="before",
-    )
+    @field_validator("source_allowed_dir", "studio_database_url", mode="before")
     @classmethod
     def blank_path_is_unset(cls, v: object) -> object:
         """空文字列（compose が未設定を空で渡す）は未設定として扱う。
@@ -64,8 +49,7 @@ class Settings(BaseSettings):
         Parameters
         ----------
         v : object
-            WAHA_WORKFLOWS_FILE・SOURCE_ALLOWED_DIR・WAHA_STUDIO_DIR・
-            WAHA_STUDIO_DATABASE_URL のいずれかの値。
+            SOURCE_ALLOWED_DIR・WAHA_STUDIO_DATABASE_URL のいずれかの値。
 
         Returns
         -------
@@ -74,19 +58,8 @@ class Settings(BaseSettings):
         """
         return None if isinstance(v, str) and not v.strip() else v
 
-    llm_provider: LlmProvider = Field(default=LlmProvider.ECHO, alias="LLM_PROVIDER")
-    azure_openai_endpoint: str = Field(default="", alias="AZURE_OPENAI_ENDPOINT")
-    azure_openai_api_key: str = Field(default="", alias="AZURE_OPENAI_API_KEY")
-    azure_openai_deployment: str = Field(default="", alias="AZURE_OPENAI_DEPLOYMENT")
-    # サービス ID → ワークフロー（生成AIアダプタの設定）の JSON。なければ LLM_PROVIDER
-    # から既定のワークフローを作る（waha_emulator/workflow_config.py）
-    workflows_file: Path | None = Field(default=None, alias="WAHA_WORKFLOWS_FILE")
-
-    # ノードと線で組んだワークフローの保存先。設定すると管理用 API（/admin/workflows）が
-    # 有効になる。未設定なら管理用 API を載せず、設定ファイルだけで動く
-    studio_dir: Path | None = Field(default=None, alias="WAHA_STUDIO_DIR")
-    # 設定すると、ワークフローの保存先を JSON ファイルから DB に替える（#644）。
-    # WAHA_STUDIO_DIR も設定すると、起動時にそこの JSON のうち DB にないものを取り込む
+    # ワークフロー（画面で組んだもの）の保存先。ワークフローは DB だけに置く（#652・#653）。
+    # 未設定なら起動を失敗させる（テストは保存場所の偽物を渡す）
     studio_database_url: str | None = Field(
         default=None, alias="WAHA_STUDIO_DATABASE_URL", repr=False
     )
@@ -121,17 +94,6 @@ class Settings(BaseSettings):
             raise ValueError(f"WAHA_STUDIO_DB_SCHEMA が不正です: {v}")
         return schema
 
-    @property
-    def studio_enabled(self) -> bool:
-        """管理用 API（ワークフローの保存）を有効にするかを返す。
-
-        Returns
-        -------
-        bool
-            保存先（ディレクトリか DB）のどちらかが設定されていれば True。
-        """
-        return self.studio_dir is not None or self.studio_database_url is not None
-
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
 
     @field_validator("log_level")
@@ -158,39 +120,6 @@ class Settings(BaseSettings):
         if level not in logging.getLevelNamesMapping():
             raise ValueError(f"LOG_LEVEL が不正です: {v}")
         return level
-
-    @model_validator(mode="after")
-    def require_azure_openai_settings(self) -> Self:
-        """Azure OpenAI を選んだのに接続先が足りなければ、起動時に失敗させる。
-
-        起動後の最初のチャットで初めて失敗すると、原因に気づきにくいため。
-
-        Returns
-        -------
-        Self
-            検証した設定。
-
-        Raises
-        ------
-        ValueError
-            接続先が足りないとき。
-        """
-        if self.llm_provider != LlmProvider.AZURE_OPENAI:
-            return self
-        missing = [
-            name
-            for name, value in (
-                ("AZURE_OPENAI_ENDPOINT", self.azure_openai_endpoint),
-                ("AZURE_OPENAI_API_KEY", self.azure_openai_api_key),
-                ("AZURE_OPENAI_DEPLOYMENT", self.azure_openai_deployment),
-            )
-            if not value.strip()
-        ]
-        if missing:
-            raise ValueError(
-                f"LLM_PROVIDER=azure_openai では {', '.join(missing)} が必要です"
-            )
-        return self
 
 
 @lru_cache

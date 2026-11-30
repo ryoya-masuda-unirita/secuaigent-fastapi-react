@@ -10,15 +10,15 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from waha_emulator.sessions import (
+from waha_emulator.servicerun.sessions import (
     CANCELLED_MESSAGE,
     SLOT_OUTPUT,
     Job,
     Session,
     SlotFile,
 )
-from waha_emulator.stream_file import StreamFile, StreamFileError
-from waha_emulator.workflows.base import Workflow, WorkflowError, WorkflowRequest
+from waha_emulator.servicerun.stream_file import StreamFile, StreamFileError
+from waha_emulator.studio.context import Workflow, WorkflowError, WorkflowRequest
 
 logger = logging.getLogger(__name__)
 

@@ -22,9 +22,11 @@ from generative_ai_core.provider.factory import CoreProviderRuntimeFactory
 from generative_ai_core.provider.model import RuntimeProviderConfiguration
 from generative_ai_core.provider.runtime import ExecutionContext
 
+from tests.fake_store import MemoryStore
+from tests.studio_support import catch_all_echo_flow
 from waha_emulator.config import Settings
 from waha_emulator.main import create_app
-from waha_emulator.workflows.registry import WorkflowRegistry
+from waha_emulator.studio.db_store import WorkflowStore
 
 AUTH_KEY = "waha-key"
 API = "/WahaServer/servicerun/api"
@@ -230,7 +232,8 @@ async def running_emulator(
     settings: Settings | None = None,
     *,
     provider: ScriptedProvider | None = None,
-    registry: WorkflowRegistry | None = None,
+    store: WorkflowStore | None = None,
+    workflows: list[dict[str, Any]] | None = None,
 ) -> AsyncIterator[tuple[FastAPI, httpx.AsyncClient]]:
     """エミュレーターを lifespan 付きで起動し、ASGI でつないだクライアントを返す。
 
@@ -242,17 +245,23 @@ async def running_emulator(
         設定。None ならテスト用の既定。
     provider : ScriptedProvider | None
         生成AIアダプタが使うプロバイダの代わり。None なら設定どおり（既定は echo）。
-    registry : WorkflowRegistry | None
-        サービス ID → ワークフロー。None なら設定から作る。
+    store : WorkflowStore | None
+        ワークフローの保存場所。None なら `workflows` を入れたメモリ上の偽物。
+    workflows : list[dict[str, Any]] | None
+        保存場所に入れておくワークフロー。None なら Echo の受け皿（サービス ID `*`）だけ。
 
     Yields
     ------
     tuple[FastAPI, httpx.AsyncClient]
         アプリと、それにつないだクライアント。
     """
+    if store is None:
+        store = MemoryStore(
+            workflows if workflows is not None else [catch_all_echo_flow()]
+        )
     app = create_app(
         settings or make_settings(),
-        registry=registry,
+        store=store,
         chat_runtime_factory=(
             None if provider is None else provider.chat_runtime_factory
         ),

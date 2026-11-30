@@ -1,48 +1,50 @@
 import base64
 import copy
+import json
 import re
 from collections.abc import AsyncIterator
-from pathlib import Path
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
 import pytest
 from generative_ai_adapter.vendor import RUNNABLE_PROVIDERS
 
-from tests.conftest import make_settings, running_emulator
-from tests.studio_support import flow_data, rag_check_flow_data
+from tests.conftest import (
+    API,
+    ScriptedProvider,
+    make_settings,
+    running_emulator,
+    start_session,
+    upload,
+)
+from tests.fake_store import MemoryStore
+from tests.retrieval_fakes import FakeSearchClient
+from tests.retrieval_fakes import runtime_factory as retrieval_runtime_factory
+from tests.studio_support import (
+    VDB_PASSWORD_ENV,
+    embedding_flow_data,
+    flow_data,
+    rag_check_flow_data,
+)
+from tests.test_studio_engine import SequenceProvider
+from waha_emulator.main import create_app
 from waha_emulator.studio.catalog import env_var_names
 
 ADMIN = "/admin/workflows"
 
 
 @pytest.fixture
-async def admin(tmp_path: Path) -> AsyncIterator[httpx.AsyncClient]:
-    """保存先を指定して起動したエミュレーターにつないだクライアント。
-
-    Parameters
-    ----------
-    tmp_path : Path
-        保存先。
+async def admin() -> AsyncIterator[httpx.AsyncClient]:
+    """空の保存場所（メモリ上の偽物）で起動したエミュレーターにつないだクライアント。
 
     Yields
     ------
     httpx.AsyncClient
         クライアント。
     """
-    async with running_emulator(make_settings(WAHA_STUDIO_DIR=str(tmp_path))) as (
-        _,
-        client,
-    ):
+    async with running_emulator(workflows=[]) as (_, client):
         yield client
-
-
-async def test_admin_api_is_disabled_without_studio_dir() -> None:
-    """保存先を設定しないと、管理用 API が載らず 404 になること"""
-    async with running_emulator() as (_, client):
-        response = await client.get(ADMIN)
-
-    assert response.status_code == 404
 
 
 async def test_create_then_get_and_list(admin: httpx.AsyncClient) -> None:
@@ -55,7 +57,7 @@ async def test_create_then_get_and_list(admin: httpx.AsyncClient) -> None:
     assert fetched.status_code == 200
     assert fetched.json()["id"] == "wf-1"
     assert listed.json() == [
-        {"id": "wf-1", "name": "推敲 wf-1", "serviceIds": ["wf-1"]}
+        {"id": "wf-1", "name": "推敲 wf-1", "serviceIds": ["wf-1"], "kind": "chat"}
     ]
 
 
@@ -130,19 +132,38 @@ async def test_update_with_mismatched_id_returns_400(admin: httpx.AsyncClient) -
     assert response.status_code == 400
 
 
-async def test_responses_mask_secrets(admin: httpx.AsyncClient) -> None:
-    """作成・取得の応答で、API キーが伏せられること"""
+async def test_create_rejects_plaintext_secret(admin: httpx.AsyncClient) -> None:
+    """平文の API キーを含む定義は、保存せずに 400 にし、値を応答に出さないこと"""
+    properties = {
+        "VENDOR": "OpenAI",
+        "URL": "https://api.openai.com/v1",
+        "API_KEY": "real-secret",
+        "MODEL_NAME": "gpt",
+    }
+
+    created = await admin.post(ADMIN, json=flow_data("wf-1", properties=properties))
+    listed = await admin.get(ADMIN)
+
+    assert created.status_code == 400
+    assert "API_KEY は平文です" in created.json()["detail"]
+    assert "real-secret" not in created.text
+    assert listed.json() == []
+
+
+async def test_get_masks_plaintext_secret_left_in_store() -> None:
+    """保存先に平文の秘密が残っていても、取得の応答では伏せること"""
     properties = {
         "VENDOR": "Echo",
         "URL": "http://echo.invalid",
         "API_KEY": "real-secret",
         "MODEL_NAME": "echo",
     }
+    data = flow_data("wf-1", properties=properties)
+    data["nodes"][1]["config"]["properties"]["VENDOR"] = "OpenAI"
+    async with running_emulator(workflows=[data]) as (_, client):
+        fetched = await client.get(f"{ADMIN}/wf-1")
 
-    created = await admin.post(ADMIN, json=flow_data("wf-1", properties=properties))
-    fetched = await admin.get(f"{ADMIN}/wf-1")
-
-    assert "real-secret" not in created.text
+    assert fetched.status_code == 200
     assert "real-secret" not in fetched.text
 
 
@@ -169,7 +190,11 @@ async def test_property_catalog_lists_names_for_both_nodes(
     body = response.json()
     generative = {e["name"]: e["secret"] for e in body["generativeAi"]}
     retrieval = {e["name"]: e["secret"] for e in body["retrieval"]}
+    embedding = {e["name"]: e["secret"] for e in body["embedding"]}
     assert response.status_code == 200
+    assert embedding["VDB_PASSWORD"] is True
+    assert "TENANT_ID" in embedding
+    assert "OUTPUT_DIR" not in embedding
     assert generative["API_KEY"] is True
     assert generative["MODEL_NAME"] is False
     assert retrieval["VDB_PASSWORD"] is True
@@ -210,6 +235,12 @@ async def test_every_catalog_name_is_accepted_by_validation(
             response = await admin.post("/admin/workflows/validate", json=data)
             detail = response.json().get("detail", "")
             assert unknown not in detail, (node_type, entry["name"], detail)
+    for entry in body["embedding"]:
+        data = embedding_flow_data("wf-1", "sync")
+        data["nodes"][1]["config"]["properties"][entry["name"]] = "x"
+        response = await admin.post("/admin/workflows/validate", json=data)
+        detail = response.json().get("detail", "")
+        assert unknown not in detail, ("embedding", entry["name"], detail)
 
 
 def _vendor_properties(vendor: dict[str, Any]) -> dict[str, str]:
@@ -228,7 +259,13 @@ def _vendor_properties(vendor: dict[str, Any]) -> dict[str, str]:
         プロパティ名 → 値。
     """
     filled = {
-        field["name"]: field["default"] or _PLACEHOLDER_VALUES.get(field["name"], "x")
+        field["name"]: field["default"]
+        or (
+            # DB には平文の秘密を保存できないため、秘密の欄は環境変数の参照で埋める
+            f"${{{VDB_PASSWORD_ENV}}}"
+            if field["secret"]
+            else _PLACEHOLDER_VALUES.get(field["name"], "x")
+        )
         for field in vendor["fields"]
     }
     return {**filled, **vendor["fixed"]}
@@ -248,6 +285,10 @@ async def test_property_catalog_lists_vendors(admin: httpx.AsyncClient) -> None:
     # 候補は、アダプターが実行できるものだけ（検証は通るが実行で失敗するものを出さない）
     assert set(generative) <= set(RUNNABLE_PROVIDERS)
     assert generative["Bedrock"]["id"] == "97"
+    embedding = {v["name"]: v for v in vendors["embedding"]}
+    assert list(embedding) == ["OpenAI", "AzureOpenAI", "Bedrock", "SecuAiGent", "Echo"]
+    titan = {f["name"]: f["default"] for f in embedding["Bedrock"]["fields"]}
+    assert titan["MODEL_NAME"] == "amazon.titan-embed-text-v1"
     assert {v["name"]: v["id"] for v in vendors["vectorDb"]} == {
         "PostgreSQL(PGVector)": "1",
         "Azure AI Search": "0",
@@ -293,6 +334,23 @@ async def test_vendor_defaults_pass_validation(
             }
             response = await admin.post("/admin/workflows/validate", json=data)
             assert response.status_code == 200, (
+                embedding["name"],
+                vector_db["name"],
+                response.json(),
+            )
+            learn = embedding_flow_data(
+                "wf-learn",
+                "learn",
+                properties={
+                    "VENDOR": embedding["name"],
+                    **_vendor_properties(embedding),
+                    "VDB_VENDOR": vector_db["name"],
+                    **_vendor_properties(vector_db),
+                },
+            )
+            response = await admin.post("/admin/workflows/validate", json=learn)
+            assert response.status_code == 200, (
+                "embedding",
                 embedding["name"],
                 vector_db["name"],
                 response.json(),
@@ -593,3 +651,406 @@ async def test_run_rejects_invalid_history_with_400(
     )
 
     assert response.status_code == 400
+
+
+class _FakeRows:
+    """偽の接続の問い合わせ結果。"""
+
+    def __init__(self, rows: list[tuple[str, str, str]]) -> None:
+        """返す行を受け取る。
+
+        Parameters
+        ----------
+        rows : list[tuple[str, str, str]]
+            行。
+        """
+        self._rows = rows
+
+    def fetchall(self) -> list[tuple[str, str, str]]:
+        """行を返す。
+
+        Returns
+        -------
+        list[tuple[str, str, str]]
+            行。
+        """
+        return self._rows
+
+
+class _FakeConnection:
+    """ベクトル DB の代わり。同期の SELECT に、決めた行を返し、SQL を記録する。"""
+
+    def __init__(self, rows: list[tuple[str, str, str]]) -> None:
+        """返す行を受け取る。
+
+        Parameters
+        ----------
+        rows : list[tuple[str, str, str]]
+            同期で返す行（パス・パート ID・ファイル ID）。
+        """
+        self.rows = rows
+        self.queries: list[str] = []
+
+    def execute(self, query: str, params: object = None) -> _FakeRows:
+        """SQL を記録して、決めた行を返す。
+
+        Parameters
+        ----------
+        query : str
+            SQL。
+        params : object
+            使わない。
+
+        Returns
+        -------
+        _FakeRows
+            問い合わせ結果。
+        """
+        self.queries.append(query)
+        return _FakeRows(self.rows)
+
+    def close(self) -> None:
+        """何もしない。"""
+
+
+@asynccontextmanager
+async def _admin_with_db(
+    workflows: list[dict[str, Any]], connection: _FakeConnection
+) -> AsyncIterator[httpx.AsyncClient]:
+    """偽のベクトル DB につなぐエミュレーターを起動する。
+
+    Parameters
+    ----------
+    workflows : list[dict[str, Any]]
+        保存場所に入れておくワークフロー。
+    connection : _FakeConnection
+        削除・同期で使う偽の接続。
+
+    Yields
+    ------
+    httpx.AsyncClient
+        クライアント。
+    """
+    app = create_app(
+        make_settings(),
+        store=MemoryStore(workflows),
+        connection_opener=lambda config: connection,
+    )
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://waha.test"
+        ) as client:
+            yield client
+
+
+async def test_run_sync_returns_tsv_and_steps() -> None:
+    """同期のワークフローを start・end で試し実行すると、server-local と同じ TSV が返ること"""
+    connection = _FakeConnection([("/fs/a.md", "1", "f-1")])
+    async with _admin_with_db([embedding_flow_data("kb-sync", "sync")], connection) as (
+        client
+    ):
+        response = await client.post(
+            f"{ADMIN}/kb-sync/run", json={"start": "0", "end": "100"}
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["error"] is None
+    assert body["output"] == '"/fs/a.md"\t"1"\t"f-1"\r\n'
+    assert body["serviceId"] == "kb-sync"
+    assert [step["nodeId"] for step in body["steps"]] == ["start", "embed", "end"]
+    assert "start=0" in body["steps"][0]["outputs"][1]["value"]
+
+
+@pytest.mark.parametrize(
+    ("operation", "body", "message"),
+    [
+        ("learn", {}, "file"),
+        ("delete", {}, "partIds"),
+        ("sync", {}, "start"),
+        ("delete", {"partIds": "1"}, "partIds"),
+    ],
+)
+async def test_run_embedding_without_required_input_returns_400(
+    admin: httpx.AsyncClient, operation: str, body: dict[str, Any], message: str
+) -> None:
+    """学習・削除・同期の試し実行で、要る入力がなければ 400 になること"""
+    await admin.post(ADMIN, json=embedding_flow_data("kb", operation))
+
+    response = await admin.post(f"{ADMIN}/kb/run", json=body)
+
+    assert response.status_code == 400
+    assert message in response.json()["detail"]
+
+
+async def test_run_wildcard_workflow_requires_valid_suffix() -> None:
+    """サービス ID が末尾 * のワークフローは、接尾辞がないと 400、不正でも 400、
+    正しければ接尾辞を入れた保存先で動くこと"""
+    data = embedding_flow_data("kb-sync-template", "sync", service_ids=["kb-sync-*"])
+    data["nodes"][1]["config"]["properties"]["VDB_TABLE_NAME"] = "docs_{name}"
+    connection = _FakeConnection([])
+    async with _admin_with_db([data], connection) as client:
+        url = f"{ADMIN}/kb-sync-template/run"
+        missing = await client.post(url, json={"start": "0", "end": "10"})
+        invalid = await client.post(
+            url, json={"start": "0", "end": "10", "suffix": "HR-dept"}
+        )
+        ok = await client.post(url, json={"start": "0", "end": "10", "suffix": "hr"})
+
+    assert missing.status_code == 400
+    assert "接尾辞" in missing.json()["detail"]
+    assert invalid.status_code == 400
+    assert ok.status_code == 200
+    assert ok.json()["serviceId"] == "kb-sync-hr"
+    assert any("docs_hr" in query for query in connection.queries)
+
+
+async def test_create_embedding_workflow_lists_kind(admin: httpx.AsyncClient) -> None:
+    """学習のワークフローを作ると、一覧の種類が learn になること"""
+    created = await admin.post(ADMIN, json=embedding_flow_data("kb-learn", "learn"))
+    listed = await admin.get(ADMIN)
+
+    assert created.status_code == 201
+    assert listed.json()[0]["kind"] == "learn"
+
+
+# ---- 保存したワークフローを、server-local と同じ execute の経路で動かす ----
+
+QUESTION = "出張旅費の精算期限は？"
+
+
+async def _ask(client: httpx.AsyncClient, service_id: str) -> tuple[str, str]:
+    """質問を入れて execute し、result と outputfile を返す。
+
+    Parameters
+    ----------
+    client : httpx.AsyncClient
+        エミュレーターのクライアント。
+    service_id : str
+        execute のサービス ID。
+
+    Returns
+    -------
+    tuple[str, str]
+        execute の応答（完了まで待つ）と、outputfile の中身（なければ空）。
+    """
+    session_id = await start_session(client)
+    await upload(client, session_id, "question", QUESTION.encode())
+    executed = await client.get(
+        f"{API}/execute/{service_id}", params={"sessionid": session_id}
+    )
+    output = await client.get(
+        f"{API}/download/outputfile", params={"sessionid": session_id}
+    )
+    return executed.text, output.text if output.status_code == 200 else ""
+
+
+async def test_execute_runs_saved_workflow() -> None:
+    """保存したワークフローのサービス ID で execute すると、その回答が outputfile で返ること"""
+    provider = ScriptedProvider()
+    async with running_emulator(provider=provider, workflows=[]) as (_, client):
+        await client.post(ADMIN, json=flow_data("wf-1", service_ids=["assistant-1"]))
+
+        executed, output = await _ask(client, "assistant-1")
+
+    assert executed == "SUCCESS"
+    assert json.loads(output)["answer"] == provider.answer
+    assert (
+        provider.received[0].last_user_text()
+        == f"次の質問に回答してください\n\n{QUESTION}"
+    )
+
+
+async def test_execute_reflects_update_and_delete_without_restart() -> None:
+    """更新・削除が、再起動なしで execute に反映され、登録がなくなれば失敗になること"""
+    provider = ScriptedProvider()
+    async with running_emulator(provider=provider, workflows=[]) as (_, client):
+        await client.post(ADMIN, json=flow_data("wf-1", service_ids=["old"]))
+        await client.put(f"{ADMIN}/wf-1", json=flow_data("wf-1", service_ids=["new"]))
+        old_executed, _ = await _ask(client, "old")
+        _, new_output = await _ask(client, "new")
+        await client.delete(f"{ADMIN}/wf-1")
+        deleted_executed, _ = await _ask(client, "new")
+
+    assert old_executed.startswith("FAILURE: サービス ID「old」のワークフローが登録")
+    assert json.loads(new_output)["answer"] == provider.answer
+    assert deleted_executed.startswith("FAILURE: サービス ID「new」")
+
+
+async def test_exact_service_id_takes_precedence_over_catch_all() -> None:
+    """受け皿（*）があっても、同じサービス ID を登録したワークフローが動き、消すと受け皿に戻ること"""
+    provider = SequenceProvider(answers=["保存", "推敲", "受け皿"])
+    async with running_emulator(provider=provider) as (_, client):
+        await client.post(ADMIN, json=flow_data("wf-1", service_ids=["svc"]))
+        saved, _ = await _ask(client, "svc")
+        await client.delete(f"{ADMIN}/wf-1")
+        after, after_output = await _ask(client, "svc")
+
+    assert saved == "SUCCESS"
+    assert after == "SUCCESS"
+    first, _, catch_all = provider.received
+    assert first.last_user_text().startswith("次の質問に回答してください")
+    assert catch_all.last_user_text() == QUESTION
+    assert json.loads(after_output)["answer"] == "受け皿"
+
+
+async def test_saved_workflows_survive_restart() -> None:
+    """再起動しても、保存したワークフローが execute で動くこと（保存場所に残る）"""
+    store = MemoryStore()
+    async with running_emulator(store=store) as (_, client):
+        await client.post(ADMIN, json=flow_data("wf-1", service_ids=["svc"]))
+
+    provider = ScriptedProvider()
+    async with running_emulator(provider=provider, store=store) as (_, client):
+        executed, output = await _ask(client, "svc")
+
+    assert executed == "SUCCESS"
+    assert json.loads(output)["answer"] == provider.answer
+
+
+@asynccontextmanager
+async def _emulator_with_retrieval(
+    store: MemoryStore, provider: ScriptedProvider, search: FakeSearchClient
+) -> AsyncIterator[httpx.AsyncClient]:
+    """偽の検索・偽のプロバイダで動くエミュレーターを起動する。
+
+    Parameters
+    ----------
+    store : MemoryStore
+        ワークフローの保存場所。
+    provider : ScriptedProvider
+        偽のプロバイダ。
+    search : FakeSearchClient
+        偽のベクトル検索。
+
+    Yields
+    ------
+    httpx.AsyncClient
+        クライアント。
+    """
+    app = create_app(
+        make_settings(),
+        store=store,
+        chat_runtime_factory=provider.chat_runtime_factory,
+        retrieval_runtime_factory=retrieval_runtime_factory(search),
+    )
+    try:
+        async with app.router.lifespan_context(app):
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport, base_url="http://waha.test"
+            ) as client:
+                yield client
+    finally:
+        provider.release()
+
+
+async def test_execute_runs_retrieval_then_generative_ai() -> None:
+    """検索ノードのあるワークフローが、検索 → 生成AI の順に動き、引用資料が回答に付くこと"""
+    provider = ScriptedProvider()
+    search = FakeSearchClient()
+    async with _emulator_with_retrieval(MemoryStore(), provider, search) as client:
+        created = await client.post(
+            ADMIN, json=flow_data("rag", retrieval=True, service_ids=["rag-svc"])
+        )
+        executed, output = await _ask(client, "rag-svc")
+
+    assert created.status_code == 201
+    assert executed == "SUCCESS"
+    assert len(search.calls) == 1
+    answer = json.loads(output)
+    assert answer["answer"] == provider.answer
+    assert answer["references"]
+
+
+async def test_execute_failure_prefixes_retrieval_node_name() -> None:
+    """検索の失敗理由に、検索ノードの名前が付くこと"""
+    provider = ScriptedProvider()
+
+    class _Broken(FakeSearchClient):
+        """検索で失敗する偽の DB。"""
+
+        def search(self, *args: object, **kwargs: object) -> list:  # type: ignore[type-arg]
+            """必ず失敗する。
+
+            Parameters
+            ----------
+            *args : object
+                使わない。
+            **kwargs : object
+                使わない。
+
+            Raises
+            ------
+            RuntimeError
+                常に。
+            """
+            raise RuntimeError("db down")
+
+    async with _emulator_with_retrieval(MemoryStore(), provider, _Broken()) as client:
+        await client.post(
+            ADMIN, json=flow_data("rag", retrieval=True, service_ids=["rag-svc"])
+        )
+        executed, _ = await _ask(client, "rag-svc")
+
+    assert executed.startswith(
+        "FAILURE: ノード「検索」: 検索アダプタの実行に失敗しました"
+    )
+
+
+async def test_execute_runs_saved_flow_workflow_with_two_llm_calls() -> None:
+    """保存した推敲を execute で動かすと、2 回目に 1 回目の回答が線で渡り、最終回答が返ること"""
+    provider = SequenceProvider(answers=["下書きの本文", "推敲した回答"])
+    async with running_emulator(provider=provider, workflows=[]) as (_, client):
+        created = await client.post(
+            ADMIN, json=flow_data("polish", service_ids=["polish-svc"])
+        )
+        executed, output = await _ask(client, "polish-svc")
+
+    assert created.status_code == 201
+    assert executed == "SUCCESS"
+    assert json.loads(output)["answer"] == "推敲した回答"
+    first, second = provider.received
+    assert first.last_user_text() == f"次の質問に回答してください\n\n{QUESTION}"
+    assert second.last_user_text() == "次の下書きの誤りを直してください\n\n下書きの本文"
+
+
+async def test_execute_flow_failure_names_the_failed_node() -> None:
+    """生成AI が失敗したとき、失敗理由に、ノードの名前が付くこと"""
+    provider = ScriptedProvider(reasoning=[], error=RuntimeError("boom"))
+    async with running_emulator(provider=provider, workflows=[]) as (_, client):
+        await client.post(ADMIN, json=flow_data("polish", service_ids=["polish-svc"]))
+
+        executed, _ = await _ask(client, "polish-svc")
+
+    assert executed.startswith(
+        "FAILURE: ノード「下書き」: 生成AIアダプタの実行に失敗しました"
+    )
+
+
+async def test_execute_runs_saved_rag_check_flow_for_both_branches() -> None:
+    """根拠チェック（検索・判定・条件分岐）を execute で動かし、判定が OK なら引用元つきの回答、
+    NG なら固定の文が返ること"""
+    search = FakeSearchClient()
+    store = MemoryStore()
+    ok_provider = SequenceProvider(answers=["精算は5営業日以内です", "OK"])
+    async with _emulator_with_retrieval(store, ok_provider, search) as client:
+        created = await client.post(
+            ADMIN, json=rag_check_flow_data(service_ids=["rag-check-svc"])
+        )
+        ok_executed, ok_output = await _ask(client, "rag-check-svc")
+
+    ng_provider = SequenceProvider(answers=["根拠のない回答", "NG"])
+    async with _emulator_with_retrieval(store, ng_provider, search) as client:
+        ng_executed, ng_output = await _ask(client, "rag-check-svc")
+
+    assert created.status_code == 201
+    assert ok_executed == "SUCCESS"
+    assert json.loads(ok_output)["answer"] == "精算は5営業日以内です"
+    assert len(json.loads(ok_output)["references"]) == 2
+    assert ng_executed == "SUCCESS"
+    assert (
+        json.loads(ng_output)["answer"]
+        == "根拠となる文書が見つからず、お答えできません"
+    )

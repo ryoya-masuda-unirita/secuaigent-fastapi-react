@@ -18,8 +18,12 @@ from tests.conftest import (
     wait_for_result,
     wait_until_received,
 )
-from waha_emulator.stream_file import StreamFile
-from waha_emulator.workflows.generative_ai import ADAPTER_FAILED_PREFIX
+from tests.studio_support import embedding_flow_data
+from waha_emulator.servicerun.stream_file import StreamFile
+from waha_emulator.studio.nodes.llm import ADAPTER_FAILED_PREFIX
+
+# Echo の受け皿（tests.studio_support.catch_all_echo_flow）の生成AI ノードの名前
+CHAT_NODE_PREFIX = "ノード「回答」: "
 
 EXPECTED_CHAT_OUTPUT = {
     "answer": "こんにちは、世界",
@@ -92,10 +96,10 @@ async def test_end_session_cancels_running_job(tmp_path: Path) -> None:
         )
 
 
-async def test_execute_with_empty_service_id_uses_default_workflow(
+async def test_execute_with_empty_service_id_uses_catch_all_workflow(
     client: httpx.AsyncClient,
 ) -> None:
-    """サービス ID が空（`/execute/`）でも、既定のワークフローで実行されること"""
+    """サービス ID が空（`/execute/`）でも、受け皿（*）のワークフローで実行されること"""
     session_id = await start_session(client)
     await upload(client, session_id, "question", b"q")
 
@@ -253,10 +257,10 @@ async def test_execute_rejects_while_running() -> None:
         assert second.status_code == 409
 
 
-async def test_execute_without_question_fails_as_unsupported(
+async def test_delete_call_without_registration_fails_as_unregistered(
     client: httpx.AsyncClient,
 ) -> None:
-    """question なし（削除サービスと同じ呼び方）は未対応の失敗になること"""
+    """question なし（削除と同じ呼び方）は、受け皿（チャットだけ）に流れず、登録なしの失敗になること"""
     session_id = await start_session(client)
     await upload(client, session_id, "file", b"part-1\npart-2\n")
 
@@ -267,8 +271,9 @@ async def test_execute_without_question_fails_as_unsupported(
         f"{API}/download/outputfile", params={"sessionid": session_id}
     )
 
-    assert response.text.startswith("FAILURE")
-    assert "未対応" in response.text
+    assert response.text == (
+        "FAILURE: サービス ID「delete-service」のワークフローが登録されていません"
+    )
     assert output.status_code == 404
 
 
@@ -279,18 +284,49 @@ async def test_execute_without_question_fails_as_unsupported(
         {"start": "0", "end": "1000"},
     ],
 )
-async def test_learning_and_sync_fail_as_unsupported(
+async def test_learning_and_sync_without_registration_fail(
     client: httpx.AsyncClient, params: dict[str, str]
 ) -> None:
-    """学習・同期のパラメータ付きの execute は未対応の失敗になること"""
+    """学習・同期のパラメータ付きの execute は、受け皿があっても登録なしの失敗になること"""
     session_id = await start_session(client)
     await upload(client, session_id, "file", b"data")
 
     await client.get(f"{API}/execute/svc", params={"sessionid": session_id, **params})
     result = await client.get(f"{API}/result", params={"sessionid": session_id})
 
-    assert result.text.startswith("FAILURE")
-    assert "未対応" in result.text
+    assert result.text == (
+        "FAILURE: サービス ID「svc」のワークフローが登録されていません"
+    )
+
+
+async def test_chat_without_catch_all_fails_as_unregistered() -> None:
+    """受け皿（*）がなければ、登録のないサービス ID のチャットは失敗になること"""
+    async with running_emulator(workflows=[]) as (_, client):
+        session_id = await start_session(client)
+        await upload(client, session_id, "question", b"q")
+
+        response = await client.get(
+            f"{API}/execute/typo-service", params={"sessionid": session_id}
+        )
+
+    assert response.text == (
+        "FAILURE: サービス ID「typo-service」のワークフローが登録されていません"
+    )
+
+
+async def test_chat_call_to_learning_workflow_fails_as_kind_mismatch() -> None:
+    """学習のワークフローのサービス ID をチャットで呼ぶと、種類が違う失敗になること"""
+    workflows = [embedding_flow_data("kb-learn", "learn")]
+    async with running_emulator(workflows=workflows) as (_, client):
+        session_id = await start_session(client)
+        await upload(client, session_id, "question", b"q")
+
+        response = await client.get(
+            f"{API}/execute/kb-learn", params={"sessionid": session_id}
+        )
+
+    assert response.text.startswith("FAILURE: サービス ID「kb-learn」は学習の")
+    assert "チャットとして呼ばれました" in response.text
 
 
 async def test_create_library_is_passed_to_adapter(
@@ -345,7 +381,9 @@ async def test_provider_error_fails_job_and_writes_error_event(tmp_path: Path) -
         )
 
     reason = response.text.removeprefix("FAILURE: ")
-    assert response.text.startswith(f"FAILURE: {ADAPTER_FAILED_PREFIX}: ")
+    assert response.text.startswith(
+        f"FAILURE: {CHAT_NODE_PREFIX}{ADAPTER_FAILED_PREFIX}: "
+    )
     assert "CHAT_PROVIDER_FAILURE: LLM が落ちました" in reason
     lines = stream_file.read_text(encoding="utf-8").splitlines()
     assert lines[0] == 'data:{"type":"reasoning_delta","text":"途中"}'
@@ -488,7 +526,7 @@ async def test_textdata_stream_path_outside_allowed_dir_fails_job(
         )
 
     assert response.text.startswith(
-        "FAILURE: streamfilepath が許可されたディレクトリの外"
+        f"FAILURE: {CHAT_NODE_PREFIX}streamfilepath が許可されたディレクトリの外"
     )
     assert outside.read_text() == ""
     assert provider.received == []

@@ -4,21 +4,22 @@
 
 - `workflows`: ワークフロー 1 つに 1 行。定義は jsonb。版（revision）は更新ごとに増える
 - `workflow_service_ids`: サービス ID 1 つに 1 行。主キーで、別のワークフローとの重複を DB が弾く
-- `workflow_history`: 作成・更新・削除・取り込みのたびに 1 行足す。ワークフローを消しても残す
+- `workflow_history`: 作成・更新・削除のたびに 1 行足す。ワークフローを消しても残す
 
-検証用の道具で量が少ないため、接続は操作ごとに開いて閉じる（プールは持たない）。
+ワークフローの保存先は DB だけ（#652）。単体テストは、同じ形（`WorkflowStore`）のメモリ上の
+偽物を使う。検証用の道具で量が少ないため、接続は操作ごとに開いて閉じる（プールは持たない）。
 """
 
 import logging
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from enum import StrEnum
+from typing import Any, Protocol
 
 import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from waha_emulator.studio.store import ChangeAction
 from waha_emulator.studio.validation import GRAPH_ID_PATTERN
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,70 @@ _DDL = (
 )
 
 
+class ChangeAction(StrEnum):
+    """変更履歴に残す操作。"""
+
+    CREATE = "create"
+    UPDATE = "update"
+    DELETE = "delete"
+
+
+class WorkflowStore(Protocol):
+    """ワークフローの保存場所の形（DB と、テストのメモリ上の偽物）。"""
+
+    def exists(self, graph_id: str) -> bool:
+        """保存されているかを返す。
+
+        Parameters
+        ----------
+        graph_id : str
+            ワークフローの ID。
+
+        Returns
+        -------
+        bool
+            保存されていれば True。
+        """
+        ...
+
+    def load_all(self) -> list[tuple[str, Any]]:
+        """保存されているワークフローを、ID の順にすべて読む。
+
+        Returns
+        -------
+        list[tuple[str, Any]]
+            （ワークフローの ID、定義の JSON の値）。
+        """
+        ...
+
+    def write(self, graph_id: str, data: dict[str, Any]) -> None:
+        """ワークフローを保存する（なければ作成・あれば更新）。
+
+        Parameters
+        ----------
+        graph_id : str
+            ワークフローの ID。
+        data : dict[str, Any]
+            保存する定義（検証済み）。
+
+        Raises
+        ------
+        ServiceIdConflictError
+            サービス ID が別のワークフローと重なるとき。
+        """
+        ...
+
+    def delete(self, graph_id: str) -> None:
+        """ワークフローの保存を消す。なければ何もしない。
+
+        Parameters
+        ----------
+        graph_id : str
+            ワークフローの ID。
+        """
+        ...
+
+
 class ServiceIdConflictError(ValueError):
     """サービス ID かワークフローの id が、他と重なっている（DB の一意制約で弾いた）。"""
 
@@ -95,9 +160,6 @@ def _service_ids(data: dict[str, Any]) -> list[str]:
 
 class DbGraphStore:
     """PostgreSQL のスキーマの表に、ワークフローを読み書きする。"""
-
-    # DB は DB のツール・バックアップから見えるため、平文の秘密を入れない
-    rejects_plaintext_secrets = True
 
     def __init__(self, database_url: str, schema: str) -> None:
         """接続先とスキーマを受け取り、表がなければ作る。
@@ -184,33 +246,6 @@ class DbGraphStore:
             ).fetchone()
         return row is not None
 
-    def known(self, graph_id: str) -> bool:
-        """一度でも保存されたことがあるかを返す（消したものも含む）。
-
-        JSON の取り込みで、エディターで消したワークフローを取り込み直さないために使う。
-
-        Parameters
-        ----------
-        graph_id : str
-            ワークフローの ID。
-
-        Returns
-        -------
-        bool
-            今あるか、変更履歴に残っていれば True。
-        """
-        with self._connect() as conn:
-            row = conn.execute(
-                self._query(
-                    "SELECT 1 FROM {schema}.workflows WHERE id = %s"
-                    " UNION ALL"
-                    " SELECT 1 FROM {schema}.workflow_history WHERE workflow_id = %s"
-                    " LIMIT 1"
-                ),
-                (graph_id, graph_id),
-            ).fetchone()
-        return row is not None
-
     def load_all(self) -> list[tuple[str, Any]]:
         """保存されているワークフローを、ID の順にすべて読む。
 
@@ -225,9 +260,7 @@ class DbGraphStore:
             ).fetchall()
         return [(str(graph_id), definition) for graph_id, definition in rows]
 
-    def write(
-        self, graph_id: str, data: dict[str, Any], *, action: ChangeAction | None = None
-    ) -> None:
+    def write(self, graph_id: str, data: dict[str, Any]) -> None:
         """ワークフロー・サービス ID・変更履歴を、1 つのトランザクションで書く。
 
         Parameters
@@ -235,9 +268,7 @@ class DbGraphStore:
         graph_id : str
             ワークフローの ID。
         data : dict[str, Any]
-            保存する定義（検証済み）。
-        action : ChangeAction | None
-            変更履歴に残す操作。None なら、なければ作成・あれば更新。
+            保存する定義（検証済み）。変更履歴には、なければ作成・あれば更新と残す。
 
         Raises
         ------
@@ -292,10 +323,7 @@ class DbGraphStore:
                         ),
                         (service_id, graph_id),
                     )
-                if action is None:
-                    action = (
-                        ChangeAction.CREATE if current is None else ChangeAction.UPDATE
-                    )
+                action = ChangeAction.CREATE if current is None else ChangeAction.UPDATE
                 self._add_history(conn, graph_id, revision, action, data)
         except psycopg.errors.UniqueViolation as e:
             if e.diag.constraint_name == WORKFLOWS_PRIMARY_KEY:

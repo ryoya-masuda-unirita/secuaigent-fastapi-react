@@ -1,4 +1,5 @@
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -7,20 +8,26 @@ import pytest
 from generative_ai_core.chat.models import CoreChatRequest, CoreChatResult
 
 from tests.conftest import ScriptedProvider
+from tests.retrieval_fakes import FakeSearchClient
+from tests.retrieval_fakes import runtime_factory as _runtime_factory
 from tests.studio_support import flow_data, rag_check_flow_data
-from tests.test_retrieval_workflow import FakeSearchClient, _runtime_factory
-from waha_emulator.sessions import (
+from waha_emulator.servicerun.sessions import (
     SLOT_ATTACHMENT,
     SLOT_HISTORY,
     SLOT_QUESTION,
     SLOT_TEXTDATA,
     SlotFile,
 )
-from waha_emulator.studio.engine import FlowWorkflow, _evaluate, compose_prompt
+from waha_emulator.studio.context import RuntimeDeps, WorkflowError, WorkflowRequest
+from waha_emulator.studio.engine import FlowWorkflow
 from waha_emulator.studio.flow import compile_flow, parse_flow
-from waha_emulator.workflow_config import ECHO_PROPERTIES
-from waha_emulator.workflows.base import WorkflowError, WorkflowRequest
-from waha_emulator.workflows.generative_ai import RETRIEVAL_OUTPUT_MISSING_MESSAGE
+from waha_emulator.studio.nodes.branch import evaluate as _evaluate
+from waha_emulator.studio.nodes.llm import compose_prompt
+from waha_emulator.studio.nodes.retrieval import (
+    OUTPUT_MISSING_MESSAGE as RETRIEVAL_OUTPUT_MISSING_MESSAGE,
+)
+from waha_emulator.studio.nodes.retrieval import VIEW_NAME
+from waha_emulator.studio.properties import ECHO_PROPERTIES
 
 ECHO = dict(ECHO_PROPERTIES)
 QUESTION = "出張旅費の精算期限は？"
@@ -116,9 +123,13 @@ def _workflow(
     flow = parse_flow(data)
     return FlowWorkflow(
         flow,
-        compile_flow(flow, {}),
-        provider.chat_runtime_factory,
-        None if search is None else _runtime_factory(search),
+        compile_flow(flow, os.environ),
+        RuntimeDeps(
+            chat_runtime_factory=provider.chat_runtime_factory,
+            retrieval_runtime_factory=(
+                None if search is None else _runtime_factory(search)
+            ),
+        ),
     )
 
 
@@ -573,19 +584,19 @@ async def test_run_retrieval_without_output_names_retrieval_node(
 ) -> None:
     """検索アダプターが出力を書かなかったとき、検索ノードの名前つきの失敗になり、生成AI を呼ばないこと"""
 
-    def write_nothing(self: object, job: Any) -> None:
+    def write_nothing(job: Any, factory: object) -> None:
         """何も書かない（出力を書かない検索アダプターの代わり）。
 
         Parameters
         ----------
-        self : object
-            使わない。
         job : Any
+            使わない。
+        factory : object
             使わない。
         """
 
     monkeypatch.setattr(
-        "waha_emulator.workflows.generative_ai.GenerativeAiWorkflow._run_retrieval",
+        "waha_emulator.studio.nodes.retrieval.run_adapter",
         write_nothing,
     )
     provider = SequenceProvider(answers=["a", "b"])
@@ -605,21 +616,21 @@ async def test_run_retrieval_with_unreadable_output_names_retrieval_node(
 ) -> None:
     """検索アダプターの出力に contexts がないとき、素の KeyError ではなく、検索ノードの名前つきの失敗になること"""
 
-    def write_broken_output(self: object, job: Any) -> None:
+    def write_broken_output(job: Any, factory: object) -> None:
         """contexts のない出力を書く（検索アダプターの代わり）。
 
         Parameters
         ----------
-        self : object
-            使わない。
         job : Any
-            検索アダプターの入力（出力先とビュー名を持つ）。
+            検索アダプターの入力（出力先を持つ）。
+        factory : object
+            使わない。
         """
         output_dir = next(v for v in job.properties.values() if v.startswith("/"))
-        (Path(output_dir) / job.view_name).write_text("{}", encoding="utf-8")
+        (Path(output_dir) / VIEW_NAME).write_text("{}", encoding="utf-8")
 
     monkeypatch.setattr(
-        "waha_emulator.workflows.generative_ai.GenerativeAiWorkflow._run_retrieval",
+        "waha_emulator.studio.nodes.retrieval.run_adapter",
         write_broken_output,
     )
     provider = SequenceProvider(answers=["a", "b"])

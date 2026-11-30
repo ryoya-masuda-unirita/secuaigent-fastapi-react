@@ -1,12 +1,12 @@
-"""埋め込みアダプタのワークフロー（学習・削除・同期）のテスト。
+"""埋め込みノード（学習・削除・同期）のテスト。
 
 アダプタが書くベクトルDB は、メモリ上の偽物（行のリスト）に差し替える。実際の
 PostgreSQL・埋め込み API には接続しない（実 DB での確認は docs/issue-300/08）。
 server-local の WahaClient と、server-local が TSV を読む関数を通した結合テストも含む。
 """
 
-import json
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -21,21 +21,20 @@ from embedding_adapter.controller.embedding_controller import EmbeddingControlle
 from embedding_adapter.domain import Embedding, VectorDBConfig
 from embedding_adapter.model import AbstractEmbeddingModel, AbstractVectorStoreService
 
-from tests.conftest import make_settings
-from tests.test_server_local_roundtrip import connected
-from waha_emulator.sessions import SlotFile
-from waha_emulator.workflow_config import (
-    WorkflowConfigError,
-    WorkflowDefinition,
-    parse_workflow_config,
-)
-from waha_emulator.workflows.base import WorkflowError, WorkflowRequest
-from waha_emulator.workflows.embedding import (
-    EmbeddingWorkflow,
+from tests.studio_support import embedding_flow_data
+from waha_emulator.servicerun.sessions import SlotFile
+from waha_emulator.studio.context import WorkflowError, WorkflowRequest
+from waha_emulator.studio.flow import FlowNode
+from waha_emulator.studio.nodes import embedding as embedding_node
+from waha_emulator.studio.nodes.embedding import (
+    EmbeddingPlan,
+    EmbeddingRunner,
+    compile_plan,
     learn_output,
     parse_adapter_tsv,
+    parse_config,
 )
-from waha_emulator.workflows.registry import WorkflowRegistry
+from waha_emulator.studio.validation import GraphError
 
 ECHO_PROPERTIES = {
     "VENDOR": "Echo",
@@ -225,12 +224,12 @@ class FakeConnection:
         """何もしない。"""
 
 
-class StubbedEmbeddingWorkflow(EmbeddingWorkflow):
-    """DB・埋め込み API の代わりに偽物を差し込む埋め込みワークフロー。"""
+class StubbedEmbeddingWorkflow(EmbeddingRunner):
+    """DB・埋め込み API の代わりに偽物を差し込む、埋め込みノードの処理。"""
 
     def __init__(
         self,
-        definition: WorkflowDefinition,
+        plan: EmbeddingPlan,
         db: FakeVectorDb,
         source_allowed_dir: Path | None = None,
     ) -> None:
@@ -238,16 +237,14 @@ class StubbedEmbeddingWorkflow(EmbeddingWorkflow):
 
         Parameters
         ----------
-        definition : WorkflowDefinition
-            サービスの定義。
+        plan : EmbeddingPlan
+            埋め込みノードの定義。
         db : FakeVectorDb
             偽のベクトルDB。
         source_allowed_dir : Path | None
             `filepath` を読んでよいディレクトリ。
         """
-        super().__init__(
-            definition, source_allowed_dir, lambda config: FakeConnection(db)
-        )
+        super().__init__(plan, source_allowed_dir, lambda config: FakeConnection(db))
         self.db = db
         self.schema_calls = 0
 
@@ -289,36 +286,43 @@ class StubbedEmbeddingWorkflow(EmbeddingWorkflow):
         self.schema_calls += 1
 
 
-def definition(operation: str, **extra: Any) -> WorkflowDefinition:
-    """埋め込みアダプタの定義を作る。
+def node_of(operation: str, **extra: Any) -> FlowNode:
+    """埋め込みノードを作る（設定は parse_config で検証する）。
 
     Parameters
     ----------
     operation : str
         learn・delete・sync。
     **extra : Any
-        定義に足す項目（outputType など）。
+        `config` に足す・上書きする項目（registerMode・defaultSplitLength・properties）。
 
     Returns
     -------
-    WorkflowDefinition
+    FlowNode
+        ノード。
+    """
+    raw = {"operation": operation, "properties": ECHO_PROPERTIES, **extra}
+    return FlowNode(
+        "embed", "embedding", "埋め込み", config=parse_config(raw, "ノード「embed」")
+    )
+
+
+def definition(operation: str, **extra: Any) -> EmbeddingPlan:
+    """埋め込みノードの、アダプタを動かす定義を作る。
+
+    Parameters
+    ----------
+    operation : str
+        learn・delete・sync。
+    **extra : Any
+        `config` に足す項目（registerMode など）。
+
+    Returns
+    -------
+    EmbeddingPlan
         定義。
     """
-    config = parse_workflow_config(
-        {
-            "default": {"properties": {}},
-            "services": {
-                "svc": {
-                    "adapter": "embedding",
-                    "operation": operation,
-                    "properties": ECHO_PROPERTIES,
-                    **extra,
-                }
-            },
-        },
-        {},
-    )
-    return config.services["svc"]
+    return compile_plan(node_of(operation, **extra), {})
 
 
 def request(
@@ -347,13 +351,13 @@ def request(
     )
 
 
-async def learn(workflow: EmbeddingWorkflow, text: str, split: str = "30") -> str:
+async def learn(workflow: EmbeddingRunner, text: str, split: str = "30") -> str:
     """ファイルをアップロードして学習する。
 
     Parameters
     ----------
-    workflow : EmbeddingWorkflow
-        学習のワークフロー。
+    workflow : EmbeddingRunner
+        学習の処理。
     text : str
         ファイルの中身。
     split : str
@@ -451,7 +455,7 @@ async def test_learn_without_file_fails() -> None:
 async def test_learn_fails_when_nothing_was_registered() -> None:
     """アダプタが 1 行も登録しなかったら（空のファイルなど）失敗すること"""
     workflow = StubbedEmbeddingWorkflow(
-        definition("learn", outputType=1), FakeVectorDb()
+        definition("learn", registerMode="add"), FakeVectorDb()
     )
     with pytest.raises(WorkflowError):
         await workflow.run(request({"splitLength": "10"}, ("empty.txt", b"")))
@@ -509,20 +513,10 @@ async def test_sync_lists_registered_rows_with_paging() -> None:
 
 async def test_sync_and_delete_require_postgresql() -> None:
     """削除・同期は PostgreSQL(PGVector) 以外では失敗すること"""
-    config = parse_workflow_config(
-        {
-            "default": {"properties": {}},
-            "services": {
-                "svc": {
-                    "adapter": "embedding",
-                    "operation": "sync",
-                    "properties": {**ECHO_PROPERTIES, "VDB_VENDOR": "Azure AI Search"},
-                }
-            },
-        },
-        {},
+    plan = definition(
+        "sync", properties={**ECHO_PROPERTIES, "VDB_VENDOR": "Azure AI Search"}
     )
-    workflow = StubbedEmbeddingWorkflow(config.services["svc"], FakeVectorDb())
+    workflow = StubbedEmbeddingWorkflow(plan, FakeVectorDb())
     with pytest.raises(WorkflowError, match="PostgreSQL"):
         await workflow.run(request({"start": "0", "end": "10"}))
 
@@ -535,64 +529,139 @@ def test_parse_adapter_tsv_handles_multiline_text_and_skips_empty_part_ids() -> 
     assert learn_output(chunks) == '"f1"\t"p1"\r\n'
 
 
-def test_embedding_definition_validation() -> None:
-    """埋め込みの定義は operation・outputType・プロパティ名を検証すること"""
-    base = {"adapter": "embedding", "properties": ECHO_PROPERTIES}
+@pytest.mark.parametrize(
+    ("operation", "extra", "output_type"),
+    [
+        ("learn", {}, 3),
+        ("learn", {"registerMode": "new"}, 3),
+        ("learn", {"registerMode": "add"}, 1),
+        ("delete", {}, 2),
+        ("sync", {}, 0),
+    ],
+)
+def test_compile_plan_sets_output_type_by_operation(
+    operation: str, extra: dict[str, Any], output_type: int
+) -> None:
+    """学習は登録方法（new: 新規登録 3・add: 追加登録 1）、削除は 2 の出力モードになること"""
+    plan = definition(operation, **extra)
 
-    def parse(**extra: Any) -> WorkflowDefinition:
-        """定義を 1 つ読む。
+    assert plan.operation == operation
+    assert plan.output_type == output_type
+
+
+def test_parse_config_fills_learn_defaults_and_leaves_others_empty() -> None:
+    """学習は登録方法・分割文字数の既定値を入れ、削除・同期では None にすること"""
+    learn_config = node_of("learn").config
+    sync_config = node_of("sync").config
+
+    assert learn_config["registerMode"] == "new"
+    assert learn_config["defaultSplitLength"] == 1000
+    assert sync_config["registerMode"] is None
+    assert sync_config["defaultSplitLength"] is None
+    assert definition("sync").default_split_length == 1000
+    assert definition("learn", defaultSplitLength=5).default_split_length == 5
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ({"properties": {}}, "operation"),
+        ({"operation": "unknown"}, "operation"),
+        ({"operation": "learn", "registerMode": "replace"}, "registerMode"),
+        ({"operation": "delete", "registerMode": "new"}, "learn のときだけ"),
+        ({"operation": "sync", "defaultSplitLength": 10}, "learn のときだけ"),
+        ({"operation": "learn", "defaultSplitLength": 0}, "defaultSplitLength"),
+        ({"operation": "learn", "defaultSplitLength": True}, "defaultSplitLength"),
+        ({"operation": "learn", "defaultSplitLength": "10"}, "defaultSplitLength"),
+        ({"operation": "learn", "properties": []}, "properties"),
+    ],
+)
+def test_parse_config_rejects_invalid_settings(
+    raw: dict[str, Any], message: str
+) -> None:
+    """何をするか・登録方法・分割文字数の誤りを、理由付きで弾くこと"""
+    with pytest.raises(GraphError, match=message):
+        parse_config(raw, "ノード「embed」")
+
+
+@pytest.mark.parametrize(
+    "properties",
+    [
+        {"NOPE": "1"},
+        {"OUTPUT_DIR": "C:\\x"},
+        {"VENDOR": "Unknown"},
+        {"URL": "ftp://x"},
+    ],
+)
+def test_compile_plan_rejects_invalid_properties(properties: dict[str, str]) -> None:
+    """未知の名前・エミュレーターが決める名前・不正な値の接続は、ノード名付きで弾くこと"""
+    with pytest.raises(GraphError, match="ノード「embed」"):
+        definition("learn", properties={**ECHO_PROPERTIES, **properties})
+
+
+def test_compile_plan_expands_environment_references() -> None:
+    """接続の値の ${環境変数} を展開し、ない環境変数は弾くこと"""
+    node = node_of("learn", properties={**ECHO_PROPERTIES, "VDB_PASSWORD": "${PW}"})
+
+    assert "secret" in compile_plan(node, {"PW": "secret"}).properties.values()
+    with pytest.raises(GraphError, match="PW"):
+        compile_plan(node, {})
+
+
+def _stub_runner_factory(
+    db: FakeVectorDb,
+) -> Callable[..., StubbedEmbeddingWorkflow]:
+    """埋め込みノードが作る処理を、偽の DB を使うものに差し替える関数を返す。
+
+    Parameters
+    ----------
+    db : FakeVectorDb
+        偽のベクトルDB。
+
+    Returns
+    -------
+    Callable[..., StubbedEmbeddingWorkflow]
+        `EmbeddingRunner(plan, source_allowed_dir, connection_opener)` の代わり。
+    """
+
+    def factory(
+        plan: EmbeddingPlan, source_allowed_dir: Path | None, opener: Any
+    ) -> StubbedEmbeddingWorkflow:
+        """偽の DB を使う処理を作る。
 
         Parameters
         ----------
-        **extra : Any
-            定義に足す項目。
+        plan : EmbeddingPlan
+            埋め込みノードの定義。
+        source_allowed_dir : Path | None
+            `filepath` を読んでよいディレクトリ。
+        opener : Any
+            接続を開く関数（使わない。偽の DB につなぐ）。
 
         Returns
         -------
-        WorkflowDefinition
-            読んだ定義。
+        StubbedEmbeddingWorkflow
+            偽の DB を使う処理。
         """
-        return parse_workflow_config(
-            {"default": {"properties": {}}, "services": {"s": {**base, **extra}}}, {}
-        ).services["s"]
+        return StubbedEmbeddingWorkflow(plan, db, source_allowed_dir)
 
-    assert parse(operation="learn").output_type == 3
-    assert parse(operation="learn", outputType=1).output_type == 1
-    assert parse(operation="delete").output_type == 2
-    for bad in (
-        {},
-        {"operation": "unknown"},
-        {"operation": "learn", "outputType": 2},
-        {"operation": "delete", "outputType": 1},
-        {"operation": "learn", "defaultSplitLength": 0},
-        {"operation": "learn", "ragContextJson": "x.json"},
-        {"operation": "learn", "properties": {"NOPE": "1"}},
-        {"operation": "learn", "properties": {"OUTPUT_DIR": "C:\\x"}},
-        {"operation": "learn", "properties": {"VENDOR": "Unknown"}},
-        {"operation": "learn", "properties": {"URL": "ftp://x"}},
-    ):
-        with pytest.raises(WorkflowConfigError):
-            parse(**bad)
-    with pytest.raises(WorkflowConfigError, match="generative-ai"):
-        parse_workflow_config(
-            {"default": {"adapter": "embedding", "operation": "learn"}}, {}
-        )
-    with pytest.raises(WorkflowConfigError, match="embedding"):
-        parse_workflow_config({"default": {"properties": {}, "operation": "learn"}}, {})
+    return factory
 
 
-async def test_server_local_learn_sync_delete_roundtrip(tmp_path: Path) -> None:
-    """server-local の WahaClient で学習→同期→削除でき、server-local の TSV 読み取りに合うこと"""
+async def test_server_local_learn_sync_delete_roundtrip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """server-local から、埋め込みのワークフローで学習→同期→削除でき、TSV が読めること"""
+    # server-local を読み込む結合テストの部品（ほかのテストの読み込みを、それに縛らない）
+    from tests.test_server_local_roundtrip import connected
+
     db = FakeVectorDb()
-    registry = WorkflowRegistry(
-        default=StubbedEmbeddingWorkflow(definition("learn"), db),
-        by_service_id={
-            "learn-svc": StubbedEmbeddingWorkflow(definition("learn"), db),
-            "sync-svc": StubbedEmbeddingWorkflow(definition("sync"), db),
-            "delete-svc": StubbedEmbeddingWorkflow(definition("delete"), db),
-        },
-    )
-    async with connected(tmp_path, registry=registry) as env:
+    monkeypatch.setattr(embedding_node, "EmbeddingRunner", _stub_runner_factory(db))
+    workflows = [
+        embedding_flow_data(f"{op}-flow", op, service_ids=[f"{op}-svc"])
+        for op in ("learn", "sync", "delete")
+    ]
+    async with connected(tmp_path, workflows=workflows) as env:
         job = await file_service._run_waha_create_job(
             env.waha,
             service_name="learn-svc",
@@ -625,27 +694,6 @@ async def test_server_local_learn_sync_delete_roundtrip(tmp_path: Path) -> None:
         )
         assert db.rows == []
     assert WAHA_SLOT_FILE == "file"
-
-
-def test_settings_blank_source_allowed_dir_is_unset() -> None:
-    """SOURCE_ALLOWED_DIR が空文字列なら未設定として扱うこと"""
-    assert make_settings(SOURCE_ALLOWED_DIR="").source_allowed_dir is None
-
-
-def test_example_config_defines_learn_sync_and_delete_services() -> None:
-    """同梱の設定例が読め、学習・同期・削除の埋め込みサービスを含むこと"""
-    path = Path(__file__).resolve().parents[1] / "config" / "workflows.example.json"
-    config = parse_workflow_config(json.loads(path.read_text(encoding="utf-8")), {})
-    operations = {
-        sid: d.operation
-        for sid, d in config.services.items()
-        if d.adapter == "embedding"
-    }
-    assert operations == {
-        "kb-learn": "learn",
-        "kb-sync": "sync",
-        "kb-delete": "delete",
-    }
 
 
 async def test_delete_accepts_file_ids_and_skips_unknown_ids() -> None:
@@ -723,7 +771,7 @@ async def test_learn_removes_partial_rows_when_adapter_fails_midway() -> None:
             App
                 アダプタ。
             """
-            app = EmbeddingWorkflow._new_app(self, job_dir, output_type)
+            app = EmbeddingRunner._new_app(self, job_dir, output_type)
             app.embedding_controller = EmbeddingController(
                 "",
                 app.proxy_setting,

@@ -1,3 +1,6 @@
+"""生成AI ノード（生成AIアダプタの呼び方）のテスト。"""
+
+import asyncio
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -7,42 +10,42 @@ import httpx
 import pytest
 import respx
 from generative_ai_adapter.constants import PropertyIds
+from generative_ai_adapter.core_mappers import ChatRuntimeFactory
 from generative_ai_adapter.waha import SKIPPED_FILE_PATH, ColumnData, ColumnType
 
 from tests.conftest import (
     API,
     ScriptedProvider,
-    make_settings,
     running_emulator,
     start_session,
     upload,
     wait_for_result,
 )
-from waha_emulator.sessions import (
+from tests.studio_support import catch_all_echo_flow, chat_flow_data
+from waha_emulator.servicerun.sessions import (
     SLOT_ATTACHMENT,
     SLOT_HISTORY,
     SLOT_QUESTION,
     SLOT_TEXTDATA,
     SlotFile,
 )
-from waha_emulator.stream_file import StreamFileError
-from waha_emulator.workflow_config import (
-    ECHO_PROPERTIES,
-    NORMAL_CHAT_OUTPUT_TYPE,
-    PLAIN_ANSWER_OUTPUT_TYPE,
-    RAG_OUTPUT_TYPE,
-    WorkflowDefinition,
-    parse_workflow_config,
-)
-from waha_emulator.workflows.base import WorkflowError, WorkflowRequest
-from waha_emulator.workflows.generative_ai import (
+from waha_emulator.servicerun.stream_file import StreamFileError
+from waha_emulator.studio.context import WorkflowError, WorkflowRequest
+from waha_emulator.studio.flow import FlowNode
+from waha_emulator.studio.nodes.llm import (
     ADAPTER_FAILED_PREFIX,
     INDEX_HISTORY,
     INDEX_RAG_JSON,
     INDEX_USER,
-    GenerativeAiWorkflow,
+    NORMAL_CHAT_OUTPUT_TYPE,
+    RAG_OUTPUT_TYPE,
+    LlmPlan,
     build_adapter_job,
+    compile_plan,
+    generate,
 )
+from waha_emulator.studio.properties import ECHO_PROPERTIES
+from waha_emulator.studio.validation import GraphError
 
 QUESTION = "出張旅費の申請方法は？"
 AZURE_URL = "https://example.openai.azure.com"
@@ -110,29 +113,68 @@ def _request(
     )
 
 
-def _echo_definition(
-    output_type: int = NORMAL_CHAT_OUTPUT_TYPE,
-    properties: Mapping[int, str] | None = None,
-    rag_context_json: str | None = None,
-) -> WorkflowDefinition:
-    """echo プロバイダで動く定義を作る。
+def _echo_definition(properties: Mapping[int, str] | None = None) -> LlmPlan:
+    """echo プロバイダで動く、生成AI ノードの定義を作る。
 
     Parameters
     ----------
-    output_type : int
-        アダプタの出力モード。
     properties : Mapping[int, str] | None
         echo のプロパティに足すプロパティ。
-    rag_context_json : str | None
-        RAG Context JSON のパス。
 
     Returns
     -------
-    WorkflowDefinition
+    LlmPlan
         定義。
     """
-    merged = {**ECHO_PROPERTY_IDS, **(properties or {})}
-    return WorkflowDefinition(output_type, merged, rag_context_json)
+    return LlmPlan({**ECHO_PROPERTY_IDS, **(properties or {})})
+
+
+def _compile(properties: Mapping[str, Any], environ: Mapping[str, str]) -> LlmPlan:
+    """名前で書いた接続のプロパティから、生成AI ノードの定義を作る（画面の保存と同じ道）。
+
+    Parameters
+    ----------
+    properties : Mapping[str, Any]
+        ノードの `config.properties`。
+    environ : Mapping[str, str]
+        環境変数。
+
+    Returns
+    -------
+    LlmPlan
+        定義。
+    """
+    node = FlowNode("answer", "llm", "回答", config={"properties": dict(properties)})
+    return compile_plan(node, environ)
+
+
+async def _generate(
+    plan: LlmPlan,
+    request: WorkflowRequest,
+    contexts: Path | None = None,
+    chat_runtime_factory: ChatRuntimeFactory | None = None,
+) -> str:
+    """生成AIアダプタを別スレッドで 1 回動かす（ノードの動かし方と同じ）。
+
+    Parameters
+    ----------
+    plan : LlmPlan
+        定義。
+    request : WorkflowRequest
+        アダプタへの入力。
+    contexts : Path | None
+        資料（RAG Context JSON）。
+    chat_runtime_factory : ChatRuntimeFactory | None
+        偽のプロバイダ。
+
+    Returns
+    -------
+    str
+        出力ファイルの中身。
+    """
+    return await asyncio.to_thread(
+        generate, plan, request, contexts, chat_runtime_factory
+    )
 
 
 def _rag_context_file(directory: Path) -> Path:
@@ -207,27 +249,23 @@ def _stream_events(path: Path) -> list[dict[str, Any]]:
     return events
 
 
-def _azure_definition() -> WorkflowDefinition:
+def _azure_definition() -> LlmPlan:
     """Azure OpenAI に接続する定義を作る。
 
     Returns
     -------
-    WorkflowDefinition
+    LlmPlan
         定義。
     """
-    config = parse_workflow_config(
+    return _compile(
         {
-            "default": {
-                "properties": {
-                    "VENDOR": "AzureOpenAI",
-                    "URL": AZURE_URL,
-                    "API_KEY": AZURE_API_KEY,
-                    "MODEL_NAME": AZURE_MODEL,
-                }
-            }
-        }
+            "VENDOR": "AzureOpenAI",
+            "URL": AZURE_URL,
+            "API_KEY": "${AZURE_TEST_KEY}",
+            "MODEL_NAME": AZURE_MODEL,
+        },
+        {"AZURE_TEST_KEY": AZURE_API_KEY},
     )
-    return config.default
 
 
 def test_build_adapter_job_maps_question_to_char_column(tmp_path: Path) -> None:
@@ -262,49 +300,40 @@ def test_build_adapter_job_writes_attachment_for_normal_chat(tmp_path: Path) -> 
 
 
 def test_build_adapter_job_omits_attachment_column_for_rag(tmp_path: Path) -> None:
-    """RAG は添付の列を持たず、ragContextJson が index 6 の FILE 列になること"""
+    """資料があれば RAG（出力モード 1）にし、添付の列を持たず、資料が index 6 の FILE 列になること"""
     inputs = {
         SLOT_QUESTION: _slot(QUESTION),
         SLOT_ATTACHMENT: _slot(b"attached"),
     }
-    definition = _echo_definition(RAG_OUTPUT_TYPE, rag_context_json="ctx.json")
+    contexts_dir = tmp_path / "ret"
+    contexts_dir.mkdir()
+    contexts = _rag_context_file(contexts_dir)
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
 
-    job = build_adapter_job(definition, _request(inputs), tmp_path)
+    job = build_adapter_job(_echo_definition(), _request(inputs), job_dir, contexts)
 
+    assert job.output_type == RAG_OUTPUT_TYPE
     assert [(c.index, c.col_type) for c in job.columns] == [
         (INDEX_USER, ColumnType.CHAR),
         (INDEX_HISTORY, ColumnType.FILE),
         (INDEX_RAG_JSON, ColumnType.FILE),
     ]
     assert _value(job.record[1]) == SKIPPED_FILE_PATH
-    assert _value(job.record[2]) == "ctx.json"
-    assert list(tmp_path.iterdir()) == []
+    assert _value(job.record[2]) == str(contexts)
+    assert job.properties[PropertyIds.RAG_CONTEXT_JSON_ALLOW_ROOT] == str(contexts_dir)
+    assert list(job_dir.iterdir()) == []
 
 
-def test_build_adapter_job_rag_without_context_json_is_skipped(
-    tmp_path: Path,
-) -> None:
-    """RAG で ragContextJson がなければ index 6 が null になること"""
+def test_build_adapter_job_without_contexts_is_normal_chat(tmp_path: Path) -> None:
+    """資料がなければ通常 chat（出力モード 0）にし、index 6 の列を作らないこと"""
     job = build_adapter_job(
-        _echo_definition(RAG_OUTPUT_TYPE),
-        _request({SLOT_QUESTION: _slot(QUESTION)}),
-        tmp_path,
+        _echo_definition(), _request({SLOT_QUESTION: _slot(QUESTION)}), tmp_path
     )
 
-    assert _value(job.record[-1]) == SKIPPED_FILE_PATH
-
-
-def test_build_adapter_job_ignores_rag_context_json_for_normal_chat(
-    tmp_path: Path,
-) -> None:
-    """通常 chat では ragContextJson があっても index 6 の列を作らないこと"""
-    definition = _echo_definition(NORMAL_CHAT_OUTPUT_TYPE, rag_context_json="ctx.json")
-
-    job = build_adapter_job(
-        definition, _request({SLOT_QUESTION: _slot(QUESTION)}), tmp_path
-    )
-
+    assert job.output_type == NORMAL_CHAT_OUTPUT_TYPE
     assert INDEX_RAG_JSON not in [c.index for c in job.columns]
+    assert PropertyIds.RAG_CONTEXT_JSON_ALLOW_ROOT not in job.properties
 
 
 def test_build_adapter_job_writes_history_file(tmp_path: Path) -> None:
@@ -384,8 +413,8 @@ def test_build_adapter_job_accepts_text_data_stream_inside_allowed_dir(
 
 
 def test_build_adapter_job_requires_question(tmp_path: Path) -> None:
-    """question がなければ WorkflowError になること"""
-    with pytest.raises(WorkflowError, match="question がありません"):
+    """送る文章（question）がなければ WorkflowError になること"""
+    with pytest.raises(WorkflowError, match="送る文章がありません"):
         build_adapter_job(_echo_definition(), _request({}), tmp_path)
 
 
@@ -399,9 +428,9 @@ def test_build_adapter_job_rejects_non_utf8_question(tmp_path: Path) -> None:
 
 async def test_run_echo_chat_outputs_answer_json() -> None:
     """echo の通常 chat が質問をそのまま回答にした出力 JSON を返すこと"""
-    workflow = GenerativeAiWorkflow(_echo_definition())
-
-    output = await workflow.run(_request({SLOT_QUESTION: _slot(QUESTION)}))
+    output = await _generate(
+        _echo_definition(), _request({SLOT_QUESTION: _slot(QUESTION)})
+    )
 
     assert json.loads(output) == {
         "answer": QUESTION,
@@ -422,9 +451,9 @@ async def test_run_passes_history_to_provider() -> None:
         SLOT_QUESTION: _slot(QUESTION),
         SLOT_HISTORY: _slot(json.dumps(history, ensure_ascii=False)),
     }
-    workflow = GenerativeAiWorkflow(_echo_definition(), provider.chat_runtime_factory)
-
-    output = await workflow.run(_request(inputs))
+    output = await _generate(
+        _echo_definition(), _request(inputs), None, provider.chat_runtime_factory
+    )
 
     assert json.loads(output)["answer"] == provider.answer
     [received] = provider.received
@@ -435,26 +464,13 @@ async def test_run_passes_history_to_provider() -> None:
     assert QUESTION in texts[-1]
 
 
-async def test_run_plain_answer_output_type_returns_text() -> None:
-    """出力モード 2 は JSON ではなく回答の本文だけを返すこと"""
-    workflow = GenerativeAiWorkflow(_echo_definition(PLAIN_ANSWER_OUTPUT_TYPE))
-
-    output = await workflow.run(_request({SLOT_QUESTION: _slot(QUESTION)}))
-
-    assert output == QUESTION
-
-
 async def test_run_rag_references_all_contexts(tmp_path: Path) -> None:
     """RAG Context JSON の contexts がすべて参照になり、出力に references が入ること"""
     context_file = _rag_context_file(tmp_path)
-    definition = _echo_definition(
-        RAG_OUTPUT_TYPE,
-        {PropertyIds.RAG_CONTEXT_JSON_ALLOW_ROOT: str(tmp_path)},
-        rag_context_json=str(context_file),
-    )
-    workflow = GenerativeAiWorkflow(definition)
 
-    output = await workflow.run(_request({SLOT_QUESTION: _slot(QUESTION)}))
+    output = await _generate(
+        _echo_definition(), _request({SLOT_QUESTION: _slot(QUESTION)}), context_file
+    )
 
     body = json.loads(output)
     assert body["answer"].endswith(QUESTION)
@@ -464,43 +480,30 @@ async def test_run_rag_references_all_contexts(tmp_path: Path) -> None:
     assert "出張旅費の申請は" in reference["content"]
 
 
-async def test_run_rag_with_context_outside_allow_root_fails(
-    tmp_path: Path,
-) -> None:
-    """許可ルートの外の RAG Context JSON はアダプタの失敗として WorkflowError になること"""
-    allowed = tmp_path / "allowed"
-    allowed.mkdir()
-    context_file = _rag_context_file(tmp_path)
-    definition = _echo_definition(
-        RAG_OUTPUT_TYPE,
-        {PropertyIds.RAG_CONTEXT_JSON_ALLOW_ROOT: str(allowed)},
-        rag_context_json=str(context_file),
-    )
-    workflow = GenerativeAiWorkflow(definition)
-
-    with pytest.raises(WorkflowError, match=ADAPTER_FAILED_PREFIX):
-        await workflow.run(_request({SLOT_QUESTION: _slot(QUESTION)}))
-
-
 async def test_run_adapter_failure_raises_workflow_error() -> None:
     """プロバイダが失敗すると「生成AIアダプタの実行に失敗しました」で始まる WorkflowError になること"""
     provider = ScriptedProvider(error=RuntimeError("boom"))
-    workflow = GenerativeAiWorkflow(_echo_definition(), provider.chat_runtime_factory)
 
     with pytest.raises(WorkflowError) as exc_info:
-        await workflow.run(_request({SLOT_QUESTION: _slot(QUESTION)}))
+        await _generate(
+            _echo_definition(),
+            _request({SLOT_QUESTION: _slot(QUESTION)}),
+            None,
+            provider.chat_runtime_factory,
+        )
 
-    assert str(exc_info.value).startswith("生成AIアダプタの実行に失敗しました")
+    assert str(exc_info.value).startswith(ADAPTER_FAILED_PREFIX)
 
 
 async def test_run_writes_reasoning_deltas_to_stream_file(tmp_path: Path) -> None:
     """アダプタが推論の差分を `reasoning_delta` の行としてストリームファイルに追記すること"""
     stream_file = tmp_path / "stream.txt"
     stream_file.touch()
-    workflow = GenerativeAiWorkflow(_echo_definition())
-
-    await workflow.run(
-        _request({SLOT_QUESTION: _slot(QUESTION)}, {"streamfilepath": str(stream_file)})
+    await _generate(
+        _echo_definition(),
+        _request(
+            {SLOT_QUESTION: _slot(QUESTION)}, {"streamfilepath": str(stream_file)}
+        ),
     )
 
     events = _stream_events(stream_file)
@@ -512,7 +515,7 @@ async def test_run_writes_reasoning_deltas_to_stream_file(tmp_path: Path) -> Non
 
 async def test_run_azure_openai_calls_deployment_endpoint() -> None:
     """Azure OpenAI の deployments エンドポイントを api-key 付きで呼び、回答が出力に入ること"""
-    workflow = GenerativeAiWorkflow(_azure_definition())
+    plan = _azure_definition()
     completion = {
         "id": "chatcmpl-1",
         "object": "chat.completion",
@@ -529,7 +532,7 @@ async def test_run_azure_openai_calls_deployment_endpoint() -> None:
             return_value=httpx.Response(200, json=completion)
         )
 
-        output = await workflow.run(_request({SLOT_QUESTION: _slot(QUESTION)}))
+        output = await _generate(plan, _request({SLOT_QUESTION: _slot(QUESTION)}))
 
     [call] = route.calls
     assert call.request.url.path == AZURE_PATH
@@ -561,43 +564,57 @@ async def test_execute_streams_reasoning_deltas_then_completed(
     assert "".join(e["text"] for e in events[:-1]) == QUESTION
 
 
-async def test_execute_routes_service_ids_to_their_definitions(
-    tmp_path: Path,
-) -> None:
-    """登録したサービス ID は専用の定義、それ以外は default の定義で動くこと"""
-    workflows_file = tmp_path / "workflows.json"
-    workflows_file.write_text(
-        json.dumps(
-            {
-                "default": {"properties": dict(ECHO_PROPERTIES)},
-                "services": {
-                    "plain": {
-                        "outputType": PLAIN_ANSWER_OUTPUT_TYPE,
-                        "properties": dict(ECHO_PROPERTIES),
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-    settings = make_settings(WAHA_WORKFLOWS_FILE=str(workflows_file))
-    outputs: dict[str, str] = {}
-    async with running_emulator(settings) as (_, client):
-        for service_id in ("plain", "other"):
-            session_id = await start_session(client)
-            await upload(client, session_id, "question", QUESTION.encode())
-            response = await client.get(
-                f"{API}/execute/{service_id}", params={"sessionid": session_id}
-            )
-            assert response.text == "SUCCESS"
-            assert await wait_for_result(client, session_id) == "SUCCESS"
-            download = await client.get(
-                f"{API}/download/outputfile", params={"sessionid": session_id}
-            )
-            outputs[service_id] = download.text
+async def test_execute_runs_saved_chat_workflow_for_service_id() -> None:
+    """サービス ID に登録したチャットのワークフローが、生成AI ノードで回答すること"""
+    provider = ScriptedProvider()
+    workflows = [chat_flow_data("special"), catch_all_echo_flow()]
+    async with running_emulator(provider=provider, workflows=workflows) as (_, client):
+        session_id = await start_session(client)
+        await upload(client, session_id, "question", QUESTION.encode())
+        response = await client.get(
+            f"{API}/execute/special", params={"sessionid": session_id}
+        )
+        assert response.text == "SUCCESS"
+        assert await wait_for_result(client, session_id) == "SUCCESS"
+        download = await client.get(
+            f"{API}/download/outputfile", params={"sessionid": session_id}
+        )
 
-    assert outputs["plain"] == QUESTION
-    assert json.loads(outputs["other"])["answer"] == QUESTION
+    assert json.loads(download.text)["answer"] == provider.answer
+    [received] = provider.received
+    assert QUESTION in str(received.messages[-1])
+
+
+def test_compile_plan_resolves_vendor_name_and_environment() -> None:
+    """接続の VENDOR は名前を ID にし、${環境変数} を展開すること"""
+    plan = _compile(
+        {**ECHO_PROPERTIES, "API_KEY": "${ECHO_KEY}"}, {"ECHO_KEY": "from-env"}
+    )
+
+    assert plan.properties[PropertyIds.VENDOR] == "99"
+    assert plan.properties[PropertyIds.API_KEY] == "from-env"
+    assert plan.describe() == "vendor=Echo, model=echo"
+
+
+@pytest.mark.parametrize(
+    ("properties", "message"),
+    [
+        ({"NOPE": "1"}, "未知のプロパティ"),
+        ({"OUTPUT_DIR": "/tmp"}, "エミュレーターが決める"),
+        ({"TEXT_DATA_JSON_FILE_PATH": "/tmp/x"}, "エミュレーターが決める"),
+        ({"VENDOR": "Unknown"}, "VENDOR が不正"),
+        ({"API_KEY": "${MISSING_KEY}"}, "MISSING_KEY"),
+        ({"TEMPERATURE": True}, "文字列"),
+    ],
+)
+def test_compile_plan_rejects_invalid_properties(
+    properties: dict[str, Any], message: str
+) -> None:
+    """生成AI ノードの接続の誤りを、ノード名付きで弾くこと"""
+    with pytest.raises(GraphError, match=message) as exc_info:
+        _compile({**ECHO_PROPERTIES, **properties}, {})
+
+    assert "ノード「answer」" in str(exc_info.value)
 
 
 def test_build_adapter_job_attachment_cannot_overwrite_fixed_files(
@@ -661,19 +678,15 @@ BEDROCK_ANSWER = "Bedrock からの回答です"
 
 async def test_run_bedrock_calls_messages_endpoint() -> None:
     """Bedrock の Messages API をキー付きで呼び、回答が出力に入ること"""
-    config = parse_workflow_config(
+    plan = _compile(
         {
-            "default": {
-                "properties": {
-                    "VENDOR": "Bedrock",
-                    "URL": BEDROCK_URL,
-                    "API_KEY": BEDROCK_API_KEY,
-                    "MODEL_NAME": BEDROCK_MODEL,
-                }
-            }
-        }
+            "VENDOR": "Bedrock",
+            "URL": BEDROCK_URL,
+            "API_KEY": "${BEDROCK_TEST_KEY}",
+            "MODEL_NAME": BEDROCK_MODEL,
+        },
+        {"BEDROCK_TEST_KEY": BEDROCK_API_KEY},
     )
-    workflow = GenerativeAiWorkflow(config.default)
     message = {
         "id": "msg_1",
         "type": "message",
@@ -685,7 +698,7 @@ async def test_run_bedrock_calls_messages_endpoint() -> None:
             return_value=httpx.Response(200, json=message)
         )
 
-        output = await workflow.run(_request({SLOT_QUESTION: _slot(QUESTION)}))
+        output = await _generate(plan, _request({SLOT_QUESTION: _slot(QUESTION)}))
 
     [call] = route.calls
     assert "x-api-key" not in call.request.headers
