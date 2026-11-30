@@ -135,7 +135,7 @@ npm run env:down                                          # 破棄（データ�
 | `migrate` | backend のイメージで `alembic upgrade head` | なし |
 | `seed` | `server/seed.sql` を投入 | なし |
 | `backend` | `server/Dockerfile`（本番用）で作ったイメージ | `127.0.0.1:58000` |
-| `frontend` | 今の `client/` を Vite の開発サーバーで動かす | `127.0.0.1:55173` |
+| `frontend` | 今の `client/` を Vite の開発サーバーで動かす（`client/Dockerfile.dev`。ルートの開発環境と同じ） | `127.0.0.1:55173` |
 
 - frontend を開発サーバーで動かすのは、React の開発時の警告もコンソールのエラーとして拾うためです
 - compose のプロジェクト名は `naw-e2e-explorer` です。ルートの `docker-compose.yml`（`secuaigent-postgres` など）とは名前・ポート・データが別で、**既存のローカル環境には触れません**
@@ -358,4 +358,4 @@ npm test
 | `src/scheduler.ts` | 並列実行とまとめ |
 | `src/report.ts` | 指紋・まとめ・JSON / Markdown / HTML の出力 |
 | `src/environment.ts` / `src/tenant-sql.ts` | 専用環境の操作 / 担当範囲ごとのテナントを作る SQL |
-| `docker/` | 専用環境の compose と frontend の Dockerfile |
+| `docker/` | 専用環境の compose（frontend のイメージは `client/Dockerfile.dev` で作る） |

@@ -81,10 +81,13 @@ services:
       redis:
         condition: service_healthy
 
+  # 今の client/ のソースを、ルートの開発環境と同じ client/Dockerfile.dev（Vite の開発サーバー）で動かす。
+  # 本番ビルドではなく開発サーバーにするのは、React の開発時の警告（key の重複など）も
+  # コンソールのエラーとして判定役が拾えるようにするため。
   frontend:
     build:
       context: ../../client
-      dockerfile: ../e2e-explorer/docker/frontend.Dockerfile
+      dockerfile: Dockerfile.dev
     environment:
       # ブラウザ（ホスト）から見た backend の URL
       VITE_API_URL: http://localhost:${E2E_BACKEND_PORT:-58000}
