@@ -1,14 +1,13 @@
 import type { Edge } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 
-import type { GraphData, LegacyGraphData, NodeType, VendorSpec } from '../api/types';
+import type { GraphData, NodeType, VendorSpec } from '../api/types';
 import {
   RAG_CHECK_NG_TEXT,
   addConnected,
   addNode,
   applyVendor,
   canAddNode,
-  convertLegacy,
   envReferenceName,
   findVendor,
   insertOnEdge,
@@ -30,7 +29,6 @@ import {
   upstreamRetrievalNodes,
   vendorOwnedNames,
   type FlowNode,
-  hasPlainAnswerNode,
 } from './model';
 
 const edge = (source: string, target: string, sourceHandle?: string): Edge => ({
@@ -167,51 +165,6 @@ describe('newGraph（ひな形）', () => {
       { source: 'check', target: 'end-ok', sourceHandle: 'true' },
       { source: 'check', target: 'end-ng', sourceHandle: 'false' },
     ]);
-  });
-});
-
-describe('convertLegacy', () => {
-  it('版 1 の鎖を、版 3 に変換する（会話履歴は渡す。検索があるので添付は渡さない）', () => {
-    const legacy: LegacyGraphData = {
-      version: 1,
-      id: 'wf-1',
-      name: '社内QA',
-      serviceIds: ['svc'],
-      nodes: [
-        { id: 'start', type: 'start', position: { x: 0, y: 0 } },
-        { id: 'ret', type: 'retrieval', position: { x: 1, y: 0 }, properties: { VDB_URL: 'u' } },
-        {
-          id: 'gen',
-          type: 'generative-ai',
-          position: { x: 2, y: 0 },
-          properties: { VENDOR: 'Echo' },
-        },
-        { id: 'end', type: 'end', position: { x: 3, y: 0 } },
-      ],
-      edges: [
-        { source: 'start', target: 'ret' },
-        { source: 'ret', target: 'gen' },
-        { source: 'gen', target: 'end' },
-      ],
-    };
-
-    const graph = convertLegacy(legacy);
-
-    expect(graph.version).toBe(3);
-    expect(graph.nodes.map((n) => n.type)).toEqual(['start', 'retrieval', 'llm', 'end']);
-    expect(graph.nodes[1].config).toEqual({ properties: { VDB_URL: 'u' } });
-    expect(graph.nodes[2].config).toEqual({
-      instruction: '',
-      properties: { VENDOR: 'Echo' },
-      includeQuestion: false,
-      includeHistory: true,
-      includeAttachment: false,
-    });
-    expect(hasPlainAnswerNode(legacy)).toBe(false);
-    legacy.nodes[2].outputType = 2;
-    expect(hasPlainAnswerNode(legacy)).toBe(true);
-    expect(graph.nodes[3].config).toEqual({});
-    expect(graph.edges).toHaveLength(3);
   });
 });
 

@@ -4,10 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as api from '../api/client';
 import { ApiError } from '../api/client';
 import {
-  GRAPH_VERSION,
-  LEGACY_VERSION,
   type GraphData,
-  type LegacyGraphData,
   type NodeConfig,
   type NodeType,
   type Position,
@@ -22,9 +19,7 @@ import {
   addConnected,
   addNode,
   canAddNode,
-  convertLegacy,
   fromFlow,
-  hasPlainAnswerNode,
   insertOnEdge,
   isDirty,
   newGraph,
@@ -51,12 +46,6 @@ export type Rejection = { ok: false; reason: string };
 const SAVED_TEXT = '保存しました';
 const VALID_TEXT = '検証しました。問題ありません';
 const REPLACED_TEXT = '前の線を、新しい線に置き換えました';
-const LEGACY_TEXT =
-  'このワークフローは、版 1（鎖）の形式です。版 3（線を引けば値が流れる形）に変換して開きました。保存すると、版 3 になります';
-const LEGACY_PLAIN_ANSWER_TEXT =
-  '。注意: 回答の本文だけ（出力モード 2）を返していましたが、版 3 で保存すると、回答の JSON（answer など）を返すようになります';
-const UNSUPPORTED_VERSION_TEXT = (version: unknown) =>
-  `対応していない形式（version: ${String(version)}）のワークフローです。この画面では開けないため、新しく作り直してください`;
 const RUN_FAILED_TEXT = '試し実行に失敗しました';
 
 function errorText(error: unknown): string {
@@ -78,8 +67,6 @@ export function useEditor() {
   const [catalog, setCatalog] = useState<PropertyCatalog | null>(null);
   const [saved, setSaved] = useState<GraphData | null>(null);
   const [isNew, setIsNew] = useState(false);
-  // 版 1 から変換して開いた（保存するまで、未保存として扱う）
-  const [converted, setConverted] = useState(false);
   const [name, setName] = useState('');
   const [serviceIds, setServiceIds] = useState<string[]>([]);
   const [nodes, setNodes] = useState<FlowNode[]>([]);
@@ -135,7 +122,7 @@ export function useEditor() {
     [saved, name, serviceIds, nodes, edges],
   );
   const dirty =
-    saved !== null && current !== null && (isNew || converted || isDirty(saved, current));
+    saved !== null && current !== null && (isNew || isDirty(saved, current));
   const selectedNode = nodes.find((node) => node.selected) ?? null;
 
   const refreshList = useCallback(async () => {
@@ -158,11 +145,10 @@ export function useEditor() {
   }, []);
 
   const apply = useCallback(
-    (graph: GraphData, fresh: boolean, convertedFromLegacy = false, keepSelectedId?: string) => {
+    (graph: GraphData, fresh: boolean, keepSelectedId?: string) => {
       const flow = toFlow(graph);
       setSaved(normalize(graph));
       setIsNew(fresh);
-      setConverted(convertedFromLegacy);
       setName(graph.name);
       setServiceIds(graph.serviceIds);
       setNodes(flow.nodes.map((n) => ({ ...n, selected: n.id === keepSelectedId })));
@@ -175,7 +161,6 @@ export function useEditor() {
   const close = useCallback(() => {
     setSaved(null);
     setIsNew(false);
-    setConverted(false);
     setNodes([]);
     setEdges([]);
     setErrorNodeIds(new Set());
@@ -185,27 +170,14 @@ export function useEditor() {
   const open = useCallback(
     async (id: string) => {
       try {
-        const loaded: GraphData | LegacyGraphData = await api.getWorkflow(id);
+        const loaded = await api.getWorkflow(id);
         resetRun();
-        if (loaded.version === GRAPH_VERSION) {
-          apply(loaded as GraphData, false);
-        } else if (loaded.version === LEGACY_VERSION) {
-          const legacy = loaded as LegacyGraphData;
-          apply(convertLegacy(legacy), false, true);
-          notify(
-            'info',
-            LEGACY_TEXT + (hasPlainAnswerNode(legacy) ? LEGACY_PLAIN_ANSWER_TEXT : ''),
-          );
-        } else {
-          // 前に開いていたワークフローを、画面に残さない（別のものと取り違えて、編集・削除しないため）
-          close();
-          notify('error', UNSUPPORTED_VERSION_TEXT(loaded.version));
-        }
+        apply(loaded, false);
       } catch (error) {
         fail(error);
       }
     },
-    [apply, close, fail, notify, resetRun],
+    [apply, fail, resetRun],
   );
 
   const createNew = useCallback(
@@ -253,7 +225,7 @@ export function useEditor() {
       const result = isNew
         ? await api.createWorkflow(current)
         : await api.updateWorkflow(saved.id, current);
-      apply(result, false, false, selectedNode?.id);
+      apply(result, false, selectedNode?.id);
       await refreshList();
       notify('success', SAVED_TEXT);
       return true;

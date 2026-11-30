@@ -71,20 +71,6 @@ describe('WorkflowItems', () => {
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(onDelete).toHaveBeenCalledWith('a');
   });
-
-  it('開けない形式の項目は灰色で理由を出し、削除だけできる', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-    const { onSelect, onDelete } = setupList([
-      { id: 'old', name: '古い', serviceIds: ['old'], unsupported: '版 2 の形式です' },
-    ]);
-
-    expect(screen.getByText('開けません: 版 2 の形式です')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^古い\s*old/ })).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: '古いを削除' }));
-
-    expect(onDelete).toHaveBeenCalledWith('old');
-    expect(onSelect).not.toHaveBeenCalled();
-  });
 });
 
 describe('NewWorkflowForm', () => {

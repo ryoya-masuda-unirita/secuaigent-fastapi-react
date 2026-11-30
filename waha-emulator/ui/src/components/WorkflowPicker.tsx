@@ -41,25 +41,15 @@ export function WorkflowItems({ workflows, openId, onSelect, onDelete }: ListPro
             workflow.id === openId ? 'bg-primary-soft' : 'hover:bg-subtle'
           }`}
         >
-          {workflow.unsupported ? (
-            <div className="min-w-0 flex-1 px-3 py-2 opacity-60" aria-disabled="true">
-              <div className="truncate text-sm font-medium text-fg">{workflow.name}</div>
-              <div className="truncate text-xs text-muted">{workflow.serviceIds.join(', ')}</div>
-              <div className="text-xs text-amber-600 dark:text-amber-400">
-                開けません: {workflow.unsupported}
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onSelect(workflow.id)}
-              aria-current={workflow.id === openId ? 'true' : undefined}
-              className="min-w-0 flex-1 px-3 py-2 text-left"
-            >
-              <div className="truncate text-sm font-medium text-fg">{workflow.name}</div>
-              <div className="truncate text-xs text-muted">{workflow.serviceIds.join(', ')}</div>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => onSelect(workflow.id)}
+            aria-current={workflow.id === openId ? 'true' : undefined}
+            className="min-w-0 flex-1 px-3 py-2 text-left"
+          >
+            <div className="truncate text-sm font-medium text-fg">{workflow.name}</div>
+            <div className="truncate text-xs text-muted">{workflow.serviceIds.join(', ')}</div>
+          </button>
           <button
             type="button"
             onClick={() => remove(workflow)}

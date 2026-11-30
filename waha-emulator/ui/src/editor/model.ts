@@ -6,7 +6,6 @@ import {
   type GraphEdgeData,
   type GraphNodeData,
   type Handle,
-  type LegacyGraphData,
   type NodeConfig,
   type NodeType,
   type Operator,
@@ -280,48 +279,6 @@ export function normalize(graph: GraphData): GraphData {
   return fromFlow(graph, nodes, edges);
 }
 
-/** 版 1（鎖に固定）を、版 3 に変換する。保存すると、版 3 になる。 */
-export function convertLegacy(legacy: LegacyGraphData): GraphData {
-  // RAG（検索あり）では、アダプターが添付ファイルを受け取らないため、渡す設定にしない
-  const hasRetrieval = legacy.nodes.some((n) => n.type === 'retrieval');
-  const nodes: GraphNodeData[] = legacy.nodes.map((node) => {
-    const common = { id: node.id, name: node.name, position: node.position };
-    switch (node.type) {
-      case 'generative-ai':
-        return {
-          ...common,
-          type: 'llm',
-          config: {
-            instruction: '',
-            properties: { ...(node.properties ?? {}) },
-            includeQuestion: false,
-            // 版 1 は、会話履歴・添付ファイル（通常チャットのとき）を、いつも渡していた
-            includeHistory: true,
-            includeAttachment: !hasRetrieval,
-          },
-        };
-      case 'retrieval':
-        return {
-          ...common,
-          type: 'retrieval',
-          config: { properties: { ...(node.properties ?? {}) } },
-        };
-      case 'end':
-        return { ...common, type: 'end', config: {} };
-      default:
-        return { ...common, type: 'start', config: {} };
-    }
-  });
-  return {
-    version: GRAPH_VERSION,
-    id: legacy.id,
-    name: legacy.name,
-    serviceIds: [...legacy.serviceIds],
-    nodes,
-    edges: legacy.edges.map((e) => ({ source: e.source, target: e.target })),
-  };
-}
-
 /** 新規作成で選べるひな形。 */
 export type TemplateId = 'chat' | 'polish' | 'rag' | 'rag-check';
 export const WORKFLOW_TEMPLATES: readonly { id: TemplateId; label: string; description: string }[] =
@@ -521,11 +478,6 @@ export function textOrigin(nodes: FlowNode[], edges: Edge[], nodeId: string): Fl
     origin = pick(origin.id);
   }
   return null;
-}
-
-/** 版 1 に、回答の本文だけを返す生成AI（出力モード 2）があるか。版 3 は回答の JSON を返す。 */
-export function hasPlainAnswerNode(legacy: LegacyGraphData): boolean {
-  return legacy.nodes.some((n) => n.type === 'generative-ai' && n.outputType === 2);
 }
 
 /** 「入力にする文章」に選べるノード（そのノードより前にある、開始と生成AI）。 */
