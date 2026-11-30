@@ -38,6 +38,8 @@ class LocalFileStorage:
     `{root}/{tenant_id}/{file_id}_{filename}`に保存し、`storage_url`には`file://`
     スキームの絶対パスを格納する。S3 の実装（`S3FileStorage`）はあるが、今はユーザー
     インポートだけが使う。S3 へ移すときは`get_file_storage`の返す実装を差し替える。
+    ECS（secuaigent-infra）は永続ボリュームを付けていないため、そこではタスクの
+    ディスクに保存され、タスクを入れ替えると消える。
     """
 
     def __init__(self, root: Path) -> None:
