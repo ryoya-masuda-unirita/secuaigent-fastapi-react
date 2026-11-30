@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FormSortInput, type SortOption } from '@/components/shared/form-sort-input';
-import { Pagination } from '@/components/shared/pagination';
+import { FilterPagination } from '@/components/shared/filter-pagination';
 import { PeriodFilter } from '@/components/shared/period-filter';
 import type {
   PeriodChange,
@@ -167,17 +167,12 @@ export function ChatHistoryFilter({
         />
       </div>
 
-      <div className="flex items-center gap-3 w-full md:ml-auto md:w-auto justify-center md:justify-end">
-        <Pagination
-          totalPages={totalPages}
-          useQueryParams={false}
-          showPageSize={false}
-          showPageNumbers={false}
-          currentPageOverride={pageIndex}
-          countDisplay={countDisplay}
-          onPageChange={onPageIndexChange}
-        />
-      </div>
+      <FilterPagination
+        pageIndex={pageIndex}
+        totalPages={totalPages}
+        countDisplay={countDisplay}
+        onPageIndexChange={onPageIndexChange}
+      />
     </div>
   );
 }
