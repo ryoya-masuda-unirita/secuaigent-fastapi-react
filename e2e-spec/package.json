@@ -9,6 +9,7 @@
   },
   "scripts": {
     "spec:all": "node src/cli.ts run",
+    "spec": "playwright test",
     "env:up": "node src/cli.ts env:up",
     "env:down": "node src/cli.ts env:down",
     "test": "playwright test",

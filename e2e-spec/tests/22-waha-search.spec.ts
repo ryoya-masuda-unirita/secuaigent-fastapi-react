@@ -48,12 +48,13 @@ test.describe.configure({ mode: 'default' });
 
 test.describe('22_Waha!生成AI検索', () => {
   test.beforeAll(async () => {
-    test.setTimeout(420_000);
+    test.setTimeout(1_050_000);
     vdb = await startVectorDb('search', WAHA_PORTS.searchVectorDb);
     const properties = vectorDbProperties(WAHA_PORTS.searchVectorDb);
     env = await startWaha({
       name: 'search',
       port: WAHA_PORTS.searchEmulator,
+      dbPort: vdb.port,
       services: {
         'kb-learn': { adapter: 'embedding', operation: 'learn', defaultSplitLength: 1000, properties },
         // 質問を検索文字列にして検索アダプタ（4 件）を動かし、結果を生成AIアダプタ（RAG）に渡す

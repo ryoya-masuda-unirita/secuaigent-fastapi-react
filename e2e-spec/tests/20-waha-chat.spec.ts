@@ -2,14 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { expect, test } from '../src/fixtures.ts';
-import { ECHO_PROPERTIES, startAzureMock, startWaha, WAHA_PORTS, type AzureMock, type WahaEnv } from '../src/waha-env.ts';
+import { ECHO_PROPERTIES, runFixedRag, startAzureMock, startVectorDb, startWaha, WAHA_PORTS, type AzureMock, type VectorDb, type WahaEnv } from '../src/waha-env.ts';
 
 /**
  * 20_Waha!生成AI連携（6 項目）。項目書: 25DA61_結合テスト項目書_md/20_Waha!生成AI連携.md
  *
  * 項目書は、Waha! のジョブ（Windows のファイルを入出力にする）を人が実行して確かめる項目。ここでは、このリポジトリの
  * Waha! エミュレーター（waha-emulator/）が同じ生成AIアダプタ（generative-ai-adapter/）を動かすので、同じジョブを
- * servicerun API（startsession → upload → execute → result → download）で実行し、出力ファイル（outputfile）を確かめる。
+ * servicerun API で実行し、出力ファイルを確かめる。固定検索結果を使う 20-05/06 はアダプタを直接呼び出す。
  *
  * 移植元・実環境との違い:
  * - 実際の Azure OpenAI・SecuAiGent クラウド（LLM）・Zapier/Slack には接続しない。Azure OpenAI は、同じ API の形（chat completions）で
@@ -33,6 +33,9 @@ interface ChatOutput {
 let env: WahaEnv;
 let azure: AzureMock;
 let ragDir: string;
+let manyContexts: string;
+let restoreContext: string;
+let vdb: VectorDb;
 
 function buildContexts(count: number, content: (index: number) => string): unknown[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -64,21 +67,20 @@ test.describe.configure({ mode: 'default' });
 
 test.describe('20_Waha!生成AI連携', () => {
   test.beforeAll(async () => {
-    test.setTimeout(180_000);
+    test.setTimeout(1_050_000);
     azure = await startAzureMock(AZURE_ANSWER);
+    vdb = await startVectorDb('chat', WAHA_PORTS.chatVectorDb);
     ragDir = mkdtempSync(path.join(tmpdir(), 'spec-rag-'));
     mkdirSync(ragDir, { recursive: true });
-    const manyContexts = writeContextFile('contexts-20.json', buildContexts(RAG_CONTEXT_COUNT, (index) => `コンテキスト ${index} の本文`));
-    const restoreContext = writeContextFile('context-restore.json', buildContexts(1, () => `バックアップの手順です。${RESTORE_TEST_PHRASE}を行います。`));
+    manyContexts = writeContextFile('contexts-20.json', buildContexts(RAG_CONTEXT_COUNT, (index) => `コンテキスト ${index} の本文`));
+    restoreContext = writeContextFile('context-restore.json', buildContexts(1, () => `バックアップの手順です。${RESTORE_TEST_PHRASE}を行います。`));
     env = await startWaha({
       name: 'chat',
       port: WAHA_PORTS.chatEmulator,
-      ragContextDir: ragDir,
+      dbPort: vdb.port,
       env: { AZURE_OPENAI_ENDPOINT: azure.url, AZURE_OPENAI_API_KEY: 'spec-azure-key', AZURE_OPENAI_DEPLOYMENT: AZURE_DEPLOYMENT },
       services: {
         'azure-chat': { outputType: 0, properties: AZURE_PROPERTIES },
-        'rag-20': { outputType: 1, ragContextJson: manyContexts, properties: { ...AZURE_PROPERTIES, RAG_CONTEXT_JSON_ALLOW_ROOT: ragDir } },
-        'rag-restore': { outputType: 1, ragContextJson: restoreContext, properties: { ...AZURE_PROPERTIES, RAG_CONTEXT_JSON_ALLOW_ROOT: ragDir } },
         'echo-chat': { outputType: 0, properties: ECHO_PROPERTIES },
       },
     });
@@ -87,6 +89,7 @@ test.describe('20_Waha!生成AI連携', () => {
   test.afterAll(async () => {
     await env?.stop();
     await azure?.stop();
+    vdb?.stop();
     if (ragDir) rmSync(ragDir, { recursive: true, force: true });
   });
 
@@ -127,7 +130,7 @@ test.describe('20_Waha!生成AI連携', () => {
   test('[20-05] RAG', async () => {
     // 項目書: RAG コンテクスト ジョブ。コンテキストを元に回答が出力される（正常終了）。LLM（モック）は RAG の回答の契約（JSON）で応える
     azure.requests.length = 0;
-    const job = await env.client.run('rag-20', { inputs: { question: 'コンテキストの内容を要約してください' } });
+    const job = await runFixedRag(env, manyContexts, ragDir, 'コンテキストの内容を要約してください');
     expect(job.result).toBe('SUCCESS');
     const output = JSON.parse(job.output) as ChatOutput;
     expect(output.answer).toBe(AZURE_ANSWER);
@@ -142,7 +145,7 @@ test.describe('20_Waha!生成AI連携', () => {
   test('[20-06] RAG', async () => {
     // 項目書: RAG コンテクスト Json ジョブ。コンテキストの内容（整合性確認とリストアテスト）が回答の根拠として使われる
     azure.requests.length = 0;
-    const job = await env.client.run('rag-restore', { inputs: { question: 'バックアップの確認方法は？' } });
+    const job = await runFixedRag(env, restoreContext, ragDir, 'バックアップの確認方法は？');
     expect(job.result).toBe('SUCCESS');
     const output = JSON.parse(job.output) as ChatOutput;
     expect(output.answer).toBe(AZURE_ANSWER);
