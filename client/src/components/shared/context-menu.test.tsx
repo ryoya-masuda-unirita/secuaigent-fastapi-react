@@ -2,7 +2,7 @@ import { describe, test, expect, vi, afterEach } from 'vitest';
 import { act, createRef } from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { queryMatIcon, querySvgIcon } from './icons/test-helpers';
+import { queryMatIcon, querySvgIcon } from '@/test/icon-queries';
 import { ContextMenu, type ContextMenuHandle } from './context-menu';
 
 const DESKTOP_WIDTH = 1024;
