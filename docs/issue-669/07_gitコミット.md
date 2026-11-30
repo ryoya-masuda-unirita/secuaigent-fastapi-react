@@ -5,8 +5,8 @@
 | # | コミット内容 | 対象ファイル |
 |---|---|---|
 | 1 | ドキュメントを作成 | `docs/issue-669/00`〜`07` |
-| 2 | server の integration のデータ作成を factories と conftest に集める | `server/tests/integration/factories.py`・`server/tests/integration/conftest.py`・`server/tests/integration/test_*.py` |
-| 3 | server の unit・integration で共通の部品を helpers に集め、テストファイル同士の import をなくす | `server/tests/helpers.py`・`server/tests/conftest.py`・`server/tests/unit/*` |
+| 2 | server の unit・integration で共通の部品を helpers に集め、unit のテストファイル同士の import をなくす（integration の conftest が helpers を使うため先に入れる） | `server/tests/helpers.py`・`server/tests/conftest.py`・`server/tests/unit/*` |
+| 3 | server の integration のデータ作成を factories と conftest に集める | `server/tests/integration/factories.py`・`server/tests/integration/conftest.py`・`server/tests/integration/test_*.py` |
 | 4 | server-local のテストファイル同士の import をなくす | `secuaigent-server-local/tests/*` |
 | 5 | 動作確認を記録 | `docs/issue-669/06`・`08` |
 
