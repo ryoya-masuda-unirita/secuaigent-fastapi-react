@@ -304,8 +304,9 @@ export async function runFixedRag(env: WahaEnv, context: string, root: string, q
   let errors = '';
   child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString(); });
   child.stderr.on('data', (chunk: Buffer) => { errors += chunk.toString(); });
-  child.stdin.end(JSON.stringify({ context, root, question }));
   return await new Promise<JobResult>((resolve, reject) => {
+    child.stdin.on('error', reject);
+    child.stdin.end(JSON.stringify({ context, root, question }));
     const timer = setTimeout(() => child.kill('SIGTERM'), READY_TIMEOUT_MS);
     child.once('error', (error) => { clearTimeout(timer); reject(error); });
     child.once('close', (code) => {
