@@ -15,14 +15,10 @@ from tests.conftest import (
     start_session,
     upload,
 )
-from tests.studio_support import flow_data, graph_data, rag_check_flow_data
+from tests.studio_support import flow_data, rag_check_flow_data
 from tests.test_retrieval_workflow import FakeSearchClient, _runtime_factory
 from tests.test_studio_engine import SequenceProvider
 from waha_emulator.main import create_app
-from waha_emulator.studio.graph import compile_graph, parse_graph
-from waha_emulator.studio.graph_workflow import GraphWorkflow
-from waha_emulator.workflows.base import WorkflowError, WorkflowRequest
-from waha_emulator.workflows.generative_ai import RETRIEVAL_OUTPUT_MISSING_MESSAGE
 from waha_emulator.workflows.registry import WorkflowRegistry
 
 ADMIN = "/admin/workflows"
@@ -79,13 +75,16 @@ async def test_execute_runs_saved_workflow(tmp_path: Path) -> None:
     provider = ScriptedProvider()
     settings = make_settings(WAHA_STUDIO_DIR=str(tmp_path))
     async with running_emulator(settings, provider=provider) as (_, client):
-        await client.post(ADMIN, json=graph_data("wf-1", service_ids=["assistant-1"]))
+        await client.post(ADMIN, json=flow_data("wf-1", service_ids=["assistant-1"]))
 
         executed, output = await _ask(client, "assistant-1")
 
     assert executed == "SUCCESS"
     assert json.loads(output)["answer"] == provider.answer
-    assert provider.received[0].last_user_text() == QUESTION
+    assert (
+        provider.received[0].last_user_text()
+        == f"次の質問に回答してください\n\n{QUESTION}"
+    )
 
 
 async def test_execute_reflects_update_and_delete_without_restart(
@@ -99,8 +98,8 @@ async def test_execute_reflects_update_and_delete_without_restart(
         _,
         client,
     ):
-        await client.post(ADMIN, json=graph_data("wf-1", service_ids=["old"]))
-        await client.put(f"{ADMIN}/wf-1", json=graph_data("wf-1", service_ids=["new"]))
+        await client.post(ADMIN, json=flow_data("wf-1", service_ids=["old"]))
+        await client.put(f"{ADMIN}/wf-1", json=flow_data("wf-1", service_ids=["new"]))
         _, old_output = await _ask(client, "old")
         _, new_output = await _ask(client, "new")
         await client.delete(f"{ADMIN}/wf-1")
@@ -121,7 +120,7 @@ async def test_saved_workflow_takes_precedence_over_config(tmp_path: Path) -> No
         client,
     ):
         before, _ = await _ask(client, "svc")
-        await client.post(ADMIN, json=graph_data("wf-1", service_ids=["svc"]))
+        await client.post(ADMIN, json=flow_data("wf-1", service_ids=["svc"]))
         saved, saved_output = await _ask(client, "svc")
         await client.delete(f"{ADMIN}/wf-1")
         after, after_output = await _ask(client, "svc")
@@ -137,7 +136,7 @@ async def test_saved_workflows_survive_restart(tmp_path: Path) -> None:
     """再起動しても、保存したワークフローが execute で動くこと"""
     settings = make_settings(WAHA_STUDIO_DIR=str(tmp_path))
     async with running_emulator(settings) as (_, client):
-        await client.post(ADMIN, json=graph_data("wf-1", service_ids=["svc"]))
+        await client.post(ADMIN, json=flow_data("wf-1", service_ids=["svc"]))
 
     provider = ScriptedProvider()
     async with running_emulator(settings, provider=provider) as (_, client):
@@ -189,7 +188,7 @@ async def test_execute_runs_retrieval_then_generative_ai(tmp_path: Path) -> None
     search = FakeSearchClient()
     async with _emulator_with_retrieval(tmp_path, provider, search) as client:
         created = await client.post(
-            ADMIN, json=graph_data("rag", retrieval=True, service_ids=["rag-svc"])
+            ADMIN, json=flow_data("rag", retrieval=True, service_ids=["rag-svc"])
         )
         executed, output = await _ask(client, "rag-svc")
 
@@ -199,22 +198,6 @@ async def test_execute_runs_retrieval_then_generative_ai(tmp_path: Path) -> None
     answer = json.loads(output)
     assert answer["answer"] == provider.answer
     assert answer["references"]
-
-
-async def test_execute_failure_prefixes_generative_ai_node_name(
-    tmp_path: Path,
-) -> None:
-    """生成AI の失敗理由に、ノードの名前が付くこと"""
-    provider = ScriptedProvider(reasoning=[], error=RuntimeError("boom"))
-    settings = make_settings(WAHA_STUDIO_DIR=str(tmp_path))
-    async with running_emulator(settings, provider=provider) as (_, client):
-        await client.post(ADMIN, json=graph_data("wf-1", service_ids=["svc"]))
-
-        executed, _ = await _ask(client, "svc")
-
-    assert executed.startswith(
-        "FAILURE: ノード「生成AI」: 生成AIアダプタの実行に失敗しました"
-    )
 
 
 async def test_execute_failure_prefixes_retrieval_node_name(tmp_path: Path) -> None:
@@ -243,48 +226,13 @@ async def test_execute_failure_prefixes_retrieval_node_name(tmp_path: Path) -> N
 
     async with _emulator_with_retrieval(tmp_path, provider, _Broken()) as client:
         await client.post(
-            ADMIN, json=graph_data("rag", retrieval=True, service_ids=["rag-svc"])
+            ADMIN, json=flow_data("rag", retrieval=True, service_ids=["rag-svc"])
         )
         executed, _ = await _ask(client, "rag-svc")
 
     assert executed.startswith(
         "FAILURE: ノード「検索」: 検索アダプタの実行に失敗しました"
     )
-
-
-async def test_retrieval_output_missing_is_attributed_to_retrieval_node() -> None:
-    """検索アダプターが出力を書かなかった失敗は、検索ノードの名前が付くこと"""
-
-    class _Failing:
-        """検索の出力がないという失敗を投げる。"""
-
-        async def run(self, request: WorkflowRequest) -> str:
-            """必ず失敗する。
-
-            Parameters
-            ----------
-            request : WorkflowRequest
-                使わない。
-
-            Raises
-            ------
-            WorkflowError
-                常に。
-            """
-            raise WorkflowError(RETRIEVAL_OUTPUT_MISSING_MESSAGE)
-
-    graph = parse_graph(graph_data("rag", retrieval=True))
-    workflow = GraphWorkflow(graph, compile_graph(graph, {}))
-    workflow._workflow = _Failing()  # type: ignore[assignment]
-
-    try:
-        await workflow.run(
-            WorkflowRequest(service_id="rag", params={}, inputs={}, stream=None)
-        )
-    except WorkflowError as e:
-        assert str(e) == f"ノード「検索」: {RETRIEVAL_OUTPUT_MISSING_MESSAGE}"
-    else:
-        raise AssertionError("WorkflowError が起きませんでした")
 
 
 async def test_execute_runs_saved_flow_workflow_with_two_llm_calls(

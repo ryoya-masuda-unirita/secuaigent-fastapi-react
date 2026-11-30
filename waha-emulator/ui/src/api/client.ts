@@ -1,7 +1,6 @@
 import type {
   Execution,
   GraphData,
-  LegacyGraphData,
   PropertyCatalog,
   Resolution,
   RunInput,
@@ -75,7 +74,7 @@ export function listWorkflows(): Promise<WorkflowSummary[]> {
   return request(BASE_PATH);
 }
 
-export function getWorkflow(id: string): Promise<GraphData | LegacyGraphData> {
+export function getWorkflow(id: string): Promise<GraphData> {
   return request(`${BASE_PATH}/${encodeURIComponent(id)}`);
 }
 

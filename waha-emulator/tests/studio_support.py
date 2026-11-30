@@ -1,6 +1,5 @@
 """ノードと線で組んだワークフローのテストで使う定義の作成。"""
 
-import itertools
 from typing import Any
 
 from waha_emulator.workflow_config import ECHO_PROPERTIES
@@ -17,74 +16,14 @@ RETRIEVAL_PROPERTIES = {
 }
 
 
-def graph_data(
-    graph_id: str = "wf-1",
-    *,
-    service_ids: list[str] | None = None,
-    retrieval: bool = False,
-    properties: dict[str, str] | None = None,
-) -> dict[str, Any]:
-    """鎖（開始 →（検索 →）生成AI → 終了）の定義を作る。
-
-    Parameters
-    ----------
-    graph_id : str
-        ワークフローの ID。
-    service_ids : list[str] | None
-        サービス ID。None なら ID と同じ名前 1 つ。
-    retrieval : bool
-        True なら検索ノードを入れる。
-    properties : dict[str, str] | None
-        生成AI ノードのプロパティ。None なら echo。
-
-    Returns
-    -------
-    dict[str, Any]
-        保存の形（JSON の値）の定義。
-    """
-    nodes: list[dict[str, Any]] = [
-        {"id": "start", "type": "start", "position": {"x": 0, "y": 0}}
-    ]
-    order = ["start"]
-    if retrieval:
-        nodes.append(
-            {
-                "id": "ret",
-                "type": "retrieval",
-                "name": "検索",
-                "position": {"x": 200, "y": 0},
-                "properties": dict(RETRIEVAL_PROPERTIES),
-            }
-        )
-        order.append("ret")
-    nodes.append(
-        {
-            "id": "gen",
-            "type": "generative-ai",
-            "name": "生成AI",
-            "position": {"x": 400, "y": 0},
-            "properties": dict(properties or ECHO_PROPERTIES),
-        }
-    )
-    nodes.append({"id": "end", "type": "end", "position": {"x": 600, "y": 0}})
-    order += ["gen", "end"]
-    return {
-        "version": 1,
-        "id": graph_id,
-        "name": f"ワークフロー {graph_id}",
-        "serviceIds": service_ids or [graph_id],
-        "nodes": nodes,
-        "edges": [{"source": a, "target": b} for a, b in itertools.pairwise(order)],
-    }
-
-
 def flow_data(
     flow_id: str = "polish",
     *,
     service_ids: list[str] | None = None,
     properties: dict[str, str] | None = None,
+    retrieval: bool = False,
 ) -> dict[str, Any]:
-    """版 3 の、推敲のワークフロー（開始 → 下書き → 推敲 → 終了）の定義を作る。
+    """版 3 の、推敲のワークフロー（開始 →（検索 →）下書き → 推敲 → 終了）の定義を作る。
 
     Parameters
     ----------
@@ -94,6 +33,8 @@ def flow_data(
         サービス ID。None なら ID と同じ名前 1 つ。
     properties : dict[str, str] | None
         生成AI ノードの接続のプロパティ。None なら echo。
+    retrieval : bool
+        True なら、開始と下書きの間に検索ノード（ID は `ret`）を入れる。
 
     Returns
     -------
@@ -101,7 +42,7 @@ def flow_data(
         保存の形（JSON の値）の定義。
     """
     connection = dict(properties or ECHO_PROPERTIES)
-    return {
+    data: dict[str, Any] = {
         "version": 3,
         "id": flow_id,
         "name": f"推敲 {flow_id}",
@@ -141,6 +82,20 @@ def flow_data(
             {"source": "polish", "target": "end"},
         ],
     }
+    if retrieval:
+        data["nodes"].insert(
+            1,
+            {
+                "id": "ret",
+                "type": "retrieval",
+                "name": "検索",
+                "position": {"x": 140, "y": 0},
+                "config": {"properties": dict(RETRIEVAL_PROPERTIES)},
+            },
+        )
+        data["edges"][0] = {"source": "start", "target": "ret"}
+        data["edges"].insert(1, {"source": "ret", "target": "draft"})
+    return data
 
 
 def rag_check_flow_data(

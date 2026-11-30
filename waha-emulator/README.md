@@ -237,36 +237,14 @@ curl -s 'http://127.0.0.1:18091/admin/service-ids/resolve?serviceId=my-chat'
 | `DELETE /admin/workflows/{id}` | 削除（204） |
 | `GET /admin/property-catalog` | ノードに書けるプロパティ名の候補（生成AI・検索。秘密の名前に印）、VENDOR ごとの欄（`vendors`）、接続に使う環境変数の名前と値があるか（`envVars`。値は返さない）。画面の選択肢に使う |
 
-版 1（`version: 1`）の例。
+#### 保存形式（版 3。線を引けば値が流れる。Issue #629）
 
-```json
-{
-  "version": 1,
-  "id": "assistant-1",
-  "name": "社内QA",
-  "serviceIds": ["assistant-1"],
-  "nodes": [
-    {"id": "start", "type": "start", "position": {"x": 0, "y": 0}},
-    {"id": "gen", "type": "generative-ai", "name": "生成AI", "position": {"x": 300, "y": 0},
-     "properties": {"VENDOR": "Echo", "URL": "http://echo.invalid", "API_KEY": "echo", "MODEL_NAME": "echo"}},
-    {"id": "end", "type": "end", "position": {"x": 600, "y": 0}}
-  ],
-  "edges": [{"source": "start", "target": "gen"}, {"source": "gen", "target": "end"}]
-}
-```
+定義は `version: 3` で書く。ノードを自由につなぎ、**線でつながった前のノードの出力が、そのまま次のノードに渡る**。利用者は `{{…}}` を書かない。画面（`ui/`）が保存するのもこの形式。
 
-- ノードの種類: `start`・`retrieval`（検索アダプタ）・`generative-ai`（生成AIアダプタ）・`end`。`properties` の書き方は、設定ファイルの `properties`・`retrieval.properties` と同じ（`${環境変数}` も使える）
-- つなぎ方は、`start →（retrieval →）generative-ai → end` の 1 本の鎖だけ。検索ノードがあると RAG（出力モード 1）、なければ通常チャット（0。生成AI ノードの `outputType` に 2 を書くと、回答の本文だけ）
+- 版 3 以外（版 1 の鎖・版 2 の `{{ノードID.text}}` で値を渡す形式）は、#654 で読み込み・変換をやめた。作成・更新・検証は 400（`未対応の version です…作り直してください`）。保存先に残っていても起動は止めず、警告ログを出して読み飛ばす（一覧には出ない）。`DELETE /admin/workflows/{id}` で保存先から消してから（読み込めなかった定義も消せる）、画面で版 3 として作り直す
 - 学習・削除・同期は、まだ設定ファイルの定義で動く
 - 失敗理由には、失敗したノードの名前が付く（例: `FAILURE: ノード「検索」: 検索アダプタの実行に失敗しました: …`）
-
-#### 版 3（線を引けば値が流れる。Issue #629）
-
-`version` を `3` にすると、ノードを自由につなぎ、**線でつながった前のノードの出力が、そのまま次のノードに渡る**ワークフローを組める。利用者は `{{…}}` を書かない。画面（`ui/`）が保存するのはこの形式。
-
-- 版 1 は、これまでどおり動く（同じ保存先に共存する）。画面で開くと版 3 に変換して開き、保存すると版 3 になる
-- **版 2（`{{ノードID.text}}` で値を渡す形式。#530）は #629 で読み込みをやめた**。保存先に残っていても起動は止めず、警告ログを出して読み飛ばし、一覧（`GET /admin/workflows`）に `unsupported`（理由）付きで出す。開けない（404）が、削除（`DELETE`）はできる。画面で版 3 として作り直す
-- 試し実行（`POST /admin/workflows/{id}/run`、本文 `{"question": "..."}`。質問は 4000 文字・実行は 120 秒まで）は、本文に `attachment`（`{"filename", "contentType", "data": base64}`。20 MB まで）と `history`（`[{"role": "USER" か "ASSISTANT", "content": 文章}]`。50 件・1 件 4000 文字まで）も足せる（#640）。server-local から呼ばれたときと同じく、添付は `attachmentfile`、会話履歴は `histories.json` として渡る。試し実行は `{"output": …, "error": …, "steps": […]}` を返す。`steps` はノードごとの `inputs`（受け取ったもの）・`outputs`（渡したもの）。ノードが失敗しても 200 で、`error` と、失敗したノードまでの `steps` を返す（版 1 は `steps` が空）
+- 試し実行（`POST /admin/workflows/{id}/run`、本文 `{"question": "..."}`。質問は 4000 文字・実行は 120 秒まで）は、本文に `attachment`（`{"filename", "contentType", "data": base64}`。20 MB まで）と `history`（`[{"role": "USER" か "ASSISTANT", "content": 文章}]`。50 件・1 件 4000 文字まで）も足せる（#640）。server-local から呼ばれたときと同じく、添付は `attachmentfile`、会話履歴は `histories.json` として渡る。試し実行は `{"output": …, "error": …, "steps": […]}` を返す。`steps` はノードごとの `inputs`（受け取ったもの）・`outputs`（渡したもの）。ノードが失敗しても 200 で、`error` と、失敗したノードまでの `steps` を返す
 
 | ノード | `config` | 受け取るもの（入力） | 渡すもの（出力） |
 |---|---|---|---|
@@ -284,8 +262,8 @@ curl -s 'http://127.0.0.1:18091/admin/service-ids/resolve?serviceId=my-chat'
   - 検索・条件分岐・終了には渡らない（移植元の検索アダプタに、添付を受け取る列がない）
 - **資料**: 線の上流に検索ノードがあれば、生成AI はその資料を引用資料にして RAG（出力モード 1）で答える。回答の `references` に引用元が入る。資料は線に沿って引き継がれる（根拠チェックの判定にも渡る）
 - **`source`**: 線でつながった直前ではなく、それより前のノードの出力を入力にしたいときだけ書く。上流の `start`（質問）か `llm`（答え）の ID だけ書ける（後ろのノード・別の枝のノードは 400）
-- **終了の回答**: 受け取った文章が生成AI の答えなら、その回答の JSON（引用元つき）をそのまま返す。それ以外（開始の質問、決まった文）は `{"answer": 文章, "filepaths": [], "references": [], "imageExplanations": []}` にする。server-local に返る形は版 1 と同じ
-- 生成AI は出力モード 0（回答の JSON）で動かし、答えの本文を取り出して次に渡す（版 2 の `outputType` はない）
+- **終了の回答**: 受け取った文章が生成AI の答えなら、その回答の JSON（引用元つき）をそのまま返す。それ以外（開始の質問、決まった文）は `{"answer": 文章, "filepaths": [], "references": [], "imageExplanations": []}` にする。server-local に返る形は、設定ファイルの定義で動かしたときと同じ
+- 生成AI は出力モード 0（回答の JSON）で動かし、答えの本文を取り出して次に渡す（`outputType` は書かない）
 - 条件分岐の `value` は大文字小文字を区別せず、`contains`・`equals` は前後の空白を無視する
 - 線は、条件分岐から出る 2 本に `sourceHandle`（`true`・`false`）を付ける。**合流（複数の線が入る）・並列・ループは作れない**。ノードは 50 個まで
 
@@ -341,7 +319,6 @@ curl -X POST http://127.0.0.1:8091/admin/workflows -H 'content-type: application
   - 終了の入力: 回答にするもの（前のノードの出力／上流の開始・生成AI／決まった文）
 - 試し実行: 右上の「試し実行」で下からパネルが出る。質問に加えて、添付ファイル（1 件・20 MB まで）と会話履歴（ユーザー／アシスタントの発言）も入れられる。受け取る生成AI ノード（「添付ファイルを渡す」「会話履歴を渡す」）がなければ注意が出る。回答に画像説明があれば、回答の下に出る。質問を送ると、回答と、ノードごとの「受け取ったもの → 渡したもの」が動いた順に出る。記録のノード名を押すと、キャンバスでそのノードを選ぶ。未保存の変更があれば「保存して試し実行」になる。実行中・成功・失敗はノードの枠とバッジにも出る
 - 通知は右下のトースト。エラーの理由に「ノード「…」」があれば、そのノードを赤く光らせ、「場所を表示」でそこへ移る
-- 版 2 のワークフローは一覧に「開けません」と理由付きで出る（削除だけできる）
 - 未保存の変更があると、移動・閉じる前に確認を出す
 - 画面の検査コマンド: `npm run lint`・`npm run type-check`・`npm test`・`npm run build`
 - 学習・削除・同期のノードは、まだない

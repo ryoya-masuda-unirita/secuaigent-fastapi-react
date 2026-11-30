@@ -1,4 +1,4 @@
-"""版 1・版 3 の保存形式で共通の、検証の部品。"""
+"""保存形式の検証の部品。"""
 
 import re
 from typing import Any

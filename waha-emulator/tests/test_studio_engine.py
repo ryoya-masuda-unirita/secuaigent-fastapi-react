@@ -20,6 +20,7 @@ from waha_emulator.studio.engine import FlowWorkflow, _evaluate, compose_prompt
 from waha_emulator.studio.flow import compile_flow, parse_flow
 from waha_emulator.workflow_config import ECHO_PROPERTIES
 from waha_emulator.workflows.base import WorkflowError, WorkflowRequest
+from waha_emulator.workflows.generative_ai import RETRIEVAL_OUTPUT_MISSING_MESSAGE
 
 ECHO = dict(ECHO_PROPERTIES)
 QUESTION = "出張旅費の精算期限は？"
@@ -565,6 +566,38 @@ def test_evaluate_rejects_unknown_operator() -> None:
     """未対応の演算子は、失敗にすること（検証済みの定義では起きない）"""
     with pytest.raises(WorkflowError, match="未対応の演算子"):
         _evaluate("starts", "a", "b")
+
+
+async def test_run_retrieval_without_output_names_retrieval_node(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """検索アダプターが出力を書かなかったとき、検索ノードの名前つきの失敗になり、生成AI を呼ばないこと"""
+
+    def write_nothing(self: object, job: Any) -> None:
+        """何も書かない（出力を書かない検索アダプターの代わり）。
+
+        Parameters
+        ----------
+        self : object
+            使わない。
+        job : Any
+            使わない。
+        """
+
+    monkeypatch.setattr(
+        "waha_emulator.workflows.generative_ai.GenerativeAiWorkflow._run_retrieval",
+        write_nothing,
+    )
+    provider = SequenceProvider(answers=["a", "b"])
+
+    with pytest.raises(
+        WorkflowError, match=f"^ノード「検索」: {RETRIEVAL_OUTPUT_MISSING_MESSAGE}$"
+    ):
+        await _workflow(rag_check_flow_data(), provider, FakeSearchClient()).run(
+            _request()
+        )
+
+    assert provider.received == []
 
 
 async def test_run_retrieval_with_unreadable_output_names_retrieval_node(

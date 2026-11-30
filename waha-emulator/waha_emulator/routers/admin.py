@@ -35,7 +35,7 @@ catalog_router = APIRouter(prefix="/admin")
 service_router = APIRouter(prefix="/admin")
 SERVICE_ID_REQUIRED_MESSAGE = "サービス ID を入れてください"
 
-# 定義の形の検証は parse_graph に任せるため、本文は何でも受け取る
+# 定義の形の検証は parse_flow に任せるため、本文は何でも受け取る
 DefinitionBody = Annotated[Any, Body()]
 
 

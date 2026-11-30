@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -16,8 +16,7 @@ from waha_emulator.sessions import SessionStore
 from waha_emulator.studio.db_store import DbGraphStore
 from waha_emulator.studio.engine import FlowWorkflow
 from waha_emulator.studio.flow import FlowDefinition
-from waha_emulator.studio.graph_workflow import GraphWorkflow
-from waha_emulator.studio.service import Definition, Plan, StudioService
+from waha_emulator.studio.service import Plan, StudioService
 from waha_emulator.studio.store import GraphStore, WorkflowStore
 from waha_emulator.workflow_config import (
     ADAPTER_EMBEDDING,
@@ -353,35 +352,22 @@ def _build_studio(
         DB につながらない・表を作れないとき（保存できないまま起動させない）。
     """
 
-    def workflow_factory(definition: Definition, plan: Plan) -> Workflow:
-        """定義から、ノードと線で組んだワークフロー（版 1 は鎖、版 3 は線に沿って値が流れる形）を作る。
+    def workflow_factory(definition: FlowDefinition, plan: Plan) -> Workflow:
+        """定義から、ノードと線で組んだワークフロー（線に沿って値が流れる形）を作る。
 
         Parameters
         ----------
-        definition : Definition
-            ワークフローの定義（版 1 か版 3）。
+        definition : FlowDefinition
+            ワークフローの定義。
         plan : Plan
-            アダプターを動かす定義（版 1 は 1 つ、版 3 は生成AI・検索ノードごと）。
+            アダプターを動かす定義（生成AI・検索ノードごと）。
 
         Returns
         -------
         Workflow
             ワークフロー。
-
-        Raises
-        ------
-        TypeError
-            定義と、アダプターを動かす定義の版が合わないとき。
         """
-        if isinstance(definition, FlowDefinition):
-            if not isinstance(plan, Mapping):
-                raise TypeError("版 3 の定義には、ノードごとの定義が要ります")
-            return FlowWorkflow(
-                definition, plan, chat_runtime_factory, retrieval_runtime_factory
-            )
-        if not isinstance(plan, WorkflowDefinition):
-            raise TypeError("版 1 の定義には、1 つの定義が要ります")
-        return GraphWorkflow(
+        return FlowWorkflow(
             definition, plan, chat_runtime_factory, retrieval_runtime_factory
         )
 

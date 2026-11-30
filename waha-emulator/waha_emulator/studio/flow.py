@@ -3,7 +3,7 @@
 ノードは `start`・`llm`・`retrieval`・`branch`・`end`。利用者は `{{…}}` を書かない。
 各ノードは、線でつながった直前のノードの出力（文章。検索のあとは資料も）を入力にする。
 直前より前の出力を使いたいときだけ、`config.source` に上流の開始・生成AI ノードの ID を書く。
-条件分岐は、「はい」「いいえ」の 2 つの出口を持つ。版 1（鎖に固定。`graph.py`）と共存する。
+条件分岐は、「はい」「いいえ」の 2 つの出口を持つ。
 """
 
 import re
@@ -28,8 +28,6 @@ from waha_emulator.workflow_config import (
 )
 
 FLOW_VERSION = 3
-# 版 2（利用者が {{…}} を書いて値を渡す形式）。#629 で読み込みをやめた
-RETIRED_FLOW_VERSION = 2
 NODE_START = "start"
 NODE_LLM = "llm"
 NODE_RETRIEVAL = "retrieval"
@@ -62,10 +60,6 @@ CONFIG_KEYS: Mapping[str, frozenset[str]] = {
     NODE_END: frozenset({"source", "fixedText"}),
 }
 DEFAULT_NODE_POSITION = (0.0, 0.0)
-RETIRED_VERSION_MESSAGE = (
-    "版 2（{{…}} で値を渡す形式）は、読み込みをやめました。"
-    "画面で版 3 として作り直してください"
-)
 
 
 @dataclass(frozen=True)
@@ -789,7 +783,10 @@ def parse_flow(data: Any) -> FlowDefinition:
     version = data.get("version")
     # 3.0 や True を、3 として通さない（bool は int の仲間のため、型で確かめる）
     if type(version) is not int or version != FLOW_VERSION:
-        raise GraphError(f"未対応の version です（このデータは {FLOW_VERSION}）")
+        raise GraphError(
+            f"未対応の version です（このデータは {FLOW_VERSION}）。"
+            f"画面で版 {FLOW_VERSION} として作り直してください"
+        )
     flow_id = data.get("id")
     if not isinstance(flow_id, str) or GRAPH_ID_PATTERN.fullmatch(flow_id) is None:
         raise GraphError("id は英小文字・数字・-・_ の 1〜64 文字にしてください")

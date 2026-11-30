@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from tests.studio_support import RETRIEVAL_PROPERTIES, flow_data, graph_data
+from tests.studio_support import RETRIEVAL_PROPERTIES, flow_data
 from tests.test_studio_service import _factory, _Fixed
 from waha_emulator.studio.db_store import ServiceIdConflictError, StoreDataError
 from waha_emulator.studio.service import (
@@ -163,22 +163,23 @@ def _write_file(directory: Path, data: dict[str, Any], name: str | None = None) 
 def test_db_store_rejects_plaintext_secret_on_create_update_validate() -> None:
     """DB 保存では、平文の API_KEY を作成・更新・検証のどれでも 400（GraphError）にし、値は示さないこと"""
     service, store, _ = _db_service()
-    plain = graph_data(
+    plain = flow_data(
         "wf-1", properties={**BEDROCK_PROPERTIES, "API_KEY": PLAINTEXT_KEY}
     )
 
     for call in (service.create, service.validate):
         with pytest.raises(GraphError) as error:
             call(plain)
-        assert "ノード「gen」の API_KEY" in str(error.value)
+        assert "ノード「draft」の API_KEY" in str(error.value)
         assert PLAINTEXT_KEY not in str(error.value)
     assert store.rows == {}
 
-    service.create(graph_data("wf-1", properties=BEDROCK_PROPERTIES))
+    service.create(flow_data("wf-1", properties=BEDROCK_PROPERTIES))
     with pytest.raises(GraphError, match="API_KEY"):
         service.update("wf-1", plain)
     assert (
-        store.rows["wf-1"]["nodes"][1]["properties"]["API_KEY"] == "${BEDROCK_API_KEY}"
+        store.rows["wf-1"]["nodes"][1]["config"]["properties"]["API_KEY"]
+        == "${BEDROCK_API_KEY}"
     )
 
 
@@ -197,31 +198,31 @@ def test_db_store_allows_echo_api_key_but_not_other_secrets() -> None:
     """Echo のノードの API_KEY（ダミー）は許すが、同じノードの VDB_PASSWORD の平文は弾くこと"""
     service, _, _ = _db_service()
 
-    service.create(graph_data("echo-only"))
+    service.create(flow_data("echo-only"))
     with pytest.raises(GraphError, match="ノード「ret」の VDB_PASSWORD"):
-        service.create(graph_data("with-retrieval", retrieval=True))
+        service.create(flow_data("with-retrieval", retrieval=True))
 
 
 def test_db_store_keeps_masked_echo_key_on_update() -> None:
     """取得で伏せた Echo の API_KEY をそのまま送り返しても、更新できること"""
     service, store, _ = _db_service()
-    service.create(graph_data("wf-1"))
+    service.create(flow_data("wf-1"))
     fetched = service.get("wf-1")
-    assert fetched["nodes"][1]["properties"]["API_KEY"] == MASK
+    assert fetched["nodes"][1]["config"]["properties"]["API_KEY"] == MASK
 
     service.update("wf-1", fetched)
 
-    assert store.rows["wf-1"]["nodes"][1]["properties"]["API_KEY"] == "echo"
+    assert store.rows["wf-1"]["nodes"][1]["config"]["properties"]["API_KEY"] == "echo"
 
 
 def test_db_store_conflict_from_unique_constraint_is_409() -> None:
     """DB の一意制約でサービス ID が弾かれたら StudioConflictError（409）になること"""
     store = _MemoryDbStore()
-    store.rows["other"] = graph_data("other", service_ids=["shared"])
+    store.rows["other"] = flow_data("other", service_ids=["shared"])
     service, _, _ = _db_service(store)
 
     with pytest.raises(StudioConflictError):
-        service.create(graph_data("wf-1", service_ids=["shared"]))
+        service.create(flow_data("wf-1", service_ids=["shared"]))
 
 
 def test_file_store_still_accepts_plaintext_secret(tmp_path: Path) -> None:
@@ -230,7 +231,7 @@ def test_file_store_still_accepts_plaintext_secret(tmp_path: Path) -> None:
     service = StudioService(GraphStore(tmp_path), registry, _factory, {})
 
     service.create(
-        graph_data("wf-1", properties={**BEDROCK_PROPERTIES, "API_KEY": PLAINTEXT_KEY})
+        flow_data("wf-1", properties={**BEDROCK_PROPERTIES, "API_KEY": PLAINTEXT_KEY})
     )
 
     assert (tmp_path / "wf-1.json").is_file()
@@ -238,18 +239,18 @@ def test_file_store_still_accepts_plaintext_secret(tmp_path: Path) -> None:
 
 def test_find_plaintext_secrets_lists_node_and_name() -> None:
     """平文の秘密を（ノード、名前）で返し、参照・Echo のキー・秘密でない名前は含めないこと"""
-    data = graph_data("wf-1", retrieval=True)
-    data["nodes"][1]["properties"]["VDB_PASSWORD"] = "${VDB_PASSWORD}"
-    data["nodes"][2]["properties"]["CLIENT_SECRET"] = "plain"
+    data = flow_data("wf-1", retrieval=True)
+    data["nodes"][1]["config"]["properties"]["VDB_PASSWORD"] = "${VDB_PASSWORD}"
+    data["nodes"][2]["config"]["properties"]["CLIENT_SECRET"] = "plain"
 
-    assert find_plaintext_secrets(data) == [("gen", "CLIENT_SECRET")]
+    assert find_plaintext_secrets(data) == [("draft", "CLIENT_SECRET")]
     assert find_plaintext_secrets({"nodes": "broken"}) == []
     assert find_plaintext_secrets(RETRIEVAL_PROPERTIES) == []
 
 
 def test_import_files_adds_missing_workflows(tmp_path: Path) -> None:
     """DB にない id のファイルを取り込み、読み込むとサービス ID で呼べること"""
-    _write_file(tmp_path, graph_data("sample-echo"))
+    _write_file(tmp_path, flow_data("sample-echo"))
     _write_file(tmp_path, flow_data("my-flow", properties=BEDROCK_PROPERTIES))
     service, store, registry = _db_service()
 
@@ -271,19 +272,17 @@ def test_import_files_skips_existing_invalid_and_plaintext(
 ) -> None:
     """DB にある id・不正な定義・平文の秘密・サービス ID の重なり・id の食い違いは読み飛ばし、値をログに出さないこと"""
     store = _MemoryDbStore()
-    store.rows["kept"] = graph_data("kept", service_ids=["taken"])
-    _write_file(tmp_path, graph_data("kept", service_ids=["changed"]))
-    broken = graph_data("broken")
+    store.rows["kept"] = flow_data("kept", service_ids=["taken"])
+    _write_file(tmp_path, flow_data("kept", service_ids=["changed"]))
+    broken = flow_data("broken")
     broken["edges"] = []
     _write_file(tmp_path, broken)
     _write_file(
         tmp_path,
-        graph_data(
-            "plain", properties={**BEDROCK_PROPERTIES, "API_KEY": PLAINTEXT_KEY}
-        ),
+        flow_data("plain", properties={**BEDROCK_PROPERTIES, "API_KEY": PLAINTEXT_KEY}),
     )
-    _write_file(tmp_path, graph_data("dup", service_ids=["taken"]))
-    _write_file(tmp_path, graph_data("inner-id"), name="file-name")
+    _write_file(tmp_path, flow_data("dup", service_ids=["taken"]))
+    _write_file(tmp_path, flow_data("inner-id"), name="file-name")
     service, _, _ = _db_service(store)
 
     with caplog.at_level(logging.INFO):
@@ -300,7 +299,7 @@ def test_import_files_skips_existing_invalid_and_plaintext(
 
 def test_import_files_is_idempotent(tmp_path: Path) -> None:
     """2 回取り込んでも、2 回目は何も足さないこと"""
-    _write_file(tmp_path, graph_data("wf-1"))
+    _write_file(tmp_path, flow_data("wf-1"))
     service, store, _ = _db_service()
 
     assert service.import_files(GraphStore(tmp_path)) == 1
@@ -310,7 +309,7 @@ def test_import_files_is_idempotent(tmp_path: Path) -> None:
 
 def test_import_files_does_not_restore_deleted_workflow(tmp_path: Path) -> None:
     """エディターで消したワークフローは、ファイルが残っていても取り込み直さないこと"""
-    _write_file(tmp_path, graph_data("wf-1"))
+    _write_file(tmp_path, flow_data("wf-1"))
     service, store, _ = _db_service()
     service.import_files(GraphStore(tmp_path))
     service.load()
@@ -355,8 +354,8 @@ def test_import_files_skips_value_the_store_rejects(
                 raise StoreDataError("定義を DB に保存できません: 22P05")
             super().write(graph_id, data, action=action)
 
-    _write_file(tmp_path, graph_data("bad"))
-    _write_file(tmp_path, graph_data("good"))
+    _write_file(tmp_path, flow_data("bad"))
+    _write_file(tmp_path, flow_data("good"))
     service, store, _ = _db_service(_RejectingStore())
 
     assert service.import_files(GraphStore(tmp_path)) == 1
@@ -366,7 +365,7 @@ def test_import_files_skips_value_the_store_rejects(
 
 def test_db_store_allows_empty_secret_value() -> None:
     """空の秘密の値（キーの要らないベンダー）は平文とみなさないこと"""
-    data = graph_data("wf-1", properties={**BEDROCK_PROPERTIES, "API_KEY": ""})
-    data["nodes"][1]["properties"]["TOKEN"] = None
+    data = flow_data("wf-1", properties={**BEDROCK_PROPERTIES, "API_KEY": ""})
+    data["nodes"][1]["config"]["properties"]["TOKEN"] = None
 
     assert find_plaintext_secrets(data) == []

@@ -17,7 +17,7 @@ import pytest
 from psycopg import sql
 
 from tests.conftest import make_settings, running_emulator
-from tests.studio_support import flow_data, graph_data
+from tests.studio_support import flow_data
 from waha_emulator.studio.db_store import (
     DbGraphStore,
     ServiceIdConflictError,
@@ -72,15 +72,15 @@ def _rows(schema: str, query: str) -> list[tuple[Any, ...]]:
 
 
 def test_write_inserts_rows_and_history(schema: str) -> None:
-    """作成すると、ワークフロー（版 1）・サービス ID・履歴（create）が入り、読み直せること"""
+    """作成すると、ワークフロー・サービス ID・履歴（create）が入り、読み直せること"""
     store = DbGraphStore(DATABASE_URL, schema)
 
-    store.write("wf-1", graph_data("wf-1", service_ids=["a", "b"]))
+    store.write("wf-1", flow_data("wf-1", service_ids=["a", "b"]))
 
     assert store.exists("wf-1")
-    assert store.load_all() == [("wf-1", graph_data("wf-1", service_ids=["a", "b"]))]
+    assert store.load_all() == [("wf-1", flow_data("wf-1", service_ids=["a", "b"]))]
     assert _rows(schema, "SELECT id, name, revision FROM {schema}.workflows") == [
-        ("wf-1", "ワークフロー wf-1", 1)
+        ("wf-1", "推敲 wf-1", 1)
     ]
     assert _rows(
         schema,
@@ -95,9 +95,9 @@ def test_write_inserts_rows_and_history(schema: str) -> None:
 def test_update_increments_revision_and_replaces_service_ids(schema: str) -> None:
     """更新すると、版が増え、サービス ID が入れ替わり、履歴（update）が足されること"""
     store = DbGraphStore(DATABASE_URL, schema)
-    store.write("wf-1", graph_data("wf-1", service_ids=["a"]))
+    store.write("wf-1", flow_data("wf-1", service_ids=["a"]))
 
-    store.write("wf-1", graph_data("wf-1", service_ids=["b"]))
+    store.write("wf-1", flow_data("wf-1", service_ids=["b"]))
 
     assert _rows(schema, "SELECT revision FROM {schema}.workflows") == [(2,)]
     assert _rows(schema, "SELECT service_id FROM {schema}.workflow_service_ids") == [
@@ -113,7 +113,7 @@ def test_update_increments_revision_and_replaces_service_ids(schema: str) -> Non
 def test_delete_keeps_history(schema: str) -> None:
     """削除すると、行とサービス ID が消え、履歴（delete）は残ること。なくても失敗しないこと"""
     store = DbGraphStore(DATABASE_URL, schema)
-    store.write("wf-1", graph_data("wf-1"), action=ChangeAction.IMPORT)
+    store.write("wf-1", flow_data("wf-1"), action=ChangeAction.IMPORT)
 
     store.delete("wf-1")
     store.delete("wf-1")
@@ -128,7 +128,7 @@ def test_delete_keeps_history(schema: str) -> None:
 def test_known_includes_deleted_workflow(schema: str) -> None:
     """消したワークフローも、履歴に残るため「保存したことがある」とみなすこと"""
     store = DbGraphStore(DATABASE_URL, schema)
-    store.write("wf-1", graph_data("wf-1"))
+    store.write("wf-1", flow_data("wf-1"))
     store.delete("wf-1")
 
     assert store.known("wf-1")
@@ -139,7 +139,7 @@ def test_known_includes_deleted_workflow(schema: str) -> None:
 def test_value_rejected_by_jsonb_raises_store_data_error(schema: str) -> None:
     """jsonb に入らない文字（NUL）を含む定義は StoreDataError になり、何も書かれないこと"""
     store = DbGraphStore(DATABASE_URL, schema)
-    data = graph_data("wf-1")
+    data = flow_data("wf-1")
     data["name"] = "bad\u0000name"
 
     with pytest.raises(StoreDataError):
@@ -151,10 +151,10 @@ def test_value_rejected_by_jsonb_raises_store_data_error(schema: str) -> None:
 def test_duplicate_service_id_is_rejected_by_unique_constraint(schema: str) -> None:
     """別のワークフローと同じサービス ID を書くと一意制約で弾かれ、何も書かれないこと"""
     store = DbGraphStore(DATABASE_URL, schema)
-    store.write("wf-1", graph_data("wf-1", service_ids=["shared"]))
+    store.write("wf-1", flow_data("wf-1", service_ids=["shared"]))
 
     with pytest.raises(ServiceIdConflictError):
-        store.write("wf-2", graph_data("wf-2", service_ids=["shared"]))
+        store.write("wf-2", flow_data("wf-2", service_ids=["shared"]))
 
     assert [graph_id for graph_id, _ in store.load_all()] == ["wf-1"]
     assert _rows(schema, "SELECT count(*) FROM {schema}.workflow_history") == [(1,)]
@@ -162,7 +162,7 @@ def test_duplicate_service_id_is_rejected_by_unique_constraint(schema: str) -> N
 
 def test_ensure_schema_keeps_existing_rows(schema: str) -> None:
     """表があるときに作り直しても、データが残ること"""
-    DbGraphStore(DATABASE_URL, schema).write("wf-1", graph_data("wf-1"))
+    DbGraphStore(DATABASE_URL, schema).write("wf-1", flow_data("wf-1"))
 
     store = DbGraphStore(DATABASE_URL, schema)
 
@@ -185,7 +185,7 @@ async def test_admin_api_saves_to_db_and_survives_restart(schema: str) -> None:
         created = await client.post(ADMIN, json=flow_data("polish"))
         assert created.status_code == 201
         conflict = await client.post(
-            ADMIN, json=graph_data("other", service_ids=["polish"])
+            ADMIN, json=flow_data("other", service_ids=["polish"])
         )
         assert conflict.status_code == 409
 

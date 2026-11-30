@@ -17,7 +17,7 @@ from tests.conftest import (
     upload,
     wait_for_result,
 )
-from tests.studio_support import RETRIEVAL_PROPERTIES, flow_data, graph_data
+from tests.studio_support import RETRIEVAL_PROPERTIES, flow_data
 from waha_emulator.workflow_config import ECHO_PROPERTIES, parse_definition
 from waha_emulator.workflows.registry import WorkflowRegistry
 from waha_emulator.workflows.resolution import (
@@ -265,18 +265,6 @@ async def test_resolve_api_shows_editor_workflow(
     assert body["origin"].startswith("エディター（JSON ")
     assert body["shadowsConfig"] is True
     assert [m["node"] for m in body["models"]] == ["下書き", "推敲"]
-
-
-async def test_resolve_api_shows_version1_editor_workflow(
-    emulator: httpx.AsyncClient,
-) -> None:
-    """版 1 で保存したワークフローも、モデルが返ること"""
-    await emulator.post(ADMIN, json=graph_data("v1", service_ids=["v1-svc"]))
-
-    body = (await emulator.get(RESOLVE, params={"serviceId": "v1-svc"})).json()
-
-    assert body["source"] == "editor"
-    assert [m["role"] for m in body["models"]] == ["生成AI"]
 
 
 async def test_resolve_api_shows_template_and_default(

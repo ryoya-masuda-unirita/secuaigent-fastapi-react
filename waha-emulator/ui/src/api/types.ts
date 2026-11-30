@@ -2,8 +2,6 @@
 
 /** 版 3（線を引けば、前のノードの出力が次に渡る）。この画面が、保存する形式。 */
 export const GRAPH_VERSION = 3;
-/** 版 1（鎖に固定）。開くと、版 3 に変換する（保存すると、版 3 になる）。 */
-export const LEGACY_VERSION = 1;
 /** サーバーが秘密情報の代わりに返す伏せ字。送り返すと、保存済みの値を引き継ぐ。 */
 export const MASK = '********';
 
@@ -61,31 +59,10 @@ export interface GraphData {
   edges: GraphEdgeData[];
 }
 
-/** 版 1 のノード（`generative-ai` は、版 3 の `llm` に当たる）。 */
-export interface LegacyNodeData {
-  id: string;
-  type: 'start' | 'retrieval' | 'generative-ai' | 'end';
-  name?: string;
-  position: Position;
-  properties?: Record<string, string>;
-  outputType?: number;
-}
-
-export interface LegacyGraphData {
-  version: number;
-  id: string;
-  name: string;
-  serviceIds: string[];
-  nodes: LegacyNodeData[];
-  edges: { source: string; target: string }[];
-}
-
 export interface WorkflowSummary {
   id: string;
   name: string;
   serviceIds: string[];
-  /** この画面で開けない形式（版 2 など）のとき、その理由。削除だけできる。 */
-  unsupported?: string;
 }
 
 export interface PropertyCandidate {

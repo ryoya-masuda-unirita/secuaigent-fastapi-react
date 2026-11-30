@@ -132,43 +132,6 @@ describe('App', () => {
     expect(mocked.updateWorkflow).toHaveBeenCalledTimes(1);
   });
 
-  it('版 2 のワークフローは開かず、対応していない理由と作り直しの案内を出す', async () => {
-    mocked.getWorkflow.mockResolvedValue({ ...structuredClone(SAVED), version: 2 } as never);
-    render(<App />);
-
-    await userEvent.click(await screen.findByRole('button', { name: /^社内QA\s*assistant-1/ }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('version: 2');
-    expect(screen.getByRole('alert')).toHaveTextContent('作り直してください');
-    expect(screen.queryByLabelText('ワークフロー名')).not.toBeInTheDocument();
-  });
-
-  it('版 1 のワークフローは、版 3 に変換して開き、未保存にする', async () => {
-    mocked.getWorkflow.mockResolvedValue({
-      version: 1,
-      id: 'wf-1',
-      name: '社内QA',
-      serviceIds: ['assistant-1'],
-      nodes: [
-        { id: 'start', type: 'start', position: { x: 0, y: 0 } },
-        { id: 'gen', type: 'generative-ai', position: { x: 1, y: 0 }, properties: {} },
-        { id: 'end', type: 'end', position: { x: 2, y: 0 } },
-      ],
-      edges: [
-        { source: 'start', target: 'gen' },
-        { source: 'gen', target: 'end' },
-      ],
-    } as never);
-    render(<App />);
-
-    await userEvent.click(await screen.findByRole('button', { name: /^社内QA\s*assistant-1/ }));
-
-    expect(
-      await screen.findByText(/版 3（線を引けば値が流れる形）に変換して開きました/),
-    ).toBeInTheDocument();
-    expect(saveState()).toHaveTextContent('未保存の変更あり');
-  });
-
   it('検証が失敗したら、理由を通知し、保存しない。理由のノードを赤くし、場所を示せる', async () => {
     mocked.validateWorkflow.mockRejectedValue(
       new api.ApiError(400, 'ノード「answer」: API_KEY: 環境変数 X が設定されていません'),
@@ -244,17 +207,6 @@ describe('App', () => {
       'end',
       'end',
     ]);
-  });
-
-  it('開けない形式（unsupported）の項目は、開くボタンを出さず、理由を出す', async () => {
-    mocked.listWorkflows.mockResolvedValue([
-      { id: 'old', name: '古い', serviceIds: ['old'], unsupported: '版 2 の形式です' },
-    ]);
-    render(<App />);
-
-    expect(await screen.findByText(/開けません: 版 2 の形式です/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^古い\s*old/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '古いを削除' })).toBeInTheDocument();
   });
 
   it('未保存のまま別のワークフローを選ぶと確認し、断れば移動しない', async () => {
