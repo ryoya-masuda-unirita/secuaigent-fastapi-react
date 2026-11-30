@@ -42,6 +42,7 @@
 
 `useTranslation()` の `t()` で翻訳する。props の説明に「i18n キー」とあるものは、キーを渡す（部品の中で翻訳する）。
 テストでは i18n を初期化しないので、`t()` はキーをそのまま返す。テストはキーで検証する。
+このファイルの例に出てくるキー（`ADMIN.USER_MANAGEMENT.*` など）には説明用の仮のものがある。実際に使うキーは辞書（`public/i18n/*.json`）にあるものにする。
 
 ### アイコン
 
@@ -112,7 +113,7 @@
 移植元: `shared/components/icon-button`。見た目は `index.css` の `.icon-button*`。
 
 ```tsx
-<IconButton variant="tertiary-gray" ariaLabel={t('COMMON.EDIT')} onClick={onEdit}>
+<IconButton variant="tertiary-gray" ariaLabel={t('TENANT.EDIT')} onClick={onEdit}>
   <SvgIcon name="edit" />
 </IconButton>
 ```
@@ -433,7 +434,7 @@ const columns: TableColumn<User>[] = [
     <>
       <button type="button" className="flex items-center gap-2 h-9 px-2 py-1 rounded-lg hover:bg-bg-secondary w-full text-left" onClick={() => { onEdit(); close(); }}>
         <AppMatIcon icon="edit" className="text-xl!" />
-        {t('COMMON.EDIT')}
+        {t('TENANT.EDIT')}
       </button>
     </>
   )}

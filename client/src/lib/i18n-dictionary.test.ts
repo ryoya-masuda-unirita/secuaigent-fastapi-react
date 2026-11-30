@@ -14,11 +14,17 @@ const SOURCES: Record<string, string> = import.meta.glob(
 /** 引用符・バッククォートで囲まれた、キーの形（`AAA.BBB_CCC`）の文字列 */
 const KEY_LITERAL_PATTERN = /['"`]([A-Z][A-Z0-9_]*(?:\.[A-Z0-9_]+)+)['"`]/g;
 
+/** キーの形をしているが i18n のキーではない文字列の前方一致（コメント中の `API_PATHS.MESSAGES.CONTENT` など） */
+const NON_KEY_PREFIXES = ['API_PATHS.'];
+
 /**
- * 前方一致で組み立てるキー。残りの部分（`LEARNING_DATA_CHANGED` など）がリテラルとして現れれば参照とみなす。
- * `feedback-learning-operation.ts` の notify が `t(\`FEEDBACK.${message}\`)` で組み立てる
+ * 前方一致で組み立てるキー。`prefix` の下のキーは、`file` の中の `call(...)` の引数に
+ * 残りの部分（`'LEARNING_DATA_CHANGED'` など）がリテラルとして現れれば参照とみなす
  */
-const DYNAMIC_KEY_PREFIXES = ['FEEDBACK.'];
+const DYNAMIC_KEYS = [
+  // notify が `i18n.t(\`FEEDBACK.${message}\`)` で組み立てる
+  { prefix: 'FEEDBACK.', file: '/src/components/features/admin/feedback/feedback-learning-operation.ts', call: 'notify' },
+];
 
 /** 参照しているが辞書にないことを認めるキー（理由つき） */
 const MISSING_KEYS_ALLOWED = new Set([
@@ -50,7 +56,7 @@ function flattenKeys(dictionary: Dictionary, prefix = ''): string[] {
 }
 
 /**
- * 本番コードに現れる、キーの形の文字列リテラルを集める。
+ * 本番コードに現れる、キーの形の文字列リテラルを集める（i18n のキーではないものを除く）。
  *
  * Returns
  * -------
@@ -61,38 +67,43 @@ function collectKeyLiterals(): Set<string> {
   const literals = new Set<string>();
   for (const source of Object.values(SOURCES)) {
     for (const match of source.matchAll(KEY_LITERAL_PATTERN)) {
-      literals.add(match[1]);
+      if (!NON_KEY_PREFIXES.some((prefix) => match[1].startsWith(prefix))) literals.add(match[1]);
     }
   }
   return literals;
 }
 
 /**
- * 前方一致の残りの部分として現れうる文字列リテラル（`LEARNING_DATA_CHANGED` など）を集める。
+ * 前方一致で組み立てるキーのうち、組み立てる呼び出しの引数に現れるものを集める。
  *
  * Returns
  * -------
  * Set<string>
- *     大文字・数字・`_` だけの文字列リテラル
+ *     組み立てた結果のキー（`FEEDBACK.LEARNING_DATA_CHANGED` など）
  */
-function collectSuffixLiterals(): Set<string> {
-  const literals = new Set<string>();
-  for (const source of Object.values(SOURCES)) {
-    for (const match of source.matchAll(/['"`]([A-Z][A-Z0-9_]*)['"`]/g)) {
-      literals.add(match[1]);
+function collectDynamicKeys(): Set<string> {
+  const keys = new Set<string>();
+  for (const { prefix, file, call } of DYNAMIC_KEYS) {
+    const source = SOURCES[file];
+    // ファイルの移動・名前の変更で 0 件になり、配下のキーがすべて未参照と誤らないよう、先に確かめる
+    if (source === undefined) throw new Error(`動的キーを組み立てるファイルがない: ${file}`);
+    for (const callMatch of source.matchAll(new RegExp(`\\b${call}\\(([^;]*?)\\);`, 'g'))) {
+      for (const suffix of callMatch[1].matchAll(/'([A-Z][A-Z0-9_]*)'/g)) {
+        keys.add(`${prefix}${suffix[1]}`);
+      }
     }
   }
-  return literals;
+  return keys;
 }
 
 const jaKeys = flattenKeys(ja as Dictionary);
 const enKeys = flattenKeys(en as Dictionary);
-const namespaces = new Set(jaKeys.map((key) => key.split('.')[0]));
 
 describe('i18n 辞書', () => {
-  test('本番コードを読み込めていること', () => {
+  test('本番コードと、動的キーを組み立てる呼び出しを読み込めていること', () => {
     // glob の指定を誤って 0 件になると、下の未参照の検査がすべてのキーを「未参照」と誤る
     expect(Object.keys(SOURCES).length).toBeGreaterThan(100);
+    expect(collectDynamicKeys().size).toBeGreaterThan(0);
   });
 
   test('日本語と英語の辞書が同じキーを持つこと', () => {
@@ -103,21 +114,14 @@ describe('i18n 辞書', () => {
   });
 
   test('辞書のキーがすべて本番コードから参照されていること', () => {
-    const keyLiterals = collectKeyLiterals();
-    const suffixLiterals = collectSuffixLiterals();
-    const isReferenced = (key: string) =>
-      keyLiterals.has(key) ||
-      DYNAMIC_KEY_PREFIXES.some((prefix) => key.startsWith(prefix) && suffixLiterals.has(key.slice(prefix.length)));
+    const referenced = new Set([...collectKeyLiterals(), ...collectDynamicKeys()]);
 
-    expect(jaKeys.filter((key) => !isReferenced(key))).toEqual([]);
+    expect(jaKeys.filter((key) => !referenced.has(key))).toEqual([]);
   });
 
   test('本番コードが参照するキーがすべて辞書にあること', () => {
-    const missing = [...collectKeyLiterals()].filter(
-      (literal) =>
-        namespaces.has(literal.split('.')[0]) && !jaKeys.includes(literal) && !MISSING_KEYS_ALLOWED.has(literal),
-    );
+    const referenced = [...collectKeyLiterals(), ...collectDynamicKeys()];
 
-    expect(missing).toEqual([]);
+    expect(referenced.filter((key) => !jaKeys.includes(key) && !MISSING_KEYS_ALLOWED.has(key))).toEqual([]);
   });
 });

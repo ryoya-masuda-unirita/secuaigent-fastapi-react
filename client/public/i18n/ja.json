@@ -773,7 +773,6 @@
     "COUNT_DESCRIPTION": "各ユーザーが回答した精度評価とチャット満足度の回答数の一覧です。",
     "ACCURACY": "精度",
     "ASSISTANT": "アシスタント",
-    "USER": "ユーザー",
     "SATISFACTION": "満足度",
     "ACCURACY_EVALUATION": "精度評価",
     "LEARNING_FOLDER": "学習先フォルダ名",

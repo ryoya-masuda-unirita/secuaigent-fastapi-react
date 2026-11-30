@@ -2862,6 +2862,15 @@
     transform: translateY(-50%);
   }
 
+  /* FormRadio（form-radio.tsx）の選択肢のラベル。移植元 styles.css の .input-radio */
+  .input-radio {
+    cursor: pointer;
+    align-items: center;
+    gap: calc(var(--spacing) * 3);
+    display: flex;
+    padding-block: calc(var(--spacing) * 1);
+  }
+
   .input-checkbox {
     cursor: pointer;
     align-items: center;

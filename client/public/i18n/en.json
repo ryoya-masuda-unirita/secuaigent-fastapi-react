@@ -771,7 +771,6 @@
     "RESPONDED": "Responded",
     "UNRATED": "Unrated",
     "COUNT_DESCRIPTION": "This is a list of the number of accuracy evaluations and room satisfaction responses each user has answered.",
-    "USER": "User",
     "SATISFACTION": "Satisfaction",
     "ACCURACY_EVALUATION": "Accuracy Evaluation",
     "NO_DATA": "No data available",
