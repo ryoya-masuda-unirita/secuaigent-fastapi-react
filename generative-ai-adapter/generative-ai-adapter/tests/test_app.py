@@ -355,7 +355,7 @@ def test_validate_property_with_invalid_numeric_values(
     ],
 )
 def test_set_property_accepts_valid_or_empty_value(prop_id: int, value: str) -> None:
-    """正しい値・任意のプロパティの空の値は例外にならないこと"""
+    """正しい値・任意のプロパティの空の値を設定しても例外を出さないこと"""
     app = App()
     app.set_property(prop_id, value)
 

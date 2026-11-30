@@ -93,7 +93,7 @@ def test_marker_writer_creates_expected_file(tmp_path: Path) -> None:
 
 
 def test_marker_writer_does_not_raise_on_io_failure(tmp_path: Path) -> None:
-    """出力先を作れなくても例外にならないこと"""
+    """出力先を作れなくても例外を出さないこと"""
     blocker = tmp_path / "file"
     blocker.write_text("x")
     JobOutcomeMarkerWriter().write(blocker / "sub", Outcome.SUCCESS)
