@@ -5,10 +5,13 @@ from typing import Any
 
 from waha_emulator.studio.flow import parse_flow
 from waha_emulator.studio.service_ids import WorkflowKind
+from waha_emulator.studio.validation import GraphError
 
 
 def migrate_v3(data: dict[str, Any]) -> dict[str, Any]:
     """検証済みの旧定義を複製し、既存動作に対応する版 4 の線を作る。"""
+    if type(data.get("version")) is not int or data["version"] != 3:
+        raise GraphError("移行できるのは版 3 のワークフローです")
     flow = parse_flow(data)
     result = deepcopy(data)
     result["version"] = 4

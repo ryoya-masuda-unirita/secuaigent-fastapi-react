@@ -1077,3 +1077,17 @@ def test_catalog_embedding_vendors_keep_tenant_id() -> None:
         tenant = [f for f in vendor["fields"] if f["name"] == "TENANT_ID"]
         assert tenant, vendor["name"]
         assert tenant[0]["default"] == "tenant-default"
+
+
+async def test_migration_is_validated_and_does_not_save(
+    admin: httpx.AsyncClient,
+) -> None:
+    """旧版を保存せず変換し、新版を再変換して壊さない。"""
+    before = await admin.get(ADMIN)
+    response = await admin.post(f"{ADMIN}/migrate", json=flow_data("wf-migrate"))
+    assert response.status_code == 200
+    result = response.json()
+    assert result["version"] == 4
+    assert (await admin.get(ADMIN)).json() == before.json()
+    assert (await admin.post(f"{ADMIN}/migrate", json=result)).status_code == 400
+    assert (await admin.post(f"{ADMIN}/migrate", json=[])).status_code == 400

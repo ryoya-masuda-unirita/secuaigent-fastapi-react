@@ -579,15 +579,21 @@ async def run(ctx: NodeContext) -> NodeResult:
     WorkflowError
         生成AI が失敗したとき・出力から回答を読めないとき。
     """
-    config = ctx.node.config
+    config = dict(ctx.node.config)
     given = ctx.given
     request = ctx.request
     # 受け取った文章が質問そのもの（開始から検索・条件分岐を素通りしてきた）なら、
     # 「元の質問も渡す」でも二重に送らない
-    from_start = _text_origin(ctx) == ctx.flow.start().id
-    question = (
-        ctx.state.question if config["includeQuestion"] and not from_start else None
-    )
+    if ctx.input_ports is None:
+        from_start = _text_origin(ctx) == ctx.flow.start().id
+        question = (
+            ctx.state.question if config["includeQuestion"] and not from_start else None
+        )
+    else:
+        config["includeHistory"] = "history" in ctx.input_ports
+        config["includeAttachment"] = "attachment" in ctx.input_ports
+        question_input = ctx.input_ports.get("question")
+        question = question_input.text if question_input is not None else None
     prompt = compose_prompt(config["instruction"], given.text, question)
     ctx.step.inputs = [
         item("送った文章", prompt),

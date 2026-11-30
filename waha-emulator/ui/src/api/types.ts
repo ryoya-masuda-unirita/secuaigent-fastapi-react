@@ -59,7 +59,10 @@ export interface GraphNodeData {
 export interface GraphEdgeData {
   source: string;
   target: string;
-  sourceHandle?: Handle;
+  /** 版 3 は省略、版 4 は実行線とデータ線を区別する。 */
+  kind?: 'control' | 'data';
+  sourceHandle?: string;
+  targetHandle?: string;
 }
 
 export interface GraphData {

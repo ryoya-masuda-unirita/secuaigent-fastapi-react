@@ -17,6 +17,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 
 from waha_emulator.servicerun.executions import ExecutionLog
 from waha_emulator.studio.catalog import property_catalog
+from waha_emulator.studio.flow_migration import migrate_v3
 from waha_emulator.studio.service import (
     StudioConflictError,
     StudioNotFoundError,
@@ -175,6 +176,35 @@ def validate_workflow(request: Request, body: DefinitionBody) -> dict[str, bool]
     except StudioConflictError as e:
         raise _conflict(e) from e
     return {"ok": True}
+
+
+@router.post("/migrate")
+def migrate_workflow(body: DefinitionBody) -> dict[str, Any]:
+    """旧版の定義を保存せずに版 4 へ変換する。
+
+    Parameters
+    ----------
+    body : Any
+        版 3 のワークフロー。
+
+    Returns
+    -------
+    dict[str, Any]
+        版 4 のワークフロー。
+
+    Raises
+    ------
+    HTTPException
+        定義が不正なとき。
+    """
+    if not isinstance(body, dict):
+        raise HTTPException(
+            HTTPStatus.BAD_REQUEST, "ワークフローの定義はオブジェクトにしてください"
+        )
+    try:
+        return migrate_v3(body)
+    except GraphError as e:
+        raise _bad_request(e) from e
 
 
 @router.get("/{graph_id}")
