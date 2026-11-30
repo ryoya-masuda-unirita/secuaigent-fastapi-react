@@ -120,7 +120,13 @@ export class SharedRegistry {
     }
   }
 
-  /** 自分の印が入ったロックだけを外す（古いとみなされて壊され、別のワーカーが取り直したロックは消さない）。 */
+  /**
+   * 自分の印が入ったロックだけを外す（古いとみなされて壊され、別のワーカーが取り直したロックは消さない）。
+   * ロックの名前のまま消すと、中の印を消してからディレクトリを消すまでの間、ロックが空のディレクトリになる。
+   * 空のディレクトリへの付け替えは成功するため、その間に別のワーカーがロックを取り、こちらの削除が
+   * ENOTEMPTY で失敗する（相手の印を消して 2 人が同時に入ることもある）。そのため、まず自分だけの名前に
+   * 付け替え（アトミック）、ロックの名前を空けてから消す。
+   */
   private async unlock(token: string): Promise<void> {
     let current: string;
     try {
@@ -129,7 +135,16 @@ export class SharedRegistry {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
       throw e;
     }
-    if (current === token) await rm(this.lockDir, { recursive: true, force: true });
+    if (current !== token) return;
+    const released = `${this.lockDir}.release-${token}`;
+    try {
+      await rename(this.lockDir, released);
+    } catch (e) {
+      // 調べてから付け替えるまでの間に、古いとみなされて壊された
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return;
+      throw e;
+    }
+    await rm(released, { recursive: true, force: true });
   }
 
   /**

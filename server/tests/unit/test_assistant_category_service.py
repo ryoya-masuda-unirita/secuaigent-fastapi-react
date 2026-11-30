@@ -74,7 +74,6 @@ def _category(tenant_id: str, updated_user_id: UUID) -> AssistantCategory:
     )
 
 
-@pytest.mark.asyncio
 class TestCreateAssistantCategory:
     """AssistantCategoryService.create_assistant_category のテスト"""
 
@@ -142,7 +141,6 @@ class TestCreateAssistantCategory:
         session.rollback.assert_awaited_once()
 
 
-@pytest.mark.asyncio
 class TestGetAssistantCategory:
     """AssistantCategoryService.get_assistant_category のテスト"""
 
@@ -164,7 +162,6 @@ class TestGetAssistantCategory:
         assert exc_info.value.detail == "AssistantCategory not found with id:not-exist"
 
 
-@pytest.mark.asyncio
 class TestUpdateAssistantCategory:
     """AssistantCategoryService.update_assistant_category のテスト"""
 
@@ -279,7 +276,6 @@ class TestUpdateAssistantCategory:
         session.rollback.assert_awaited_once()
 
 
-@pytest.mark.asyncio
 class TestDeleteAssistantCategory:
     """AssistantCategoryService.delete_assistant_category のテスト"""
 

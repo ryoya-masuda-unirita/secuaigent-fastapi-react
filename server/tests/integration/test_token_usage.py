@@ -3,7 +3,6 @@ from uuid import uuid4
 
 import pytest
 
-from app.core.security import create_access_token
 from app.models.group import Group, GroupUser
 from app.models.tenant import Tenant
 from app.models.token_usage import TokenUsage
@@ -12,141 +11,63 @@ from typing import Any
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
-
-
-def _tenant(tenant_id: str) -> Tenant:
-    """テスト用の `Tenant` を組み立てる。
-
-    Parameters
-    ----------
-    tenant_id : str
-        テナントID（名前にも使う）。
-
-    Returns
-    -------
-    Tenant
-        パスワードポリシーを設定した未保存のテナント。
-    """
-    return Tenant(
-        id=tenant_id,
-        name=tenant_id,
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
-
-
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """認証済みリクエスト用のヘッダーを組み立てる。
-
-    Parameters
-    ----------
-    login_id : str
-        アクセストークンの対象ユーザーのログインID。
-    tenant_id : str
-        テナントID。`X-Tenant-ID` ヘッダーにも設定する。
-
-    Returns
-    -------
-    dict[str, str]
-        `Authorization` と `X-Tenant-ID` を持つヘッダー。
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
+from tests.integration.factories import (
+    auth_headers,
+    build_user,
+    create_tenant,
+    create_user,
+)
 
 
 @pytest.fixture
 async def token_usage_tenant(session: AsyncSession) -> Tenant:
     """トークン使用量のテスト用テナントを用意する。"""
-    tenant = _tenant("tenant-token-usage-test")
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
+    return await create_tenant(session, "tenant-token-usage-test")
 
 
 @pytest.fixture
 async def other_tenant(session: AsyncSession) -> Tenant:
     """別テナントを用意する。"""
-    tenant = _tenant("tenant-token-usage-other")
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
+    return await create_tenant(session, "tenant-token-usage-other")
 
 
 @pytest.fixture
 async def tenant_admin_user(session: AsyncSession, token_usage_tenant: Tenant) -> User:
     """テナント管理者ユーザーを用意する。"""
-    user = User(
-        id=uuid4(),
-        tenant_id=token_usage_tenant.id,
-        login_id="token-usage-admin",
-        name="Token Usage Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
+    return await create_user(
+        session,
+        token_usage_tenant.id,
+        "token-usage-admin",
+        "Token Usage Admin",
+        UserRole.ADMIN,
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
 async def group_admin_user(session: AsyncSession, token_usage_tenant: Tenant) -> User:
     """グループ管理者となる一般ユーザーを用意する。"""
-    user = User(
-        id=uuid4(),
-        tenant_id=token_usage_tenant.id,
-        login_id="token-usage-group-admin",
-        name="Token Usage Group Admin",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session,
+        token_usage_tenant.id,
+        "token-usage-group-admin",
+        "Token Usage Group Admin",
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
 async def general_user(session: AsyncSession, token_usage_tenant: Tenant) -> User:
     """グループ管理者ではない一般ユーザーを用意する。"""
-    user = User(
-        id=uuid4(),
-        tenant_id=token_usage_tenant.id,
-        login_id="token-usage-general",
-        name="Token Usage General",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, token_usage_tenant.id, "token-usage-general", "Token Usage General"
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
 async def target_user(session: AsyncSession, token_usage_tenant: Tenant) -> User:
     """使用量の集計対象となるユーザーを用意する。"""
-    user = User(
-        id=uuid4(),
-        tenant_id=token_usage_tenant.id,
-        login_id="token-usage-target",
-        name="Token Usage Target",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, token_usage_tenant.id, "token-usage-target", "Token Usage Target"
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
@@ -175,7 +96,7 @@ def admin_headers(
     tenant_admin_user: User, token_usage_tenant: Tenant
 ) -> dict[str, str]:
     """テナント管理者の認証ヘッダーを用意する。"""
-    return _headers(tenant_admin_user.login_id, token_usage_tenant.id)
+    return auth_headers(tenant_admin_user.login_id, token_usage_tenant.id)
 
 
 @pytest.fixture
@@ -183,7 +104,7 @@ def group_admin_headers(
     group_admin_user: User, token_usage_tenant: Tenant
 ) -> dict[str, str]:
     """グループ管理者の認証ヘッダーを用意する。"""
-    return _headers(group_admin_user.login_id, token_usage_tenant.id)
+    return auth_headers(group_admin_user.login_id, token_usage_tenant.id)
 
 
 @pytest.fixture
@@ -191,7 +112,7 @@ def general_user_headers(
     general_user: User, token_usage_tenant: Tenant
 ) -> dict[str, str]:
     """一般ユーザーの認証ヘッダーを用意する。"""
-    return _headers(general_user.login_id, token_usage_tenant.id)
+    return auth_headers(general_user.login_id, token_usage_tenant.id)
 
 
 BASE_TIME = datetime(2026, 6, 15, 0, 0, 0, tzinfo=timezone.utc)
@@ -338,7 +259,6 @@ def _period_query(days_from: int = 0, days_to: int = 1) -> str:
     return f"from={from_}&to={to}"
 
 
-@pytest.mark.asyncio
 class TestGetTokenUsages:
     """トークン使用量一覧取得のテスト。"""
 
@@ -616,7 +536,6 @@ class TestGetTokenUsages:
         assert response.status_code == 200
 
 
-@pytest.mark.asyncio
 class TestTokenUsageUserType:
     """トークン使用量一覧の `userName`・`userType` のテスト。"""
 
@@ -718,13 +637,8 @@ class TestTokenUsageUserType:
         other_tenant: Tenant,
     ) -> None:
         """他テナントのユーザーIDの行はDELETEDで他テナントのユーザー名を返さないこと"""
-        other_user = User(
-            id=uuid4(),
-            tenant_id=other_tenant.id,
-            login_id="token-usage-other-tenant-user",
-            name="Other Tenant User",
-            role=UserRole.USER,
-            is_required_password_reset=False,
+        other_user = build_user(
+            other_tenant.id, "token-usage-other-tenant-user", "Other Tenant User"
         )
         session.add(other_user)
         session.add(_record(token_usage_tenant.id, other_user.id, 1, 1))
@@ -737,7 +651,6 @@ class TestTokenUsageUserType:
         assert contents[0]["userName"] is None
 
 
-@pytest.mark.asyncio
 class TestGetTokenUsageSummary:
     """トークン使用量サマリー取得のテスト。"""
 

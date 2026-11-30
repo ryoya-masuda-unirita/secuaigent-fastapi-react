@@ -1,20 +1,16 @@
 """pgvector のテーブル・索引の初期化（移植元 PgVectorSchemaInitializer）。"""
 
-import re
-
 from generative_ai_core.vector.jdbc import JdbcTemplate
 from generative_ai_core.vector.target import (
     DEFAULT_VECTOR_SCHEMA,
     pgroonga_content_index_name,
     safe_identifier,
+    suffixed_identifier,
     vector_schema,
 )
 
 EMBEDDING_DIMENSIONS = 1536
-MAX_IDENTIFIER_LENGTH = 63
-_IDENTIFIER_PATTERN = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 INDEX_SUFFIX = "_hnsw_idx"
-CONTENT_INDEX_SUFFIX = "_pgroonga_content_idx"
 
 
 def qualified_table_name(identifier: str | None) -> str:
@@ -33,26 +29,6 @@ def qualified_table_name(identifier: str | None) -> str:
     return vector_schema() + "." + safe_identifier(identifier, "tableName")
 
 
-def _suffixed_name(table_name: str, suffix: str) -> str:
-    """63 文字に収まるよう、末尾に接尾辞を付けた名前を作る。
-
-    Parameters
-    ----------
-    table_name : str
-        テーブル名。
-    suffix : str
-        接尾辞。
-
-    Returns
-    -------
-    str
-        索引名。
-    """
-    if len(table_name) + len(suffix) <= MAX_IDENTIFIER_LENGTH:
-        return table_name + suffix
-    return table_name[: MAX_IDENTIFIER_LENGTH - len(suffix)] + suffix
-
-
 def embedding_index_name(table_name: str) -> str:
     """HNSW 索引名を返す。
 
@@ -66,7 +42,7 @@ def embedding_index_name(table_name: str) -> str:
     str
         索引名。
     """
-    return _suffixed_name(table_name, INDEX_SUFFIX)
+    return suffixed_identifier(table_name, INDEX_SUFFIX)
 
 
 class PgVectorSchemaInitializer:

@@ -13,8 +13,8 @@ import {
 } from './env.ts';
 
 /**
- * 専用環境（docker/compose.yml をプロジェクト名 naw-e2e-spec・別ポートで起動したもの）の起動・破棄。
- * 手元の開発環境（secuaigent-*）・naw-e2e-explorer とは、プロジェクト名・ポート・イメージ名・ボリュームが別で、触れない。
+ * 専用環境（docker/compose.yml をプロジェクト名 secuaigent-e2e-spec・別ポートで起動したもの）の起動・破棄。
+ * 手元の開発環境（ルートの compose の secuaigent-postgres など）・secuaigent-e2e-explorer とは、プロジェクト名・ポート・イメージ名・ボリュームが別で、触れない。
  */
 
 export class EnvironmentError extends Error {}

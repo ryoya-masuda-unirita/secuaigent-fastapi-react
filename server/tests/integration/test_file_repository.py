@@ -1,5 +1,4 @@
 from datetime import datetime, timedelta, timezone
-from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -8,8 +7,9 @@ from app.models.assistant import Assistant, AssistantType
 from app.models.index import Index, IndexType
 from app.models.room import Room
 from app.models.tenant import Tenant
-from app.models.user import User, UserRole
+from app.models.user import UserRole
 from app.repositories.file_repository import FileRepository
+from tests.integration.factories import build_user
 
 TENANT_ID = "tenant-file-repository-test"
 
@@ -20,13 +20,8 @@ async def _create_files(session: AsyncSession) -> dict[FileStatus, str]:
     # 外部キーの参照先から順にコミットする。
     session.add(Tenant(id=TENANT_ID, name="File Repository Test", owner="admin"))
     await session.commit()
-    user = User(
-        id=uuid4(),
-        tenant_id=TENANT_ID,
-        login_id="file-repository-admin",
-        name="File Repository Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
+    user = build_user(
+        TENANT_ID, "file-repository-admin", "File Repository Admin", UserRole.ADMIN
     )
     index = Index(tenant_id=TENANT_ID, type=IndexType.SAAS_GLOBAL, name="Index")
     session.add_all([user, index])
@@ -104,13 +99,8 @@ class TestFindLatestLearningFolders:
         """
         session.add(Tenant(id=TENANT_ID, name="File Repository Test", owner="admin"))
         await session.commit()
-        user = User(
-            id=uuid4(),
-            tenant_id=TENANT_ID,
-            login_id="file-repository-admin",
-            name="File Repository Admin",
-            role=UserRole.ADMIN,
-            is_required_password_reset=False,
+        user = build_user(
+            TENANT_ID, "file-repository-admin", "File Repository Admin", UserRole.ADMIN
         )
         folders = {
             name: Index(tenant_id=TENANT_ID, type=IndexType.SAAS_GLOBAL, name=name)

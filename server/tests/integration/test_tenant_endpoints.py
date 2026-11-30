@@ -1,108 +1,39 @@
 import pytest
-from httpx import ASGITransport, AsyncClient
-from uuid import uuid4
+from httpx import AsyncClient
 
-from app.core.security import create_access_token
-from app.main import app
 from app.models.tenant import Tenant
 from app.models.tenant_endpoint import EndpointType, TenantEndpoint
 from app.models.user import User, UserRole
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.integration.factories import auth_headers, create_tenant, create_user
 
 
 @pytest.fixture
 async def tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    t = Tenant(
-        id="tenant-endpoints-test",
-        name="Endpoints Test Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
+    return await create_tenant(
+        session, "tenant-endpoints-test", name="Endpoints Test Tenant"
     )
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
 
 
 @pytest.fixture
 async def other_tenant(session: AsyncSession) -> Tenant:
     """テスト用の別テナント"""
-    t = Tenant(
-        id="tenant-endpoints-other",
-        name="Other Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
-
-
-@pytest.fixture
-async def admin_user(session: AsyncSession, tenant: Tenant) -> User:
-    """テスト用テナント管理者"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="admin-test",
-        name="Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
+    return await create_tenant(session, "tenant-endpoints-other", name="Other Tenant")
 
 
 @pytest.fixture
 async def normal_user(session: AsyncSession, tenant: Tenant) -> User:
     """テスト用一般ユーザー"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="user-test",
-        name="User",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
+    return await create_user(session, tenant.id, "user-test", "User")
 
 
 @pytest.fixture
 async def other_admin_user(session: AsyncSession, other_tenant: Tenant) -> User:
     """テスト用の別テナントの管理者"""
-    u = User(
-        id=uuid4(),
-        tenant_id=other_tenant.id,
-        login_id="other-admin-test",
-        name="Other Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
+    return await create_user(
+        session, other_tenant.id, "other-admin-test", "Other Admin", UserRole.ADMIN
     )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
 
 
 @pytest.fixture
@@ -139,50 +70,18 @@ async def azure_endpoint(session: AsyncSession, tenant: Tenant) -> TenantEndpoin
     return e
 
 
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """認証ヘッダーとテナントIDヘッダーを組み立てる。
-
-    Parameters
-    ----------
-    login_id : str
-        ログインID。
-    tenant_id : str
-        テナントID。
-
-    Returns
-    -------
-    dict[str, str]
-        `Authorization` と `X-Tenant-ID` を含むヘッダー。
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
-
-
-@pytest.fixture
-def admin_headers(admin_user: User, tenant: Tenant) -> dict[str, str]:
-    """管理者のリクエスト用ヘッダーを返す。"""
-    return _headers(admin_user.login_id, tenant.id)
-
-
 @pytest.fixture
 def user_headers(normal_user: User, tenant: Tenant) -> dict[str, str]:
     """一般ユーザーのリクエスト用ヘッダーを返す。"""
-    return _headers(normal_user.login_id, tenant.id)
+    return auth_headers(normal_user.login_id, tenant.id)
 
 
 @pytest.fixture
 def other_admin_headers(other_admin_user: User, other_tenant: Tenant) -> dict[str, str]:
     """別テナントの管理者のリクエスト用ヘッダーを返す。"""
-    return _headers(other_admin_user.login_id, other_tenant.id)
+    return auth_headers(other_admin_user.login_id, other_tenant.id)
 
 
-@pytest.fixture
-def client(override_get_session: None) -> AsyncClient:
-    """DBセッションを差し替えたテスト用のHTTPクライアントを返す。"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
-
-@pytest.mark.asyncio
 class TestGetEndpoints:
     """GET /api/admin/tenants/{tenantId}/endpoints"""
 
@@ -228,7 +127,6 @@ class TestGetEndpoints:
         assert response.status_code == 403
 
 
-@pytest.mark.asyncio
 class TestGetEndpointsByType:
     """GET /api/admin/tenants/endpoints/{type}"""
 
@@ -251,7 +149,6 @@ class TestGetEndpointsByType:
         assert body[0]["type"] == "AZURE_OPENAI_CHAT"
 
 
-@pytest.mark.asyncio
 class TestCreateEndpoint:
     """POST /api/admin/tenants/{tenantId}/endpoints"""
 
@@ -311,7 +208,6 @@ class TestCreateEndpoint:
         assert response.status_code == 400
 
 
-@pytest.mark.asyncio
 class TestUpdateEndpoint:
     """PATCH /api/admin/tenants/{tenantId}/endpoints/{endpointId}"""
 
@@ -401,7 +297,6 @@ class TestUpdateEndpoint:
         assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 class TestDeleteEndpoint:
     """DELETE /api/admin/tenants/{tenantId}/endpoints/{endpointId}"""
 
@@ -450,7 +345,6 @@ class TestDeleteEndpoint:
         assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 class TestGetLocalServerEndpoint:
     """GET /api/tenants/endpoints/local/{endpointId}"""
 

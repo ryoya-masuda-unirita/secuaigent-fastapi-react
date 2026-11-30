@@ -18,13 +18,13 @@ UNKNOWN = "UNKNOWN"
 CLEANUP_PENDING = "CLEANUP_PENDING"
 LEGACY_UNKNOWN = "LEGACY_UNKNOWN"
 
-# テーブル名はモデルから取り、モデルを metadata に登録する（テストの create_all が作るため）
+# テーブル名はモデルから取る（モデルを import するため metadata にも登録され、テストの create_all が作る）
 _TABLE = FeedbackLearningOperationGuard.__tablename__
-_SELECT = """
+_SELECT = f"""
     SELECT tenant_id, operation_id, index_id, feedback_id, room_id, state,
       cleanup_storage_url, cleanup_vector_ids, cleanup_vdb_endpoint_id,
       cleanup_vdb_endpoint_url
-    FROM feedback_learning_operation_guards
+    FROM {_TABLE}
     WHERE tenant_id = :tenant_id AND operation_id = :operation_id
 """
 _CLEAR_CLEANUP = """
@@ -149,8 +149,8 @@ class FeedbackLearningOperationGuardRepository:
         # 同時要求でも 1 行の INSERT/UPDATE で判定するため、実行権を取れるのは 1 件だけになる
         result = await session.execute(
             text(
-                """
-                INSERT INTO feedback_learning_operation_guards AS existing
+                f"""
+                INSERT INTO {_TABLE} AS existing
                   (tenant_id, operation_id, index_id, feedback_id, room_id, state)
                 VALUES (:tenant_id, :operation_id, :index_id, :feedback_id, :room_id,
                   :running)
@@ -320,7 +320,7 @@ class FeedbackLearningOperationGuardRepository:
         result = await session.execute(
             text(
                 f"""
-                UPDATE feedback_learning_operation_guards SET state = :next_state,
+                UPDATE {_TABLE} SET state = :next_state,
                   {_CLEAR_CLEANUP}
                 WHERE tenant_id = :tenant_id AND operation_id = :operation_id
                   AND state = :running
@@ -514,7 +514,7 @@ class FeedbackLearningOperationGuardRepository:
         result = await session.execute(
             text(
                 f"""
-                UPDATE feedback_learning_operation_guards SET {assignments}
+                UPDATE {_TABLE} SET {assignments}
                 WHERE tenant_id = :tenant_id AND operation_id = :operation_id
                   AND state = :running
                 """
@@ -554,7 +554,7 @@ class FeedbackLearningOperationGuardRepository:
         result = await session.execute(
             text(
                 f"""
-                UPDATE feedback_learning_operation_guards SET state = :next_state,
+                UPDATE {_TABLE} SET state = :next_state,
                   {_CLEAR_CLEANUP}
                 WHERE tenant_id = :tenant_id AND operation_id = :operation_id
                   AND state = :current_state

@@ -38,15 +38,6 @@ export async function confirmDialog(dialog: Locator): Promise<void> {
 }
 
 /**
- * ダイアログのキャンセルボタンを押す。
- *
- * @param dialog ダイアログ
- */
-export async function cancelDialog(dialog: Locator): Promise<void> {
-  await dialog.getByTestId('dialog-cancel-button').click();
-}
-
-/**
  * 成功トースト（右上）が出ている。
  *
  * @param page ページ
@@ -64,17 +55,6 @@ export async function expectSuccessToast(page: Page, message: string): Promise<v
  */
 export async function expectErrorToast(page: Page, message: string): Promise<void> {
   await expect(page.getByTestId('toast-error').filter({ hasText: message })).toBeVisible();
-}
-
-/**
- * 画面の Select（`.app-select`）を、いま表示している文言（プレースホルダー含む）で見つける。
- *
- * @param scope 探す範囲
- * @param shownText Select に今出ている文言
- * @returns Select のロケーター
- */
-export function selectShowing(scope: Page | Locator, shownText: string): Locator {
-  return scope.locator('.app-select').filter({ hasText: shownText }).first();
 }
 
 /**

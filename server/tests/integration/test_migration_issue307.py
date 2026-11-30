@@ -4,42 +4,17 @@ PostgreSQL ではなくインメモリ SQLite に移行前のテーブルを作�
 `upgrade()`・`downgrade()` をそのまま実行して、データの移行と戻しを確かめる。
 """
 
-import importlib.util
 import uuid
-from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
-from types import ModuleType
 
 import pytest
 import sqlalchemy as sa
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
+from tests.helpers import load_migration, run_migration
 
-_MIGRATION_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "alembic"
-    / "versions"
-    / "issue307_split_library_contents.py"
-)
+_MIGRATION_FILE = "issue307_split_library_contents.py"
 _TENANT_ID = "tenant-migration"
 _CREATED_AT = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 _UPDATED_AT = datetime(2026, 2, 3, 4, 5, 6, tzinfo=UTC)
-
-
-def _load_migration() -> ModuleType:
-    """マイグレーションのファイルをモジュールとして読み込む。
-
-    Returns
-    -------
-    ModuleType
-        読み込んだマイグレーションのモジュール。
-    """
-    spec = importlib.util.spec_from_file_location("issue307", _MIGRATION_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def _create_pre_migration_libraries(connection: sa.Connection) -> sa.Table:
@@ -115,31 +90,6 @@ def _insert_library(
     return library_id
 
 
-@pytest.fixture
-def connection() -> Iterator[sa.Connection]:
-    """移行前の `libraries` を持つインメモリ SQLite の接続。"""
-    engine = sa.create_engine("sqlite://")
-    with engine.begin() as conn:
-        yield conn
-    engine.dispose()
-
-
-def _run(connection: sa.Connection, direction: str) -> None:
-    """マイグレーションの `upgrade` または `downgrade` を実行する。
-
-    Parameters
-    ----------
-    connection : sa.Connection
-        接続。
-    direction : str
-        `"upgrade"` または `"downgrade"`。
-    """
-    migration = _load_migration()
-    context = MigrationContext.configure(connection)
-    with Operations.context(context):
-        getattr(migration, direction)()
-
-
 def _reflect(connection: sa.Connection, name: str) -> sa.Table:
     """テーブルの現在の定義を読み取る。
 
@@ -158,12 +108,29 @@ def _reflect(connection: sa.Connection, name: str) -> sa.Table:
     return sa.Table(name, sa.MetaData(), autoload_with=connection)
 
 
+@pytest.fixture
+def connection(sqlite_connection: sa.Connection) -> sa.Connection:
+    """移行前の `libraries` を作る前の、インメモリ SQLite の接続。
+
+    Parameters
+    ----------
+    sqlite_connection : sa.Connection
+        共通の、トランザクションを開いた同期の SQLite 接続。
+
+    Returns
+    -------
+    sa.Connection
+        そのままの接続（テーブルは各テストで作る）。
+    """
+    return sqlite_connection
+
+
 class TestMigrationIssue307:
     """マイグレーション issue307 のテスト"""
 
     def test_revision_follows_head_023(self) -> None:
         """revision が issue307、down_revision が 023 であること"""
-        migration = _load_migration()
+        migration = load_migration(_MIGRATION_FILE)
 
         assert migration.revision == "issue307"
         assert migration.down_revision == "023"
@@ -177,7 +144,7 @@ class TestMigrationIssue307:
         _insert_library(connection, libraries, "なし", None)
         empty_content = _insert_library(connection, libraries, "空", "")
 
-        _run(connection, "upgrade")
+        run_migration(connection, _MIGRATION_FILE, "upgrade")
 
         # SQLite では `UUID` 型名が NUMERIC として反映されてしまうため、生SQLで読む
         rows = {
@@ -206,7 +173,7 @@ class TestMigrationIssue307:
         """移行後はタイトルが NULL のライブラリ（スタブ）を入れられること"""
         _create_pre_migration_libraries(connection)
 
-        _run(connection, "upgrade")
+        run_migration(connection, _MIGRATION_FILE, "upgrade")
 
         migrated = _reflect(connection, "libraries")
         _insert_library(connection, migrated, None, None)
@@ -224,11 +191,11 @@ class TestMigrationIssue307:
         libraries = _create_pre_migration_libraries(connection)
         with_content = _insert_library(connection, libraries, "あり", "# 本文")
         without_content = _insert_library(connection, libraries, "なし", None)
-        _run(connection, "upgrade")
+        run_migration(connection, _MIGRATION_FILE, "upgrade")
         migrated = _reflect(connection, "libraries")
         stub = _insert_library(connection, migrated, None, None)
 
-        _run(connection, "downgrade")
+        run_migration(connection, _MIGRATION_FILE, "downgrade")
 
         restored = _reflect(connection, "libraries")
         rows = {
@@ -252,8 +219,8 @@ class TestMigrationIssue307:
             _insert_library(connection, libraries, "C", ""): ("C", ""),
         }
 
-        _run(connection, "upgrade")
-        _run(connection, "downgrade")
+        run_migration(connection, _MIGRATION_FILE, "upgrade")
+        run_migration(connection, _MIGRATION_FILE, "downgrade")
 
         restored = _reflect(connection, "libraries")
         actual = {

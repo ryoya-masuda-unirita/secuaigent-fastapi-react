@@ -1,116 +1,53 @@
-from uuid import uuid4
-
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
-from app.core.security import create_access_token
-from app.main import app
 from app.models.assistant import Assistant, AssistantType
 from app.models.group import Group, GroupUser
 from app.models.room import Room
 from app.models.share import Share, ShareRoom
 from app.models.tenant import Tenant
-from app.models.user import User, UserRole
+from app.models.user import User
 from sqlalchemy.ext.asyncio import AsyncSession
-
-
-def _tenant(tenant_id: str) -> Tenant:
-    """テスト用のテナントを作る
-
-    Parameters
-    ----------
-    tenant_id : str
-        テナントID（名前にも同じ値を使う）
-
-    Returns
-    -------
-    Tenant
-        パスワードポリシーを設定した未保存のテナント
-    """
-    return Tenant(
-        id=tenant_id,
-        name=tenant_id,
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
+from tests.integration.factories import (
+    auth_headers,
+    build_user,
+    create_tenant,
+    create_user,
+)
 
 
 @pytest.fixture
 async def shares_tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    tenant = _tenant("tenant-shares-test")
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
+    return await create_tenant(session, "tenant-shares-test")
 
 
 @pytest.fixture
 async def other_tenant(session: AsyncSession) -> Tenant:
     """別テナント（テナント分離の確認用）"""
-    tenant = _tenant("tenant-shares-other")
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
+    return await create_tenant(session, "tenant-shares-other")
 
 
 @pytest.fixture
 async def room_owner_user(session: AsyncSession, shares_tenant: Tenant) -> User:
     """ルームの所有者ユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=shares_tenant.id,
-        login_id="share-owner",
-        name="Room Owner",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
+    return await create_user(session, shares_tenant.id, "share-owner", "Room Owner")
 
 
 @pytest.fixture
 async def group_member_user(session: AsyncSession, shares_tenant: Tenant) -> User:
     """グループに所属するユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=shares_tenant.id,
-        login_id="share-group-member",
-        name="Group Member",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, shares_tenant.id, "share-group-member", "Group Member"
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
 async def unrelated_user(session: AsyncSession, shares_tenant: Tenant) -> User:
     """共有に無関係なユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=shares_tenant.id,
-        login_id="share-unrelated",
-        name="Unrelated User",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, shares_tenant.id, "share-unrelated", "Unrelated User"
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
@@ -190,29 +127,10 @@ async def owned_share(
     return share
 
 
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """認証済みリクエスト用のヘッダーを作る
-
-    Parameters
-    ----------
-    login_id : str
-        アクセストークンの対象ユーザーのログインID
-    tenant_id : str
-        テナントID（トークンと X-Tenant-ID ヘッダーに使う）
-
-    Returns
-    -------
-    dict[str, str]
-        Authorization と X-Tenant-ID を含むヘッダー
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
-
-
 @pytest.fixture
 def owner_headers(room_owner_user: User, shares_tenant: Tenant) -> dict[str, str]:
     """ルーム所有者の認証ヘッダー"""
-    return _headers(room_owner_user.login_id, shares_tenant.id)
+    return auth_headers(room_owner_user.login_id, shares_tenant.id)
 
 
 @pytest.fixture
@@ -220,7 +138,7 @@ def group_member_headers(
     group_member_user: User, shares_tenant: Tenant
 ) -> dict[str, str]:
     """グループ所属ユーザーの認証ヘッダー"""
-    return _headers(group_member_user.login_id, shares_tenant.id)
+    return auth_headers(group_member_user.login_id, shares_tenant.id)
 
 
 @pytest.fixture
@@ -228,16 +146,9 @@ def unrelated_user_headers(
     unrelated_user: User, shares_tenant: Tenant
 ) -> dict[str, str]:
     """無関係なユーザーの認証ヘッダー"""
-    return _headers(unrelated_user.login_id, shares_tenant.id)
+    return auth_headers(unrelated_user.login_id, shares_tenant.id)
 
 
-@pytest.fixture
-def client(override_get_session: None) -> AsyncClient:
-    """テスト用の非同期 HTTP クライアント"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
-
-@pytest.mark.asyncio
 class TestShareRouter:
     """共有 API のテスト"""
 
@@ -467,13 +378,8 @@ class TestShareRouter:
             owner_headers: dict[str, str],
         ) -> None:
             """別テナントの共有リンクIDを指定した操作が404になること"""
-            other_tenant_user = User(
-                id=uuid4(),
-                tenant_id=other_tenant.id,
-                login_id="other-tenant-owner",
-                name="Other Tenant Owner",
-                role=UserRole.USER,
-                is_required_password_reset=False,
+            other_tenant_user = build_user(
+                other_tenant.id, "other-tenant-owner", "Other Tenant Owner"
             )
             session.add(other_tenant_user)
             await session.commit()

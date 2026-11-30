@@ -328,16 +328,6 @@ class GraphRagRuntimeResourceSet:
         """
         return self._graph_name
 
-    def ingestion_tables(self) -> tuple[str, ...]:
-        """取り込みで使うテーブル名を返す。
-
-        Returns
-        -------
-        tuple[str, ...]
-            テーブル名。
-        """
-        return _RUNTIME_TABLES
-
     def foundation_tables(self) -> tuple[str, ...]:
         """基盤スキーマのテーブル名を返す。
 
@@ -417,16 +407,6 @@ class GraphRagRuntimeResourceSet:
             インデックス名。
         """
         return _BTREE_INDEXES
-
-    def runtime_indexes(self) -> tuple[str, ...]:
-        """ランタイムのインデックス名（PGroonga → B-tree）を返す。
-
-        Returns
-        -------
-        tuple[str, ...]
-            インデックス名。
-        """
-        return _PGROONGA_INDEXES + _BTREE_INDEXES
 
     def resource_names(self) -> tuple[str, ...]:
         """確認対象のリソース名の一覧を返す（`種類:名前` 形式）。

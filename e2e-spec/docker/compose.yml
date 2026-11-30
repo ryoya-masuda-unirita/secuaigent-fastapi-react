@@ -1,8 +1,8 @@
 # e2e-spec（移植元の結合テスト項目書どおりに動くかを確かめる E2E）の専用環境。
-# `npm run env:up`（src/environment.ts）が、プロジェクト名 naw-e2e-spec・別ポートで、リポジトリのルートを基準に起動する。
-# 手元の開発環境（ルートの docker-compose.yml、secuaigent-*）・e2e-explorer には触れない（プロジェクト名・ポート・イメージ名・ボリュームが別）。
+# `npm run env:up`（src/environment.ts）が、プロジェクト名 secuaigent-e2e-spec・別ポートで、リポジトリのルートを基準に起動する。
+# 手元の開発環境（ルートの docker-compose.yml の secuaigent-postgres など）・e2e-explorer には触れない（プロジェクト名・ポート・イメージ名・ボリュームが別）。
 # ルートの compose と違い、backend は本番用のイメージ（server/Dockerfile）で、画面はビルド済みの静的ファイル（nginx）で配信する（#417）。
-name: naw-e2e-spec
+name: secuaigent-e2e-spec
 
 x-backend-env: &backend-env
   DATABASE_URL: postgresql+asyncpg://root:root@postgres:5432/postgres
@@ -64,7 +64,7 @@ services:
     build:
       context: ./server
       dockerfile: Dockerfile
-    image: ${E2E_SPEC_BACKEND_IMAGE:-naw-e2e-spec-backend}
+    image: ${E2E_SPEC_BACKEND_IMAGE:-secuaigent-e2e-spec-backend}
     environment: *backend-env
     command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
     depends_on:
@@ -86,7 +86,7 @@ services:
 
   # FastAPI の backend
   backend:
-    image: ${E2E_SPEC_BACKEND_IMAGE:-naw-e2e-spec-backend}
+    image: ${E2E_SPEC_BACKEND_IMAGE:-secuaigent-e2e-spec-backend}
     environment: *backend-env
     ports:
       - "127.0.0.1:${E2E_SPEC_BACKEND_PORT:-58100}:8000"
@@ -106,7 +106,7 @@ services:
   # チャットの回答用の LLM のモック（Azure OpenAI 互換。最後のユーザー発話をエコーする）。
   # テナントの接続先（tenant_endpoints）を spec-seed.sql でここに向ける。新しいイメージは作らず、backend のイメージ（Python）で動かす
   llm-mock:
-    image: ${E2E_SPEC_BACKEND_IMAGE:-naw-e2e-spec-backend}
+    image: ${E2E_SPEC_BACKEND_IMAGE:-secuaigent-e2e-spec-backend}
     command: ["python", "/mock/llm_mock.py"]
     volumes:
       - ./e2e-spec/docker/llm_mock.py:/mock/llm_mock.py:ro

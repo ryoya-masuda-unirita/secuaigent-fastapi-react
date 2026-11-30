@@ -1,13 +1,10 @@
 import re
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import func, select
 
-from app.core.security import create_access_token
-from app.main import app
 from app.models.group import Group, GroupUser
 from app.models.prompt_template import (
     NAME_MAX_LENGTH,
@@ -15,103 +12,31 @@ from app.models.prompt_template import (
     PromptTemplate,
 )
 from app.models.tenant import Tenant
-from app.models.user import User, UserRole
+from app.models.user import User
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.integration.factories import auth_headers, create_tenant, create_user
 
 
 @pytest.fixture
 async def tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    t = Tenant(
-        id="tenant-prompt-templates-test",
-        name="Prompt Templates Test Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
+    return await create_tenant(
+        session, "tenant-prompt-templates-test", name="Prompt Templates Test Tenant"
     )
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
 
 
 @pytest.fixture
 async def other_tenant(session: AsyncSession) -> Tenant:
     """他テナント（テナント分離確認用）"""
-    t = Tenant(
-        id="tenant-prompt-templates-other",
-        name="Other Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
+    return await create_tenant(
+        session, "tenant-prompt-templates-other", name="Other Tenant"
     )
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
-
-
-@pytest.fixture
-async def admin_user(session: AsyncSession, tenant: Tenant) -> User:
-    """テスト用テナント管理者"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="admin-test",
-        name="Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
-
-
-@pytest.fixture
-async def member_user(session: AsyncSession, tenant: Tenant) -> User:
-    """テスト用一般ユーザー（グループ所属想定）"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="member-test",
-        name="Member",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
 
 
 @pytest.fixture
 async def other_user(session: AsyncSession, tenant: Tenant) -> User:
     """テスト用一般ユーザー（未所属想定）"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="other-test",
-        name="Other",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
+    return await create_user(session, tenant.id, "other-test", "Other")
 
 
 @pytest.fixture
@@ -220,50 +145,12 @@ async def other_tenant_template(
     return t
 
 
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """認証ヘッダーとテナントIDヘッダーを組み立てる。
-
-    Parameters
-    ----------
-    login_id : str
-        ログインID。
-    tenant_id : str
-        テナントID。
-
-    Returns
-    -------
-    dict[str, str]
-        `Authorization` と `X-Tenant-ID` を含むヘッダー。
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
-
-
-@pytest.fixture
-def admin_headers(admin_user: User, tenant: Tenant) -> dict[str, str]:
-    """管理者のリクエスト用ヘッダーを返す。"""
-    return _headers(admin_user.login_id, tenant.id)
-
-
-@pytest.fixture
-def member_headers(member_user: User, tenant: Tenant) -> dict[str, str]:
-    """一般メンバーのリクエスト用ヘッダーを返す。"""
-    return _headers(member_user.login_id, tenant.id)
-
-
 @pytest.fixture
 def other_headers(other_user: User, tenant: Tenant) -> dict[str, str]:
     """別テナントのユーザーのリクエスト用ヘッダーを返す。"""
-    return _headers(other_user.login_id, tenant.id)
+    return auth_headers(other_user.login_id, tenant.id)
 
 
-@pytest.fixture
-def client(override_get_session: None) -> AsyncClient:
-    """DBセッションを差し替えたテスト用のHTTPクライアントを返す。"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
-
-@pytest.mark.asyncio
 class TestGetPromptTemplates:
     """GET /api/prompt-templates"""
 
@@ -326,7 +213,7 @@ class TestGetPromptTemplates:
         async with client as c:
             response = await c.get(
                 "/api/prompt-templates",
-                headers=_headers(member_user.login_id, tenant.id),
+                headers=auth_headers(member_user.login_id, tenant.id),
             )
 
         assert response.status_code == 200
@@ -418,7 +305,6 @@ class TestGetPromptTemplates:
         assert response.json()["size"] == 20
 
 
-@pytest.mark.asyncio
 class TestGetAdminPromptTemplates:
     """GET /api/admin/prompt-templates"""
 
@@ -617,7 +503,6 @@ async def _get_admin_template_names(
     return [t["name"] for t in response.json()["content"]]
 
 
-@pytest.mark.asyncio
 class TestGetAdminPromptTemplatesSort:
     """GET /api/admin/prompt-templates の sort パラメータ"""
 
@@ -774,7 +659,6 @@ class TestGetAdminPromptTemplatesSort:
         assert ids == [earlier_id, later_id]
 
 
-@pytest.mark.asyncio
 class TestCreatePromptTemplate:
     """POST /api/admin/prompt-templates"""
 
@@ -854,7 +738,6 @@ class TestCreatePromptTemplate:
         assert response.status_code == 403
 
 
-@pytest.mark.asyncio
 class TestUpdatePromptTemplate:
     """PATCH /api/admin/prompt-templates/{templateId}"""
 
@@ -959,7 +842,6 @@ def _template_body(name: str) -> dict[str, str | None]:
     return {"name": name, "description": None, "systemPrompt": "prompt"}
 
 
-@pytest.mark.asyncio
 class TestPromptTemplateNameMaxLength:
     """テンプレート名の上限（DBカラムと同じ32文字）の検証（Issue #171）"""
 
@@ -1072,7 +954,6 @@ class TestPromptTemplateNameMaxLength:
         assert template.name == "Template A"
 
 
-@pytest.mark.asyncio
 class TestDeletePromptTemplate:
     """DELETE /api/admin/prompt-templates/{id}"""
 
@@ -1128,7 +1009,6 @@ class TestDeletePromptTemplate:
         assert response.status_code == 403
 
 
-@pytest.mark.asyncio
 class TestGetPromptTemplatesTieBreaker:
     """GET /api/prompt-templates の同値の並び（Issue #225）"""
 
@@ -1173,7 +1053,6 @@ class TestGetPromptTemplatesTieBreaker:
         assert ids == sorted((t.id for t in templates), reverse=True)
 
 
-@pytest.mark.asyncio
 class TestPromptTemplateUpdatedAtTimezone:
     """一覧の updatedAt をタイムゾーン付きで返すこと（NAW-1480）"""
 

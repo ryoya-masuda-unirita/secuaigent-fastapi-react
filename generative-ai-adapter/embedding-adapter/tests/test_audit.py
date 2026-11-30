@@ -277,7 +277,7 @@ def test_path_validator_rejects_invalid_directories(tmp_path: Path) -> None:
 
 
 def test_path_validator_blank_and_windows_paths(tmp_path: Path) -> None:
-    """空は何もせず、Windows パスは非 Windows では検証を省くこと"""
+    """空は何もせず、Windows パスは非 Windows では検証を省くこと（どちらも例外を出さないこと）"""
     RejectAuditPathValidator.validate_configured_path_string(None)
     RejectAuditPathValidator.validate_configured_path_string("   ")
     if os.name != "nt":
@@ -454,7 +454,7 @@ def test_metrics_skip_disabled_rejected_and_not_processed(tmp_path: Path) -> Non
 
 
 def test_metrics_write_failure_does_not_raise(tmp_path: Path) -> None:
-    """書き込みに失敗しても例外にならないこと"""
+    """書き込みに失敗しても例外を出さないこと"""
     root = _root(tmp_path)
     (root / "graph-candidate-repair-metrics-20260626T153045Z.json").mkdir()
     session = _metrics_session(root)

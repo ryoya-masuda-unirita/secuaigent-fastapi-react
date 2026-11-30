@@ -13,8 +13,6 @@ from generative_ai_core.resource import (
     CoreDerivedResourceTargetKind,
 )
 
-from retrieval_adapter.adapterconfig import RetrievalVectorDbProperties
-
 DEFAULT_GRAPH_NAME = "secuaigent_core_graph"
 LEGACY_GRAPH_NAME = "embedding_graph"
 MAX_GRAPH_NAME_LENGTH = 63
@@ -127,31 +125,6 @@ class GraphRagSearchSetting:
         if enabled and validate_name:
             self._require_graph_or_table_name_when_graph_search_active()
             validate_graph_name(self.effective_graph_name())
-
-    @classmethod
-    def from_vector_db(
-        cls, vector_db_config: RetrievalVectorDbProperties | None
-    ) -> "GraphRagSearchSetting":
-        """ベクトルDB のプロパティから設定を作る。
-
-        Parameters
-        ----------
-        vector_db_config : RetrievalVectorDbProperties | None
-            ベクトルDB のプロパティ。
-
-        Returns
-        -------
-        GraphRagSearchSetting
-            設定。
-        """
-        if vector_db_config is None:
-            return cls.disabled(None)
-        return cls.from_properties(
-            vector_db_config.graph_write_enabled,
-            vector_db_config.graph_name,
-            vector_db_config.vendor_name,
-            vector_db_config.table_name,
-        )
 
     @classmethod
     def from_properties(

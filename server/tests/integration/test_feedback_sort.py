@@ -4,7 +4,7 @@
 """
 
 from datetime import datetime, timedelta, timezone
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 from httpx import AsyncClient
@@ -18,8 +18,8 @@ from app.models.file import File, FileStatus
 from app.models.index import Index, IndexType
 from app.models.message import Message, MessageFeedback, MessageRating
 from app.models.room import Room, RoomRating
-from app.models.tenant import Tenant
 from app.models.user import User, UserRole
+from tests.integration.factories import build_tenant, build_user
 
 _TENANT_ID = "tenant-feedback-sort"
 _MESSAGE_URL = "/api/admin/feedbackMessage"
@@ -31,29 +31,10 @@ _ROOM_ASSISTANT_ID = "a-room"
 @pytest.fixture
 async def admin_headers(session: AsyncSession) -> dict[str, str]:
     """テナントとテナント管理者を作り、認証ヘッダーを返す。"""
-    session.add(
-        Tenant(
-            id=_TENANT_ID,
-            name=_TENANT_ID,
-            owner="admin",
-            pw_policy_min_length=8,
-            pw_policy_use_uppercase=True,
-            pw_policy_use_lowercase=True,
-            pw_policy_use_digits=True,
-            pw_policy_use_symbols=True,
-            pw_policy_valid_symbols="!@#$",
-            pw_validity_period_days=90,
-            pw_histories_limit=3,
-        )
-    )
+    session.add(build_tenant(_TENANT_ID))
     await session.commit()
-    user = User(
-        id=uuid4(),
-        tenant_id=_TENANT_ID,
-        login_id="feedback-sort-admin",
-        name="Feedback Sort Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
+    user = build_user(
+        _TENANT_ID, "feedback-sort-admin", "Feedback Sort Admin", UserRole.ADMIN
     )
     session.add(user)
     await session.commit()

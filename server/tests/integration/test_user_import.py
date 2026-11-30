@@ -3,11 +3,10 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import func, select
 
 from app.core.security import create_access_token, hash_password
-from app.main import app
 from app.models.group import Group, GroupUser
 from app.models.password_history import PasswordHistory
 from app.models.tenant import Tenant
@@ -17,84 +16,37 @@ from app.services.user_import_service import REMOVED_COLUMN_CREATE_LOGIN_KEY_MES
 from app.services.user_import_listener import UserImportListener
 from sqlalchemy.ext.asyncio import AsyncSession
 from collections.abc import Iterator
+from tests.integration.factories import build_user, create_tenant, create_user
 
 
 @pytest.fixture
 async def import_tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    tenant = Tenant(
-        id="tenant-user-import-test",
-        name="User Import Test Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
+    return await create_tenant(
+        session, "tenant-user-import-test", name="User Import Test Tenant"
     )
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
 
 
 @pytest.fixture
 async def other_tenant(session: AsyncSession) -> Tenant:
     """別テナント（テナント分離の確認用）"""
-    tenant = Tenant(
-        id="tenant-user-import-other",
-        name="Other User Import Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
+    return await create_tenant(
+        session, "tenant-user-import-other", name="Other User Import Tenant"
     )
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
 
 
 @pytest.fixture
 async def import_admin_user(session: AsyncSession, import_tenant: Tenant) -> User:
     """インポートを実行する管理者ユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=import_tenant.id,
-        login_id="import-admin",
-        name="Import Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
+    return await create_user(
+        session, import_tenant.id, "import-admin", "Import Admin", UserRole.ADMIN
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
 async def import_normal_user(session: AsyncSession, import_tenant: Tenant) -> User:
     """管理者ではない一般ユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=import_tenant.id,
-        login_id="import-user",
-        name="Import User",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
+    return await create_user(session, import_tenant.id, "import-user", "Import User")
 
 
 @pytest.fixture
@@ -109,12 +61,6 @@ def user_headers(import_normal_user: User, import_tenant: Tenant) -> dict[str, s
     """一般ユーザーの認証ヘッダー"""
     token = create_access_token(import_normal_user.login_id, import_tenant.id)
     return {"Authorization": f"Bearer {token}", "X-Tenant-ID": import_tenant.id}
-
-
-@pytest.fixture
-def client(override_get_session: None) -> AsyncClient:
-    """テスト用の非同期 HTTP クライアント"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
 class _FakeUserImportStorage:
@@ -243,7 +189,6 @@ def _csv_file(
     return {"file": (filename, content.encode(), "text/csv")}
 
 
-@pytest.mark.asyncio
 class TestUserImport:
     """ユーザーインポート API のテスト"""
 
@@ -306,14 +251,7 @@ class TestUserImport:
         mock_user_import_infra: list[str],
     ) -> None:
         """既存ユーザーの更新時は名前・ロールのみ更新されパスワードは変更されないこと"""
-        user = User(
-            id=uuid4(),
-            tenant_id=import_tenant.id,
-            login_id="existing-import",
-            name="Before",
-            role=UserRole.USER,
-            is_required_password_reset=False,
-        )
+        user = build_user(import_tenant.id, "existing-import", "Before")
         session.add(user)
         await session.flush()
         session.add(
@@ -363,14 +301,7 @@ class TestUserImport:
         """CSVのgroupIdsで既存のグループ所属がCSV指定の内容に置き換わること"""
         old_group = Group(tenant_id=import_tenant.id, name="Old Group")
         new_group = Group(tenant_id=import_tenant.id, name="New Group")
-        user = User(
-            id=uuid4(),
-            tenant_id=import_tenant.id,
-            login_id="group-import",
-            name="Group Import",
-            role=UserRole.USER,
-            is_required_password_reset=False,
-        )
+        user = build_user(import_tenant.id, "group-import", "Group Import")
         session.add_all([old_group, new_group, user])
         await session.commit()
         session.add(

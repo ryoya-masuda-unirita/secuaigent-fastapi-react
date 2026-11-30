@@ -2,13 +2,11 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
-from app.core.security import create_access_token
-from app.main import app
 from app.models.assistant import Assistant, AssistantEndpoint, AssistantType
 from app.models.group import Group, GroupUser
 from app.models.library import (
@@ -26,120 +24,55 @@ from app.models.user import User, UserRole
 from app.core.library_title import LOCAL_TITLE_MARKER
 from app.repositories.library_repository import LibraryRepository
 from typing import Any
+from tests.integration.factories import auth_headers, create_tenant, create_user
 
 LIBRARY_CONTENT = "# 契約書まとめ\n本文"
-
-
-def _tenant(tenant_id: str) -> Tenant:
-    """テスト用のテナントを作る。
-
-    Parameters
-    ----------
-    tenant_id : str
-        テナントID。
-
-    Returns
-    -------
-    Tenant
-        パスワードポリシー等を埋めたテナント。
-    """
-    return Tenant(
-        id=tenant_id,
-        name=tenant_id,
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
 
 
 @pytest.fixture
 async def lib_tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    tenant = _tenant("tenant-libraries-test")
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
+    return await create_tenant(session, "tenant-libraries-test")
 
 
 @pytest.fixture
 async def other_tenant(session: AsyncSession) -> Tenant:
     """他テナント（テナント分離確認用）"""
-    tenant = _tenant("tenant-libraries-other")
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
-
-
-def _user(
-    tenant_id: str, login_id: str, name: str, role: UserRole = UserRole.USER
-) -> User:
-    """テスト用のユーザーを作る。"""
-    return User(
-        id=uuid4(),
-        tenant_id=tenant_id,
-        login_id=login_id,
-        name=name,
-        role=role,
-        is_required_password_reset=False,
-    )
+    return await create_tenant(session, "tenant-libraries-other")
 
 
 @pytest.fixture
 async def owner_user(session: AsyncSession, lib_tenant: Tenant) -> User:
     """ライブラリ・ルームの所有者ユーザー"""
-    user = _user(lib_tenant.id, "lib-owner", "Owner")
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
+    return await create_user(session, lib_tenant.id, "lib-owner", "Owner")
 
 
 @pytest.fixture
 async def group_member_user(session: AsyncSession, lib_tenant: Tenant) -> User:
     """所有者の所属グループとは別に、共有先グループに所属するユーザー"""
-    user = _user(lib_tenant.id, "lib-group-member", "Group Member")
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
+    return await create_user(session, lib_tenant.id, "lib-group-member", "Group Member")
 
 
 @pytest.fixture
 async def unrelated_user(session: AsyncSession, lib_tenant: Tenant) -> User:
     """所有者でも共有先グループメンバーでもないユーザー"""
-    user = _user(lib_tenant.id, "lib-unrelated", "Unrelated")
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
+    return await create_user(session, lib_tenant.id, "lib-unrelated", "Unrelated")
 
 
 @pytest.fixture
 async def admin_user(session: AsyncSession, lib_tenant: Tenant) -> User:
     """テナント管理者ユーザー"""
-    user = _user(lib_tenant.id, "lib-admin", "Admin", role=UserRole.ADMIN)
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
+    return await create_user(
+        session, lib_tenant.id, "lib-admin", "Admin", role=UserRole.ADMIN
+    )
 
 
 @pytest.fixture
 async def system_user(session: AsyncSession, lib_tenant: Tenant) -> User:
     """SYSTEMロールユーザー（ADMIN同様のルーム閲覧バイパス対象）"""
-    user = _user(lib_tenant.id, "lib-system", "System", role=UserRole.SYSTEM)
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
+    return await create_user(
+        session, lib_tenant.id, "lib-system", "System", role=UserRole.SYSTEM
+    )
 
 
 @pytest.fixture
@@ -262,53 +195,28 @@ async def other_tenant_library_tag(
     return tag
 
 
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """認証ヘッダーとテナントIDヘッダーを作る。
-
-    Parameters
-    ----------
-    login_id : str
-        ログインID。
-    tenant_id : str
-        テナントID。
-
-    Returns
-    -------
-    dict[str, str]
-        `Authorization` と `X-Tenant-ID` のヘッダー。
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
-
-
 @pytest.fixture
 def owner_headers(owner_user: User, lib_tenant: Tenant) -> dict[str, str]:
     """ライブラリ所有者のリクエストヘッダー"""
-    return _headers(owner_user.login_id, lib_tenant.id)
+    return auth_headers(owner_user.login_id, lib_tenant.id)
 
 
 @pytest.fixture
 def group_member_headers(group_member_user: User, lib_tenant: Tenant) -> dict[str, str]:
     """共有先グループのメンバーのリクエストヘッダー"""
-    return _headers(group_member_user.login_id, lib_tenant.id)
+    return auth_headers(group_member_user.login_id, lib_tenant.id)
 
 
 @pytest.fixture
 def unrelated_headers(unrelated_user: User, lib_tenant: Tenant) -> dict[str, str]:
     """無関係なユーザーのリクエストヘッダー"""
-    return _headers(unrelated_user.login_id, lib_tenant.id)
+    return auth_headers(unrelated_user.login_id, lib_tenant.id)
 
 
 @pytest.fixture
 def admin_headers(admin_user: User, lib_tenant: Tenant) -> dict[str, str]:
     """テナント管理者のリクエストヘッダー"""
-    return _headers(admin_user.login_id, lib_tenant.id)
-
-
-@pytest.fixture
-def client(override_get_session: None) -> AsyncClient:
-    """ASGITransport を利用したテストクライアント"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    return auth_headers(admin_user.login_id, lib_tenant.id)
 
 
 async def _mapped_tag_ids(session: AsyncSession, library_id: UUID) -> list[str]:
@@ -336,7 +244,6 @@ async def _mapped_tag_ids(session: AsyncSession, library_id: UUID) -> list[str]:
     return list(result.scalars().all())
 
 
-@pytest.mark.asyncio
 class TestListLibraries:
     """GET /api/libraries"""
 
@@ -678,7 +585,6 @@ class TestListLibraries:
         assert response.status_code == 200
 
 
-@pytest.mark.asyncio
 class TestListLibrariesByRoom:
     """GET /api/libraries/{roomId}/list"""
 
@@ -778,7 +684,7 @@ class TestListLibrariesByRoom:
         library: Library,
     ) -> None:
         """SYSTEMロールも所有者でなくても一覧を取得できること（ADMIN同様のバイパス対象）"""
-        system_headers = _headers(system_user.login_id, lib_tenant.id)
+        system_headers = auth_headers(system_user.login_id, lib_tenant.id)
         async with client as c:
             response = await c.get(
                 f"/api/libraries/{room.id}/list", headers=system_headers
@@ -814,7 +720,6 @@ class TestListLibrariesByRoom:
         assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 class TestGetLibrary:
     """GET /api/libraries/{libraryId}"""
 
@@ -986,7 +891,6 @@ class TestGetLibrary:
         assert response.status_code in (401, 403, 404)
 
 
-@pytest.mark.asyncio
 class TestGetLibraryContent:
     """GET /api/libraries/{libraryId}/content"""
 
@@ -1107,7 +1011,6 @@ class TestGetLibraryContent:
         assert response.status_code == 401
 
 
-@pytest.mark.asyncio
 class TestCreateLibraryStub:
     """POST /api/libraries"""
 
@@ -1189,7 +1092,6 @@ class TestCreateLibraryStub:
         assert response.status_code == 401
 
 
-@pytest.mark.asyncio
 class TestUpdateLibraryTitle:
     """PATCH /api/libraries/{libraryId}/title"""
 
@@ -1294,7 +1196,6 @@ class TestUpdateLibraryTitle:
         )
 
 
-@pytest.mark.asyncio
 class TestCreateWithContent:
     """LibraryRepository.create_with_content"""
 
@@ -1349,7 +1250,6 @@ class TestCreateWithContent:
         assert failing_session.add.call_count == 2
 
 
-@pytest.mark.asyncio
 class TestUpdateLibrary:
     """PUT /api/libraries/{libraryId}"""
 
@@ -1621,7 +1521,6 @@ class TestUpdateLibrary:
         assert response.status_code == 400
 
 
-@pytest.mark.asyncio
 class TestDeleteLibrary:
     """DELETE /api/libraries/{libraryId}"""
 
@@ -1755,7 +1654,6 @@ async def _library_with(
     return lib
 
 
-@pytest.mark.asyncio
 class TestSecureLibraryTitle:
     """セキュアアシスタントのライブラリのタイトル（NAW-1471）"""
 

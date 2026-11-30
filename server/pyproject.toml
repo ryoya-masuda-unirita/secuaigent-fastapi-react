@@ -58,11 +58,6 @@ extend-select = ["D101", "D102", "D103", "D105", "D106", "D107", "D417"]
 # NumPy 形式（Parameters / Returns / Raises の節）で書く。D417 は Parameters 節を見て判定する
 convention = "numpy"
 
-[tool.ruff.lint.per-file-ignores]
-# sys.path.insert() を先に実行してからimportする意図的な構造のため、
-# 「モジュールレベルのimportがファイル先頭にない」という指摘を無効化する。
-"tests/unit/conftest.py" = ["E402"]
-
 [tool.mypy]
 # 標準実行コマンド: `cd server && uv run mypy app tests`
 # `files` も明示しておくことで、引数なしの `uv run mypy` でも同じ対象範囲になる。

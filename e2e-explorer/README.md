@@ -135,10 +135,11 @@ npm run env:down                                          # 破棄（データ�
 | `migrate` | backend のイメージで `alembic upgrade head` | なし |
 | `seed` | `server/seed.sql` を投入 | なし |
 | `backend` | `server/Dockerfile`（本番用）で作ったイメージ | `127.0.0.1:58000` |
-| `frontend` | 今の `client/` を Vite の開発サーバーで動かす | `127.0.0.1:55173` |
+| `frontend` | 今の `client/` を Vite の開発サーバーで動かす（`client/Dockerfile.dev`。ルートの開発環境と同じ） | `127.0.0.1:55173` |
 
 - frontend を開発サーバーで動かすのは、React の開発時の警告もコンソールのエラーとして拾うためです
-- compose のプロジェクト名は `naw-e2e-explorer` です。ルートの `docker-compose.yml`（`secuaigent-postgres` など）とは名前・ポート・データが別で、**既存のローカル環境には触れません**
+- compose のプロジェクト名は `secuaigent-e2e-explorer` です。ルートの `docker-compose.yml`（`secuaigent-postgres` など）とは名前・ポート・データが別で、**既存のローカル環境には触れません**
+  - プロジェクト名は #664 で `naw-e2e-explorer` から変えました。旧名の環境が残っていたら、`docker compose -p naw-e2e-explorer down -v --remove-orphans` と `docker image rm naw-e2e-explorer-backend` で消します
 - ユーザー一括登録の SQS リスナーは止めています（LocalStack が要るため）
 - **安全策**: 対象の URL がローカル（`localhost`・`127.0.0.1`・`::1`）以外なら、`--allow-non-local-target` を付けない限り巡回を始めません。dev・本番の環境には向けないでください
 
@@ -156,7 +157,7 @@ shards/<担当範囲>/
   artifacts/           スクリーンショット（screenshot-*.png）と trace（trace-*.zip）
 ```
 
-- **担当範囲の表**: 状態・操作の数、共有で飛ばした操作、担当外への遷移、時間、仮画面の数、**終了理由**が載っています
+- **担当範囲の表**: 状態・操作の数、共有で飛ばした操作、担当外への遷移、時間、**終了理由**が載っています
   - 終了理由の `queue-empty` は、たどれる状態をたどり切ったことを表します
   - `max-actions`・`max-minutes` は、上限で止めたことを表します。調べ残しがあります
   - `error` は、途中で止まったことを表します
@@ -215,7 +216,7 @@ shards/<担当範囲>/
 
 ```
 npm run explore:all
-  ├─ 専用環境の起動（docker compose: プロジェクト名 naw-e2e-explorer）
+  ├─ 専用環境の起動（docker compose: プロジェクト名 secuaigent-e2e-explorer）
   │    PostgreSQL → alembic でマイグレーション → server/seed.sql を投入 → backend → frontend
   │    担当範囲ごとのテナント（e2e-<担当範囲>）とユーザーを作る
   ├─ 担当範囲（画面のまとまり × 権限）を、並列数ぶんのワーカーで巡回
@@ -275,7 +276,7 @@ npm run explore:all
 
 `explorer.config.json` の `groups`（画面のまとまり）と `roles`（権限）で決まります。`npm run shards` で一覧を見られます。
 
-`client/` の全画面のルート（`client/src/routes/index.tsx`。多くは「未移植」の仮画面）に合わせて、次の 9 つのまとまりに分け、権限と組み合わせた 15 の担当範囲があります。
+`client/` の全画面のルート（`client/src/routes/index.tsx`）に合わせて、次の 9 つのまとまりに分け、権限と組み合わせた 15 の担当範囲があります。
 
 - `auth`: 起点 `/auth/login`、範囲 `^/auth(/login)?$`。権限は未ログイン
 - `account`: 起点 `/auth/password/reset`、範囲 `^/auth/password/reset$`。権限は未ログイン・管理者・一般
@@ -292,16 +293,6 @@ npm run explore:all
 - `admin-tenant`: 起点 `/admin/tenant`、範囲は `/admin/tenant`・`management` 配下。権限は管理者
 
 権限は 3 つです。seed にある `ADMIN`（テナント管理者 `admin`）と `USER`（一般ユーザー `user01`。グループ管理者ではない）、未ログインです。`SYSTEM` 権限のユーザーとグループ管理者は seed にないため、対象外です。ログインする 13 の担当範囲は、`e2e-<担当範囲>` のテナントを持ちます。
-
-#### 未移植の仮画面の扱い
-
-移植が終わっていない画面は、「未移植: 〇〇（#番号）」と出す仮画面（`NotPortedPage`）です。仮画面は製品の画面ではないため、`oracle.placeholderMarkers`（既定 `未移植: `）を含む画面では、次のように扱います。
-
-- 「操作しても何も起きない」「操作できる要素がない」は、疑いにしません
-- 表示崩れ・axe は、画面ごとに同じ枠（サイドバー・ヘッダー）が出るだけなので、場所を `[未移植の仮画面]` に 1 つにまとめて記録します。枠そのものの不具合は見つかります
-- API のエラー・コンソールのエラー・画面の例外は、仮画面でも疑いにします（仮画面の文字そのもののはみ出しだけは見ません）
-- 仮画面に着いた状態の数は、レポートの担当範囲の表の「仮画面」の列に出ます
-- 画面が移植されて仮画面でなくなれば、自動で通常の判定になります
 
 ## 設定（`explorer.config.json`）
 
@@ -321,7 +312,6 @@ npm run explore:all
 | `oracle.axe` / `axeImpacts` | axe を使うか / 記録する重大度 | true / critical・serious |
 | `oracle.viewports` | 表示崩れを見る画面幅 | 1280x800・375x812 |
 | `oracle.expectedHttp` | 想定内とする 4xx（下記） | 下記 |
-| `oracle.placeholderMarkers` | 画面の文字にこれが含まれたら、未移植の仮画面として扱う | `未移植: ` |
 | `oracle.ignoreConsole` | 無視するコンソールのメッセージ（正規表現。下記） | 下記 |
 | `crawl.inputKinds` | 入れる値の種類 | 下記 |
 | `crawl.defaultMaxLength` / `longLength` | maxlength のない欄の「最大」/ 長い文字列の長さ | 255 / 5000 |
@@ -332,7 +322,7 @@ npm run explore:all
 | `tenants.perShard` / `prefix` | 担当範囲ごとにテナントを作るか / テナント ID の接頭辞 | true / `e2e-` |
 | `roles` | 権限（`anonymous: true` または `loginId`・`password`・`sourceTenantId`） | anonymous・admin・user |
 | `groups` | 画面のまとまり（`id`・`description`・`startPath`・`include`・`roles`） | 上の 9 つ |
-| `environment.composeFile` / `projectName` | 専用環境 | `docker/compose.yml` / `naw-e2e-explorer` |
+| `environment.composeFile` / `projectName` | 専用環境 | `docker/compose.yml` / `secuaigent-e2e-explorer` |
 
 表に収まらないものです。
 
@@ -369,4 +359,4 @@ npm test
 | `src/scheduler.ts` | 並列実行とまとめ |
 | `src/report.ts` | 指紋・まとめ・JSON / Markdown / HTML の出力 |
 | `src/environment.ts` / `src/tenant-sql.ts` | 専用環境の操作 / 担当範囲ごとのテナントを作る SQL |
-| `docker/` | 専用環境の compose と frontend の Dockerfile |
+| `docker/` | 専用環境の compose（frontend のイメージは `client/Dockerfile.dev` で作る） |

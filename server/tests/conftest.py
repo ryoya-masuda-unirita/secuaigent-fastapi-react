@@ -1,6 +1,14 @@
-import sys
-from pathlib import Path
+from collections.abc import AsyncIterator
 
-# backend ディレクトリを Python パスに追加
-backend_dir = Path(__file__).parent.parent
-sys.path.insert(0, str(backend_dir))
+import fakeredis.aioredis
+import pytest
+from fakeredis.aioredis import FakeRedis
+
+
+@pytest.fixture
+async def fake_redis() -> AsyncIterator[FakeRedis]:
+    """fakeredis によるインメモリ Redis（テスト用）"""
+    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
+    yield redis
+    await redis.flushall()
+    await redis.aclose()

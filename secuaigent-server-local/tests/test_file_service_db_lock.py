@@ -12,13 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.database import SQLITE_BUSY_TIMEOUT_MS
 from app.models import FileStatus, MessageContent
 from tests.conftest import FakeWahaClient
-from tests.test_indexes_router import (
-    BASE,
-    TENANT,
-    get_file,
-    get_part_ids,
-    insert_file,
-)
+from tests.helpers import BASE, TENANT, get_file, get_part_ids, insert_file
 
 
 class ConcurrentWriter:

@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,11 +18,11 @@ from app.models.file import File, FileStatus
 from app.models.index import Index, IndexType
 from app.models.message import Message, MessageFeedback, MessageRating
 from app.models.room import Room
-from app.models.tenant import Tenant
-from app.models.user import User, UserRole
+from app.models.user import UserRole
 from app.repositories.feedback_learning_operation_guard_repository import (
     FeedbackLearningOperationGuardRepository,
 )
+from tests.integration.factories import build_tenant, build_user
 
 BASE = "/api/admin/indexes/{index_id}/additionalLearning/operations/{operation_id}"
 
@@ -104,45 +104,14 @@ def storage(tmp_path: Path) -> Iterator[FlakyStorage]:
     del app.dependency_overrides[get_file_storage]
 
 
-def _tenant(tenant_id: str) -> Tenant:
-    """テスト用テナントを作る。
-
-    Parameters
-    ----------
-    tenant_id : str
-        テナントID。
-
-    Returns
-    -------
-    Tenant
-        テナント。
-    """
-    return Tenant(
-        id=tenant_id,
-        name=tenant_id,
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
-
-
 @pytest.fixture
 async def ctx(session: AsyncSession) -> dict[str, str]:
     """テナント・利用者・学習先・フィードバック・ルームを作り、ID とヘッダー用トークンを返す。"""
-    session.add_all([_tenant("tenant-op"), _tenant("tenant-op-other")])
+    session.add_all([build_tenant("tenant-op"), build_tenant("tenant-op-other")])
     await session.commit()
-    admin = User(id=uuid4(), tenant_id="tenant-op", login_id="op-admin", name="A",
-                 role=UserRole.ADMIN, is_required_password_reset=False)  # fmt: skip
-    member = User(id=uuid4(), tenant_id="tenant-op", login_id="op-member", name="M",
-                  role=UserRole.USER, is_required_password_reset=False)  # fmt: skip
-    other = User(id=uuid4(), tenant_id="tenant-op-other", login_id="op-other", name="O",
-                 role=UserRole.ADMIN, is_required_password_reset=False)  # fmt: skip
+    admin = build_user("tenant-op", "op-admin", "A", UserRole.ADMIN)  # fmt: skip
+    member = build_user("tenant-op", "op-member", "M")  # fmt: skip
+    other = build_user("tenant-op-other", "op-other", "O", UserRole.ADMIN)  # fmt: skip
     index = Index(tenant_id="tenant-op", type=IndexType.SAAS_GLOBAL, name="Cloud")
     other_index = Index(
         tenant_id="tenant-op", type=IndexType.SAAS_GLOBAL, name="Cloud2"
@@ -219,12 +188,6 @@ def _headers(token: str, tenant_id: str = "tenant-op") -> dict[str, str]:
         ヘッダー。
     """
     return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
-
-
-@pytest.fixture
-def client(override_get_session: None) -> AsyncClient:
-    """テスト用の HTTP クライアントを返す。"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
 def _op() -> str:
@@ -389,7 +352,6 @@ def _fail_once(monkeypatch: pytest.MonkeyPatch, owner: object, name: str) -> Non
     )
 
 
-@pytest.mark.asyncio
 class TestFeedbackLearningOperations:
     """操作IDによる追加学習・照会・クローズ。"""
 

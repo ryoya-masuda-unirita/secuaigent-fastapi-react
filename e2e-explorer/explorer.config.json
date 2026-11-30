@@ -69,9 +69,6 @@
     "ignoreConsole": [
       "^Failed to load resource",
       "^\\[API\\] (Bad Request|Unauthorized|Forbidden|Unprocessable Entity|Too Many Requests):"
-    ],
-    "placeholderMarkers": [
-      "未移植: "
     ]
   },
   "crawl": {
@@ -236,6 +233,6 @@
   ],
   "environment": {
     "composeFile": "docker/compose.yml",
-    "projectName": "naw-e2e-explorer"
+    "projectName": "secuaigent-e2e-explorer"
   }
 }

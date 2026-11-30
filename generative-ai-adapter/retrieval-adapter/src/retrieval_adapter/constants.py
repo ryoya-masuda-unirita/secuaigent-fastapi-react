@@ -54,7 +54,6 @@ class RetrievalPropertyIds(PropertyIdsBase):
 
 
 # 出力モード（`connect` の out_mode）
-OUT_MODE_LEGACY_TSV = 0
 OUT_MODE_RAG_CONTEXT_JSON_V1 = 1
 
 # プロパティ 30・31 のベンダー名の表は、埋め込みアダプタと共通（core）

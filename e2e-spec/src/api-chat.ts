@@ -12,11 +12,8 @@ import type { TestFile } from './test-files.ts';
 export const DEFAULT_ASSISTANT_ID = '10000000000040008000000000000001';
 export const DEFAULT_ASSISTANT_NAME = '汎用アシスタント';
 /** seed のもう 1 つのアシスタント（アシスタントの切り替えの確認用）。 */
-export const SECOND_ASSISTANT_ID = 'a1000000000040008000000000000001';
 export const SECOND_ASSISTANT_NAME = 'アシスタント確認用01';
 
-/** LLM のモックの回答の接頭辞（`[echo] <質問>`）。 */
-export const ECHO_PREFIX = '[echo] ';
 /** この文字列を質問に含めると、モックが HTTP 500 を返す。 */
 export const MOCK_ERROR_MARKER = '[MOCK_ERROR]';
 /** この文字列を質問に含めると、モックが 1 チャンクごとに少し待つ（ストリーミング中の確認用）。 */

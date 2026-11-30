@@ -1,5 +1,5 @@
 {
-  "name": "naw-e2e-spec",
+  "name": "secuaigent-e2e-spec",
   "private": true,
   "version": "0.1.0",
   "description": "移植元の結合テスト項目書（627 項目）に沿って、React + backend が移植元と同じに動くかを確かめる E2E テスト",

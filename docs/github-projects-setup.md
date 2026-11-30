@@ -43,11 +43,11 @@
 
 ## 5. 作業開始時
 
-1. `bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh issue-XX` を実行する
+1. `bash scripts/issue/start_issue.sh issue-XX` を実行する
 2. スクリプトにより `develop` 最新化、対応ブランチ作成、Issue への linked branch 反映、GitHub Projects の `In Progress` 更新を自動化する
 
 ```bash
-bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh issue-XX
+bash scripts/issue/start_issue.sh issue-XX
 ```
 
 ## 6. PR 作成時

@@ -148,7 +148,7 @@ secuaigent-fastapi-react/
 - Issue 番号がそのままチケット番号になる（`#1`, `#2`, ...）
 - GitHub Projects でステータス管理（起票・進行中・レビュー中・完了）
 - PR 説明に `Closes #XX` を書くとマージ時に Issue が自動クローズされる
-- Issue 着手時は、原則 `bash .claude/skills/naw-issue-workflow/scripts/start_issue.sh issue-{番号}` を使い、`develop` 最新化・ブランチ作成・Issue への linked branch 反映・`In Progress` への移動を自動化する
+- Issue 着手時は、原則 `bash scripts/issue/start_issue.sh issue-{番号}` を使い、`develop` 最新化・ブランチ作成・Issue への linked branch 反映・`In Progress` への移動を自動化する
 - PR 作成後は `.github/workflows/project-status-sync.yml` により、対応 Issue を GitHub Projects の `Review` に自動反映する前提で運用する
 - PR が `develop` にマージされたら、`Closes #XX` と `.github/workflows/project-status-sync.yml` により GitHub Projects の `Done` まで自動反映される前提で運用する
 - Issue 起票の具体的な `gh` コマンド手順・NAW チケット対応の書き方は [.claude/skills/naw-issue-workflow/SKILL.md](.claude/skills/naw-issue-workflow/SKILL.md) を参照すること
@@ -199,10 +199,10 @@ feature/issue-X
 
 ### Issue 対応開始時の確認手順
 
-1. 原則 `bash .claude/skills/naw-issue-workflow/scripts/start_issue.sh issue-X` を使って開始する
+1. 原則 `bash scripts/issue/start_issue.sh issue-X` を使って開始する
 
 ```bash
-bash .claude/skills/naw-issue-workflow/scripts/start_issue.sh issue-X
+bash scripts/issue/start_issue.sh issue-X
 ```
 
 2. 依存する未マージ PR がないかを `gh pr list` で確認する
@@ -217,7 +217,7 @@ bash .claude/skills/naw-issue-workflow/scripts/start_issue.sh issue-X
 
 実装前に `docs/issue-X/`（NAW チケットあり: `docs/issue-X-NAW-XXXX/`）配下に `00_チケット内容.md`〜`08_動作確認.md` を順番に作成すること。ドキュメントが存在しないまま実装に着手しない。
 
-テンプレート・記載ルール・第1承認（設計承認）／第2承認（実装方式の選択）の承認フロー・Human in the Loop／全自動モードの進め方は [.claude/skills/naw-issue-workflow/SKILL.md](.claude/skills/naw-issue-workflow/SKILL.md) と [.claude/skills/naw-issue-workflow/references/doc-templates.md](.claude/skills/naw-issue-workflow/references/doc-templates.md) を参照すること（`code-review.md` のフォーマットは [naw-pr-workflow](.claude/skills/naw-pr-workflow/SKILL.md) を参照）。
+テンプレート・記載ルール・第1承認（設計承認）／第2承認（実装方式の選択）の承認フロー・Human in the Loop／全自動モードの進め方は [.claude/skills/naw-issue-workflow/SKILL.md](.claude/skills/naw-issue-workflow/SKILL.md) と [scripts/issue/doc-templates.md](scripts/issue/doc-templates.md) を参照すること（`code-review.md` のフォーマットは [naw-pr-workflow](.claude/skills/naw-pr-workflow/SKILL.md) を参照）。
 
 ---
 
