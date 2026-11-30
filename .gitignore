@@ -235,7 +235,7 @@ secuaigent-infra/**/backend.hcl
 # backend: LocalFileStorageのローカル実体ファイル置き場（動作確認・E2Eテストで生成される）
 server/data/
 
-# onprem: 以前の設定ファイル（#653 で廃止。手元に残っていれば waha-emulator/scripts/import_workflow_config.py で DB に取り込む）
+# onprem: 以前の設定ファイル（#653 で廃止。手元に残っていれば waha-emulator/scripts/import_legacy_workflows.py で DB に取り込む）
 onprem/config/workflows.json
 
 # ローカルの設定（雛形は .env.example）

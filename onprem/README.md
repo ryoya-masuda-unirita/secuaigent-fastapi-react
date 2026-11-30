@@ -19,8 +19,8 @@ docker compose down            # 停止（データも消すなら down -v）
 
 ```bash
 cd ../waha-emulator
-uv run python scripts/import_workflow_config.py examples/echo              # Echo（キー不要。質問をそのまま返す）
-uv run python scripts/import_workflow_config.py ../onprem/workflows/bedrock  # Bedrock（「Bedrock で動かす」）
+uv run python scripts/import_legacy_workflows.py examples/echo              # Echo（キー不要。質問をそのまま返す）
+uv run python scripts/import_legacy_workflows.py ../onprem/workflows/bedrock  # Bedrock（「Bedrock で動かす」）
 ```
 
 - どちらも、登録のないチャット（`onprem-chat` など）を受ける受け皿（サービス ID `*`）と、学習・同期・削除（`kb-learn`・`kb-sync`・`kb-delete`）が入る。サービス ID が重なるため、2 組は一緒に入れられない（後から入れたほうは 409 で飛ばす）
@@ -189,12 +189,12 @@ waha-emulator の LLM を、AWS Bedrock（Claude）にする。社内側（waha-
 
    ```bash
    docker compose up -d --build
-   cd ../waha-emulator && uv run python scripts/import_workflow_config.py ../onprem/workflows/bedrock
+   cd ../waha-emulator && uv run python scripts/import_legacy_workflows.py ../onprem/workflows/bedrock
    ```
 
 4. 上の curl で質問する
 
-以前の設定ファイル（`config/workflows.json`）が手元にあれば、`uv run python scripts/import_workflow_config.py ../onprem/config/workflows.json` で同じように取り込める（[waha-emulator/README.md](../waha-emulator/README.md) の「以前の設定ファイルの定義を DB に移す」）。
+以前の設定ファイル（`config/workflows.json`）が手元にあれば、`uv run python scripts/import_legacy_workflows.py ../onprem/config/workflows.json` で同じように取り込める（[waha-emulator/README.md](../waha-emulator/README.md) の「以前の設定ファイルの定義を DB に移す」）。
 
 ### Bedrock の設定の注意
 

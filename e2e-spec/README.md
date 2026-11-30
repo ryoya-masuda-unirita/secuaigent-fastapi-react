@@ -22,6 +22,14 @@ npm run spec:all
 - 必要なもの: Docker（compose v2）と Node.js 22.18 以上
 - カテゴリ 20〜22（Waha!・オンプレ側）を流すときは、さらに [uv](https://docs.astral.sh/uv/) が要ります。ホストで `waha-emulator/` を `uv run uvicorn` で起動するためです。初回は、`onprem/secuaigent-onprem-db` のイメージのビルド（Apache AGE のコンパイル。上限 900 秒）が長くかかります
 
+Waha! のカテゴリだけを実行するときは、React・backend の専用環境は不要です。各カテゴリが独立した PostgreSQL コンテナとエミュレーターを起動し、ワークフローを管理 API から登録して、終了時に片付けます。
+
+```bash
+npm run spec -- tests/20-waha-chat.spec.ts tests/21-waha-learn.spec.ts tests/22-waha-search.spec.ts
+```
+
+カテゴリ 20 の固定 RAG 資料は、生成AI アダプターへ直接渡して確認します。カテゴリ 21・22 は実際の専用ベクトル DB を使います。外部 LLM・GraphRAG 等が必要な項目は理由付きで skip します。
+
 ## このモジュールは何のためにあるか
 
 移植元（SecuAiGent V1.1.0）には、人が手で確かめた**結合テスト項目書**があります（`e2e-spec/spec-book/`。20 カテゴリ・627 項目。各項目に「テスト方法」「確認内容」「備考」が書かれている）。`e2e-spec` は、この**項目書の 1 項目を 1 つの Playwright テスト**にして、React + backend が移植元と同じに動くかを自動で確かめます。
@@ -71,7 +79,7 @@ npm run merge -- a/results.json b/results.json      # 別々に流した結果�
 - `E2E_SPEC_FRONTEND_PORT`・`E2E_SPEC_BACKEND_PORT`
 - 同じモジュールのディレクトリで同時に流すときは、`E2E_SPEC_REPORT_DIR` も変える
 
-Waha! のエミュレーターのポートは、画面のポートの +1〜+5（既定は 55274〜55278）になります。そのため、**画面のポートは 10 以上離してください**。先頭は `E2E_SPEC_WAHA_PORT` で変えられます。
+Waha! のエミュレーターと DB のポートは、画面のポートの +1〜+6（既定は 55274〜55279）になります。そのため、**画面のポートは 10 以上離してください**。先頭は `E2E_SPEC_WAHA_PORT` で変えられます。
 
 ```bash
 E2E_SPEC_PROJECT=secuaigent-e2e-spec-b E2E_SPEC_FRONTEND_PORT=55283 E2E_SPEC_BACKEND_PORT=58101 E2E_SPEC_REPORT_DIR=reports/b npm run spec:all
@@ -88,6 +96,7 @@ E2E_SPEC_PROJECT=secuaigent-e2e-spec-b E2E_SPEC_FRONTEND_PORT=55283 E2E_SPEC_BAC
 | `npm run spec:all` | 専用環境の起動 → テスト → 集計 → 破棄 |
 | `npm run env:up` / `npm run env:down` | 専用環境の起動 / 破棄 |
 | `npm test` | 起動済みの環境に対してテスト（`playwright test`）。集計も出る |
+| `npm run spec -- <テスト>` | 指定したテストを実行。Waha! のカテゴリ 20〜22 は専用環境を自分で作る |
 | `npm run report` | `reports/latest/results.json` から集計を作り直す |
 | `npm run merge -- <results.json>... [--out <dir>]` | 別々に流した結果をまとめる |
 | `npm run lint` / `npm run typecheck` | ESLint / 型チェック |

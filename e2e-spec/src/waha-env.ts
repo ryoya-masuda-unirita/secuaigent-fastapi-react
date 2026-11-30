@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -39,13 +39,14 @@ const WAHA_BASE_PORT = Number(process.env.E2E_SPEC_WAHA_PORT ?? FRONTEND_PORT + 
 /** カテゴリごとのエミュレーター・ベクトル DB のポート（カテゴリのテストファイルは別々のワーカーで並列に動くため、別のポートにする）。 */
 export const WAHA_PORTS = {
   chatEmulator: WAHA_BASE_PORT,
+  chatVectorDb: WAHA_BASE_PORT + 5,
   learnEmulator: WAHA_BASE_PORT + 1,
   learnVectorDb: WAHA_BASE_PORT + 2,
   searchEmulator: WAHA_BASE_PORT + 3,
   searchVectorDb: WAHA_BASE_PORT + 4,
 } as const;
 
-/** サービス（ワークフロー）の定義のうち、エミュレーターのファイルに書く部分。 */
+/** テスト用サービスから登録するワークフローの定義。 */
 export type ServiceDefinition = Record<string, unknown>;
 
 export interface StartWahaOptions {
@@ -53,14 +54,14 @@ export interface StartWahaOptions {
   name: string;
   /** エミュレーターの待ち受けポート。 */
   port: number;
+  /** このケース専用の PostgreSQL のポート。 */
+  dbPort: number;
   /** サービス ID → 定義。`${VDB_URL}` のような環境変数の参照が使える。 */
   services: Record<string, ServiceDefinition>;
   /** 既定のサービス（サービス ID が空・未登録のとき）の定義。省略時は Echo のチャット。 */
   defaultService?: ServiceDefinition;
   /** エミュレーターの環境変数に足す値（Azure のモックの URL など）。 */
   env?: Record<string, string>;
-  /** RAG Context JSON を読んでよいディレクトリ（`ragContextJson` の置き場）。 */
-  ragContextDir?: string;
 }
 
 export interface JobResult {
@@ -171,9 +172,55 @@ export interface WahaEnv {
   client: WahaClient;
   /** このテスト専用の一時ディレクトリ（ストリームファイル・学習する元ファイルの置き場）。 */
   workDir: string;
-  /** エミュレーターに渡したサービス定義のファイル。 */
-  workflowsPath: string;
+  /** 試験用に登録した定義とアダプター用環境変数。 */
+  workflows: Record<string, Record<string, unknown>>;
+  adapterEnv: Record<string, string>;
   stop: () => Promise<void>;
+}
+
+/** テストのサービスを、実行順と値を分けた版 4 のワークフローにする。 */
+function makeWorkflow(serviceId: string, definition: ServiceDefinition): Record<string, unknown> {
+  const nodes: Record<string, unknown>[] = [{ id: 'start', type: 'start' }];
+  const edges: Record<string, string>[] = [];
+  const control = (source: string, target: string) => edges.push({ kind: 'control', source, target });
+  const data = (source: string, sourceHandle: string, target: string, targetHandle: string) =>
+    edges.push({ kind: 'data', source, sourceHandle, target, targetHandle });
+  const embedding = definition.adapter === 'embedding';
+  const retrieval = definition.retrieval as Record<string, unknown> | undefined;
+  if (embedding) {
+    const operation = String(definition.operation);
+    nodes.push({ id: 'embed', type: 'embedding', config: {
+      operation,
+      properties: definition.properties,
+      ...(operation === 'learn' ? { registerMode: 'new', defaultSplitLength: definition.defaultSplitLength ?? 1000 } : {}),
+    } });
+    control('start', 'embed');
+    control('embed', 'end');
+    data('start', 'file', 'embed', 'file');
+    data('start', 'parameters', 'embed', 'parameters');
+    data('embed', 'result', 'end', 'result');
+  } else {
+    nodes.push({ id: 'answer', type: 'llm', config: { properties: definition.properties } });
+    if (retrieval) {
+      nodes.push({ id: 'search', type: 'retrieval', config: { properties: retrieval.properties } });
+      control('start', 'search');
+      control('search', 'answer');
+      data('start', 'question', 'search', 'text');
+      data('start', 'textData', 'search', 'textData');
+      data('search', 'text', 'answer', 'text');
+      data('search', 'documents', 'answer', 'documents');
+    } else {
+      control('start', 'answer');
+      data('start', 'question', 'answer', 'text');
+      data('start', 'attachment', 'answer', 'attachment');
+    }
+    control('answer', 'end');
+    data('start', 'history', 'answer', 'history');
+    data('start', 'textData', 'answer', 'textData');
+    data('answer', 'answer', 'end', 'text');
+  }
+  nodes.push({ id: 'end', type: 'end' });
+  return { version: 4, id: serviceId === '*' ? 'spec-default' : `spec-${serviceId}`, name: serviceId, serviceIds: [serviceId], nodes, edges };
 }
 
 /**
@@ -190,8 +237,9 @@ export async function startWaha(options: StartWahaOptions): Promise<WahaEnv> {
   const sourceDir = path.join(workDir, 'source');
   mkdirSync(streamDir);
   mkdirSync(sourceDir);
-  const workflowsPath = path.join(workDir, 'workflows.json');
-  writeFileSync(workflowsPath, JSON.stringify({ default: options.defaultService ?? ECHO_CHAT, services: options.services }, null, 2));
+  const adapterEnv = { SPEC_VDB_PASSWORD: VECTOR_DB_PASSWORD, ...options.env };
+  const services = { '*': options.defaultService ?? ECHO_CHAT, ...options.services };
+  const workflows = Object.fromEntries(Object.entries(services).map(([id, definition]) => [id, makeWorkflow(id, definition)]));
 
   const child = spawn(
     path.join(EMULATOR_DIR, '.venv', 'bin', 'uvicorn'),
@@ -203,12 +251,12 @@ export async function startWaha(options: StartWahaOptions): Promise<WahaEnv> {
       env: {
         ...process.env,
         WAHA_AUTHKEY: AUTH_KEY,
-        WAHA_WORKFLOWS_FILE: workflowsPath,
+        WAHA_STUDIO_DATABASE_URL: `postgresql://${VECTOR_DB_USER}:${VECTOR_DB_PASSWORD}@127.0.0.1:${options.dbPort}/${VECTOR_DB_NAME}`,
+        WAHA_STUDIO_DB_SCHEMA: 'waha_spec',
         STREAM_ALLOWED_DIR: streamDir,
         SOURCE_ALLOWED_DIR: sourceDir,
         LOG_LEVEL: 'INFO',
-        ...(options.ragContextDir ? { RAG_CONTEXT_JSON_ALLOW_ROOT: options.ragContextDir } : {}),
-        ...options.env,
+        ...adapterEnv,
       },
     }
   );
@@ -218,16 +266,24 @@ export async function startWaha(options: StartWahaOptions): Promise<WahaEnv> {
   const api = await request.newContext({ baseURL: `http://127.0.0.1:${options.port}` });
   const client = new WahaClient(api);
   try {
-    await waitUntil(async () => (await api.get(`${WAHA_API_BASE}/startsession`, { params: { authkey: AUTH_KEY } })).ok(), '', () => logs, child);
+    // 自分の子が bind に成功する前に HTTP を送ると、同じポートの別環境に登録してしまう。
+    await waitUntil(async () => logs.includes(`Uvicorn running on http://127.0.0.1:${options.port}`), '', () => logs, child);
+    await waitUntil(async () => (await api.get('/admin/workflows')).ok(), '', () => logs, child);
+    for (const graph of Object.values(workflows)) {
+      const response = await api.post('/admin/workflows', { data: graph });
+      if (!response.ok()) throw new WahaEnvError(`ワークフロー登録に失敗しました: ${response.status()} ${await response.text()}`);
+    }
   } catch (error) {
     killTree(child);
     await api.dispose();
+    rmSync(workDir, { recursive: true, force: true });
     throw error;
   }
   return {
     client,
     workDir,
-    workflowsPath,
+    workflows,
+    adapterEnv,
     stop: async () => {
       await api.dispose();
       killTree(child);
@@ -237,6 +293,31 @@ export async function startWaha(options: StartWahaOptions): Promise<WahaEnv> {
 }
 
 const RETRIEVAL_SCRIPT = path.join(MODULE_ROOT, 'scripts', 'retrieval_context.py');
+const FIXED_RAG_SCRIPT = path.join(MODULE_ROOT, 'scripts', 'fixed_rag.py');
+
+/** 固定資料を生成AIアダプターに直接渡す。Azure モックが応答できるよう非同期で待つ。 */
+export async function runFixedRag(env: WahaEnv, context: string, root: string, question: string): Promise<JobResult> {
+  const child = spawn(path.join(EMULATOR_DIR, '.venv', 'bin', 'python'), [FIXED_RAG_SCRIPT], {
+    cwd: EMULATOR_DIR,
+    env: { ...process.env, ...env.adapterEnv, PYTHONPATH: EMULATOR_DIR },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  let output = '';
+  let errors = '';
+  child.stdout.on('data', (chunk: Buffer) => { output += chunk.toString(); });
+  child.stderr.on('data', (chunk: Buffer) => { errors += chunk.toString(); });
+  return await new Promise<JobResult>((resolve, reject) => {
+    child.stdin.on('error', reject);
+    child.stdin.end(JSON.stringify({ context, root, question }));
+    const timer = setTimeout(() => child.kill('SIGTERM'), READY_TIMEOUT_MS);
+    child.once('error', (error) => { clearTimeout(timer); reject(error); });
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) reject(new WahaEnvError(`固定 RAG の実行に失敗しました: ${errors}`));
+      else resolve({ result: 'SUCCESS', output });
+    });
+  });
+}
 
 /**
  * 検索アダプタ（RAG の前段）だけを動かし、書き出される RAG Context JSON（項目書の context.json）を取る。
@@ -249,11 +330,12 @@ const RETRIEVAL_SCRIPT = path.join(MODULE_ROOT, 'scripts', 'retrieval_context.py
  * @throws WahaEnvError 検索に失敗したとき
  */
 export function readRetrievalContext(env: WahaEnv, serviceId: string, question: string): RagContextJson {
-  const result = spawnSync(path.join(EMULATOR_DIR, '.venv', 'bin', 'python'), [RETRIEVAL_SCRIPT, env.workflowsPath, serviceId, question], {
+  const result = spawnSync(path.join(EMULATOR_DIR, '.venv', 'bin', 'python'), [RETRIEVAL_SCRIPT], {
     cwd: EMULATOR_DIR,
     encoding: 'utf-8',
     // スクリプトは e2e-spec/scripts にあるため、waha_emulator のパッケージの場所を教える
-    env: { ...process.env, PYTHONPATH: EMULATOR_DIR },
+    env: { ...process.env, ...env.adapterEnv, PYTHONPATH: EMULATOR_DIR },
+    input: JSON.stringify({ workflow: env.workflows[serviceId], question }),
   });
   if (result.status !== 0) throw new WahaEnvError(`検索アダプタの実行に失敗しました: ${result.stderr}`);
   return JSON.parse(result.stdout) as RagContextJson;
@@ -353,7 +435,9 @@ export async function startVectorDb(name: string, port: number): Promise<VectorD
     if (build.status !== 0) throw new WahaEnvError(`ベクトル DB のイメージをビルドできません: ${build.stderr.slice(-2000)}`);
   }
   const container = `${COMPOSE_PROJECT_NAME}-${name}-vdb`;
-  docker(['rm', '-f', container]);
+  if (docker(['container', 'inspect', container]).status === 0) {
+    throw new WahaEnvError(`テスト用コンテナ ${container} は既にあります。別の E2E_SPEC_PROJECT を指定してください`);
+  }
   const run = docker([
     'run', '-d', '--rm', '--name', container,
     '-e', `POSTGRES_DB=${VECTOR_DB_NAME}`, '-e', `POSTGRES_USER=${VECTOR_DB_USER}`, '-e', `POSTGRES_PASSWORD=${VECTOR_DB_PASSWORD}`,
@@ -362,6 +446,7 @@ export async function startVectorDb(name: string, port: number): Promise<VectorD
     VECTOR_DB_IMAGE,
   ]);
   if (run.status !== 0) throw new WahaEnvError(`ベクトル DB を起動できません: ${run.stderr}`);
+  const containerId = String(run.stdout).trim();
   const sql = (statement: string): string[][] => {
     const result = docker(['exec', '-i', container, 'psql', '-U', VECTOR_DB_USER, '-d', VECTOR_DB_NAME, '-At', '-F', '\t', '-v', 'ON_ERROR_STOP=1', '-q'], statement);
     if (result.status !== 0) throw new WahaEnvError(`ベクトル DB の SQL が失敗しました: ${result.stderr}\n${statement}`);
@@ -370,7 +455,7 @@ export async function startVectorDb(name: string, port: number): Promise<VectorD
     return lines.map((line) => line.split('\t'));
   };
   const stop = (): void => {
-    docker(['rm', '-f', container]);
+    docker(['stop', containerId]);
   };
   try {
     // 初回の初期化（拡張の追加）が終わり、本番の起動に切り替わるまで待つ
@@ -448,7 +533,7 @@ export function vectorDbProperties(vdbPort: number): Record<string, string> {
     VDB_VENDOR: 'PostgreSQL(PGVector)',
     VDB_URL: `127.0.0.1:${vdbPort}`,
     VDB_USER_NAME: VECTOR_DB_USER,
-    VDB_PASSWORD: VECTOR_DB_PASSWORD,
+    VDB_PASSWORD: '${SPEC_VDB_PASSWORD}',
     VDB_DATABASE_NAME: VECTOR_DB_NAME,
     VDB_TABLE_NAME: VECTOR_TABLE,
   };

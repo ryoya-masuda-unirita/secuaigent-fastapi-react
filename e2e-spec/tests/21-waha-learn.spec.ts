@@ -64,12 +64,13 @@ test.describe.configure({ mode: 'default' });
 
 test.describe('21_Waha!生成AI学習', () => {
   test.beforeAll(async () => {
-    test.setTimeout(420_000);
+    test.setTimeout(1_050_000);
     vdb = await startVectorDb('learn', WAHA_PORTS.learnVectorDb);
     const properties = vectorDbProperties(WAHA_PORTS.learnVectorDb);
     env = await startWaha({
       name: 'learn',
       port: WAHA_PORTS.learnEmulator,
+      dbPort: vdb.port,
       services: {
         'kb-learn': { adapter: 'embedding', operation: 'learn', defaultSplitLength: 1000, properties },
         'kb-sync': { adapter: 'embedding', operation: 'sync', properties },
