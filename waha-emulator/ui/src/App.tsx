@@ -2,9 +2,11 @@ import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { useCallback, useEffect, useState } from 'react';
 
 import { Canvas } from './components/Canvas';
+import { GettingStarted } from './components/GettingStarted';
 import { Palette } from './components/Palette';
 import { PropertyPanel } from './components/PropertyPanel';
 import { RunPanel } from './components/RunPanel';
+import { ServiceIdDialog } from './components/ServiceIdDialog';
 import { Toasts } from './components/Toasts';
 import { TopBar } from './components/TopBar';
 import { Welcome } from './components/Welcome';
@@ -28,6 +30,8 @@ function Editor() {
   const flow = useReactFlow<FlowNode>();
   const [runOpen, setRunOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  /** サービス ID を調べるダイアログ（null は閉じている。空文字は、何も調べずに開く）。 */
+  const [inspecting, setInspecting] = useState<string | null>(null);
   const [clickCount, setClickCount] = useState(0);
   const { dirty, openId } = editor;
 
@@ -111,12 +115,25 @@ function Editor() {
         onSave={() => void editor.save()}
         onToggleRun={() => setRunOpen((value) => !value)}
         onToggleTheme={toggle}
+        onInspectServiceId={(serviceId) => setInspecting(serviceId ?? '')}
       />
       {openId ? (
         <div className="flex min-h-0 flex-1">
           <Palette onAdd={addFromPalette} />
           <div className="flex min-w-0 flex-1 flex-col">
-            <main className="min-h-0 flex-1">
+            <main className="relative min-h-0 flex-1">
+              <div className="pointer-events-none absolute top-3 left-3 z-10">
+                <GettingStarted
+                  key={openId}
+                  workflowId={openId}
+                  nodes={editor.nodes}
+                  serviceIds={editor.serviceIds}
+                  dirty={dirty}
+                  isNew={editor.isNew}
+                  ranOk={editor.runResult !== null && editor.runResult.error === null}
+                  onShowServiceId={(serviceId) => setInspecting(serviceId)}
+                />
+              </div>
               <Canvas
                 graphId={openId}
                 nodes={editor.nodes}
@@ -170,6 +187,7 @@ function Editor() {
             onSelect={(id) => void editor.open(id)}
             onDelete={(id) => void editor.remove(id)}
             onCreate={() => setCreating(true)}
+            onInspectServiceId={() => setInspecting('')}
           />
         </main>
       )}
@@ -178,6 +196,9 @@ function Editor() {
           onCreate={(id, name, ids, template) => editor.createNew(id, name, ids, template)}
           onClose={() => setCreating(false)}
         />
+      )}
+      {inspecting !== null && (
+        <ServiceIdDialog initialServiceId={inspecting} onClose={() => setInspecting(null)} />
       )}
       <Toasts toasts={editor.toasts} onDismiss={editor.dismissToast} onShowNode={showNode} />
     </div>

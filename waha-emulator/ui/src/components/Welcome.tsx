@@ -7,13 +7,15 @@ interface Props {
   onSelect: (id: string) => void;
   onDelete: (id: string) => void;
   onCreate: () => void;
+  /** サービス ID を調べるダイアログを開く。 */
+  onInspectServiceId: () => void;
 }
 
 const STEPS = [
   {
     Icon: PlusIcon,
     title: 'ひな形から作る',
-    text: '普通のチャット・RAG・根拠チェック付き RAG から選ぶ',
+    text: '普通のチャット・下書き → 推敲・RAG・根拠チェック付き RAG から選ぶ。サービス ID もここで決める',
   },
   {
     Icon: SparklesIcon,
@@ -33,12 +35,12 @@ const STEPS = [
   {
     Icon: FlagIcon,
     title: 'SecuAiGent から呼ぶ',
-    text: 'アシスタントの「サービスID」に、このワークフローのサービス ID を入れる',
+    text: 'ワークスペース管理 → アシスタントで接続サーバー「セキュア」を選び、「サービスID」に同じ値を入れる',
   },
 ];
 
 /** ワークフローを開いていないときの画面（一覧と、はじめ方）。 */
-export function Welcome({ workflows, onSelect, onDelete, onCreate }: Props) {
+export function Welcome({ workflows, onSelect, onDelete, onCreate, onInspectServiceId }: Props) {
   return (
     <div className="h-full overflow-y-auto bg-canvas">
       <div className="mx-auto grid max-w-5xl gap-8 px-8 py-12 lg:grid-cols-[1fr_22rem]">
@@ -66,6 +68,22 @@ export function Welcome({ workflows, onSelect, onDelete, onCreate }: Props) {
               </li>
             ))}
           </ol>
+          <button
+            type="button"
+            onClick={onInspectServiceId}
+            className="mt-4 flex w-full items-center gap-3 rounded-xl border border-dashed border-line-strong p-4 text-left hover:border-primary hover:bg-primary-soft/40"
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-subtle text-muted">
+              <SearchIcon size={17} />
+            </span>
+            <span>
+              <span className="block text-sm font-semibold text-fg">サービス ID を調べる</span>
+              <span className="block text-sm text-muted">
+                どのサービス ID
+                が、どの定義（この画面／設定ファイル／既定）とモデルで動くか。最近の呼び出しも見られます
+              </span>
+            </span>
+          </button>
         </div>
         <div className="self-start rounded-2xl border border-line bg-surface p-3 shadow-sm">
           <button

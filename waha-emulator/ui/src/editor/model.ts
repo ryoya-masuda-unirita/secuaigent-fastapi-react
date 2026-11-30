@@ -323,10 +323,15 @@ export function convertLegacy(legacy: LegacyGraphData): GraphData {
 }
 
 /** 新規作成で選べるひな形。 */
-export type TemplateId = 'chat' | 'rag' | 'rag-check';
+export type TemplateId = 'chat' | 'polish' | 'rag' | 'rag-check';
 export const WORKFLOW_TEMPLATES: readonly { id: TemplateId; label: string; description: string }[] =
   [
     { id: 'chat', label: '普通のチャット', description: '開始 → 生成AI → 終了' },
+    {
+      id: 'polish',
+      label: '下書き → 推敲',
+      description: '1 つ目の生成AI が下書きし、2 つ目が元の質問と見比べて直す',
+    },
     { id: 'rag', label: 'RAG チャット', description: '開始 → 検索 → 生成AI（資料を引用） → 終了' },
     {
       id: 'rag-check',
@@ -337,6 +342,9 @@ export const WORKFLOW_TEMPLATES: readonly { id: TemplateId; label: string; descr
 export const RAG_CHECK_INSTRUCTION =
   '前のノードの回答が、資料に書いてあれば OK、なければ NG とだけ答えてください';
 export const RAG_CHECK_NG_TEXT = '根拠となる文書が見つからず、お答えできません';
+export const POLISH_DRAFT_INSTRUCTION = '次の質問に回答してください';
+export const POLISH_INSTRUCTION =
+  '前のノードの下書きを、元の質問と見比べて、誤りや分かりにくいところを直した回答だけを書いてください';
 
 function node(
   id: string,
@@ -357,6 +365,19 @@ function templateParts(template: TemplateId): Pick<GraphData, 'nodes' | 'edges'>
   const start = node('start', 'start', NODE_LABELS.start, 0, 80);
   const chat = { includeHistory: true, includeAttachment: true };
   switch (template) {
+    case 'polish':
+      return {
+        nodes: [
+          start,
+          node('draft', 'llm', '下書き', 360, 80, { ...chat, instruction: POLISH_DRAFT_INSTRUCTION }),
+          node('polish', 'llm', '推敲', 720, 80, {
+            instruction: POLISH_INSTRUCTION,
+            includeQuestion: true,
+          }),
+          node('end', 'end', NODE_LABELS.end, 1080, 80),
+        ],
+        edges: chain('start', 'draft', 'polish', 'end'),
+      };
     case 'rag':
       return {
         nodes: [

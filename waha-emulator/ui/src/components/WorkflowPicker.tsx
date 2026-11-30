@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { WorkflowSummary } from '../api/types';
 import { WORKFLOW_TEMPLATES, type TemplateId } from '../editor/model';
 import { ChevronDownIcon, CloseIcon, PlusIcon, TrashIcon, WorkflowIcon } from './icons';
+import { ServiceIdHint } from './ServiceIdHint';
 
 const ID_PATTERN = /^[a-z0-9_-]{1,64}$/;
 
@@ -136,13 +137,11 @@ export function NewWorkflowForm({
           placeholder="例: qa-bedrock"
           className={input}
         />
-        <span className="mt-1 block text-xs font-normal text-muted">
-          SecuAiGent のアシスタントの「サービスID」に同じ値を入れると、このワークフローが呼ばれます
-        </span>
+        <ServiceIdHint />
       </label>
       <fieldset>
         <legend className="mb-2 text-sm font-medium text-fg">ひな形</legend>
-        <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="ひな形">
+        <div className="grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="ひな形">
           {WORKFLOW_TEMPLATES.map((candidate) => (
             <button
               key={candidate.id}

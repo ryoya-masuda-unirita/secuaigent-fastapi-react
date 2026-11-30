@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from './App';
 import * as api from './api/client';
+import type { Resolution } from './api/types';
 import { newGraph } from './editor/model';
 import { CATALOG } from './test/catalog';
 
@@ -19,6 +20,9 @@ vi.mock('./api/client', async (importOriginal) => {
     validateWorkflow: vi.fn(),
     getPropertyCatalog: vi.fn(),
     runWorkflow: vi.fn(),
+    resolveServiceId: vi.fn(),
+    listServiceIds: vi.fn(),
+    listExecutions: vi.fn(),
   };
 });
 
@@ -35,7 +39,28 @@ beforeEach(() => {
   mocked.validateWorkflow.mockResolvedValue({ ok: true });
   mocked.updateWorkflow.mockImplementation((_id, graph) => Promise.resolve(graph));
   mocked.createWorkflow.mockImplementation((graph) => Promise.resolve(graph));
+  mocked.listServiceIds.mockResolvedValue({ services: [], templates: [], default: resolution('') });
+  mocked.listExecutions.mockResolvedValue([]);
+  mocked.resolveServiceId.mockImplementation((serviceId) =>
+    Promise.resolve({ ...resolution(serviceId), source: 'editor', workflowName: '社内QA' }),
+  );
 });
+
+/** サービス ID の解決結果（既定）。 */
+function resolution(serviceId: string): Resolution {
+  return {
+    serviceId,
+    source: 'default',
+    origin: 'LLM_PROVIDER=echo（設定ファイルなし）',
+    workflowId: null,
+    workflowName: null,
+    models: [],
+    templatePrefix: null,
+    shadowsConfig: false,
+    error: null,
+    notes: [],
+  };
+}
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -66,7 +91,7 @@ describe('App', () => {
 
     expect(mocked.getWorkflow).toHaveBeenCalledWith('wf-1');
     expect(screen.getByLabelText('ワークフロー名')).toHaveValue('社内QA');
-    expect(screen.getByText('assistant-1', { selector: 'span' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'assistant-1' })).toBeInTheDocument();
     expect(saveState()).toHaveTextContent('保存済み');
     expect(screen.getByRole('complementary', { name: 'ノードのパレット' })).toBeInTheDocument();
   });
@@ -329,5 +354,27 @@ describe('App', () => {
       'data-status',
       'success',
     );
+  });
+
+  it('はじめの画面と、上部バーのサービス ID から、サービス ID を調べるダイアログを開く', async () => {
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: /どのサービス ID が/ }));
+    expect(screen.getByRole('dialog', { name: 'サービス ID を調べる' })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '閉じる' }));
+
+    await openFirst();
+    await userEvent.click(screen.getByRole('button', { name: 'assistant-1' }));
+
+    const dialog = screen.getByRole('dialog', { name: 'サービス ID を調べる' });
+    expect(await within(dialog).findByText(/社内QA/)).toBeInTheDocument();
+    expect(mocked.resolveServiceId).toHaveBeenCalledWith('assistant-1');
+  });
+
+  it('ワークフローを開くと、はじめの手順を出す', async () => {
+    render(<App />);
+    await openFirst();
+
+    expect(screen.getByRole('region', { name: 'はじめの手順' })).toBeInTheDocument();
+    expect(screen.getByRole('listitem', { name: '保存する（済み）' })).toBeInTheDocument();
   });
 });

@@ -1,13 +1,18 @@
 import type {
+  Execution,
   GraphData,
   LegacyGraphData,
   PropertyCatalog,
+  Resolution,
   RunResult,
+  ServiceIdList,
   WorkflowSummary,
 } from './types';
 
 const BASE_PATH = '/admin/workflows';
 const CATALOG_PATH = '/admin/property-catalog';
+const SERVICE_IDS_PATH = '/admin/service-ids';
+const EXECUTIONS_PATH = '/admin/executions';
 const NO_CONTENT = 204;
 /** 通信そのものに失敗したときの status。 */
 export const NETWORK_ERROR_STATUS = 0;
@@ -95,4 +100,20 @@ export function getPropertyCatalog(): Promise<PropertyCatalog> {
 
 export function runWorkflow(id: string, question: string): Promise<RunResult> {
   return request(`${BASE_PATH}/${encodeURIComponent(id)}/run`, jsonInit('POST', { question }));
+}
+
+/** サービス ID がチャットで呼ばれたら、どの定義・どのモデルで動くかを調べる。 */
+export function resolveServiceId(serviceId: string): Promise<Resolution> {
+  return request(`${SERVICE_IDS_PATH}/resolve?serviceId=${encodeURIComponent(serviceId)}`);
+}
+
+/** 登録のあるサービス ID・ひな形・既定の一覧。 */
+export function listServiceIds(): Promise<ServiceIdList> {
+  return request(SERVICE_IDS_PATH);
+}
+
+/** server-local から呼ばれた最近の実行（新しい順）。 */
+export async function listExecutions(): Promise<Execution[]> {
+  const body = await request<{ executions: Execution[] }>(EXECUTIONS_PATH);
+  return body.executions;
 }

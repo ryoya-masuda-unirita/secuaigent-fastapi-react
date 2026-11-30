@@ -19,6 +19,8 @@ import {
   fromFlow,
   isDirty,
   newGraph,
+  POLISH_DRAFT_INSTRUCTION,
+  POLISH_INSTRUCTION,
   normalize,
   previousNode,
   promptPreview,
@@ -42,7 +44,7 @@ function node(id: string, type: NodeType): FlowNode {
 }
 
 describe('toFlow / fromFlow', () => {
-  it.each(['chat', 'rag', 'rag-check'] as const)(
+  it.each(['chat', 'polish', 'rag', 'rag-check'] as const)(
     'ひな形「%s」は、キャンバスを経由しても、定義の内容が変わらない',
     (template) => {
       const graph = normalize(newGraph('wf-1', '社内QA', ['svc'], template));
@@ -69,6 +71,19 @@ describe('toFlow / fromFlow', () => {
     expect(config('check')).toEqual({ operator: 'equals', value: 'OK' });
     expect(config('end-ok')).toEqual({ source: 'answer' });
     expect(config('end-ng')).toEqual({ fixedText: RAG_CHECK_NG_TEXT });
+  });
+
+  it('ひな形「下書き → 推敲」は、下書きの答えを推敲が元の質問と見比べて直す', () => {
+    const graph = normalize(newGraph('wf-1', 'x', ['svc'], 'polish'));
+    const config = (id: string) => graph.nodes.find((n) => n.id === id)?.config;
+
+    expect(graph.edges).toEqual([
+      { source: 'start', target: 'draft' },
+      { source: 'draft', target: 'polish' },
+      { source: 'polish', target: 'end' },
+    ]);
+    expect(config('draft')?.instruction).toBe(POLISH_DRAFT_INSTRUCTION);
+    expect(config('polish')).toMatchObject({ instruction: POLISH_INSTRUCTION, includeQuestion: true });
   });
 
   it('条件が「空」の条件分岐は、値を送らない', () => {

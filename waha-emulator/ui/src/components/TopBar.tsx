@@ -8,6 +8,7 @@ import {
   MoonIcon,
   PlayIcon,
   SaveIcon,
+  SearchIcon,
   ShieldCheckIcon,
   SpinnerIcon,
   SunIcon,
@@ -31,6 +32,8 @@ interface Props {
   onSave: () => void;
   onToggleRun: () => void;
   onToggleTheme: () => void;
+  /** サービス ID を調べるダイアログを開く（チップから開くときは、そのサービス ID）。 */
+  onInspectServiceId: (serviceId?: string) => void;
 }
 
 function SaveState({ dirty, isNew, busy }: { dirty: boolean; isNew: boolean; busy: Busy }) {
@@ -91,6 +94,7 @@ export function TopBar({
   onSave,
   onToggleRun,
   onToggleTheme,
+  onInspectServiceId,
 }: Props) {
   const [draft, setDraft] = useState('');
   const working = busy !== 'idle';
@@ -133,7 +137,14 @@ export function TopBar({
                 key={id}
                 className="inline-flex items-center gap-1 rounded-md border border-line bg-subtle py-0.5 pr-1 pl-2 font-mono text-[11px] text-fg"
               >
-                {id}
+                <button
+                  type="button"
+                  onClick={() => onInspectServiceId(id)}
+                  title="このサービス ID で呼ばれたときの定義・モデルを調べる"
+                  className="hover:text-primary hover:underline"
+                >
+                  {id}
+                </button>
                 <button
                   type="button"
                   aria-label={`サービス ID ${id}を削除`}
@@ -157,6 +168,16 @@ export function TopBar({
         </>
       )}
       <div className="ml-auto flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => onInspectServiceId()}
+          title="サービス ID を入れる場所と、呼ばれたときに使われる定義・モデルを調べる"
+          className={GHOST}
+        >
+          <SearchIcon size={15} />
+          <span className="hidden lg:inline">サービス ID を調べる</span>
+          <span className="lg:hidden">サービス ID</span>
+        </button>
         <button
           type="button"
           onClick={onToggleTheme}

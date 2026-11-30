@@ -158,3 +158,55 @@ export interface RunResult {
   error: string | null;
   steps: RunStep[];
 }
+
+/** サービス ID の定義がどこから来たか（エディター／設定ファイル／設定ファイルのひな形／既定）。 */
+export type ResolutionSource = 'editor' | 'config' | 'config-template' | 'default' | 'unsupported';
+
+/** ノード（または役割）1 つが使うモデル。秘密（API キー）は来ない。 */
+export interface ModelSummary {
+  node: string;
+  role: string;
+  vendor: string;
+  model: string;
+}
+
+/** サービス ID がチャットで呼ばれたら、どの定義・どのモデルで動くか。 */
+export interface Resolution {
+  serviceId: string;
+  source: ResolutionSource;
+  /** 定義のある場所（例: `設定ファイル /app/onprem-config/workflows.json の services`）。 */
+  origin: string | null;
+  workflowId: string | null;
+  workflowName: string | null;
+  models: ModelSummary[];
+  templatePrefix: string | null;
+  /** エディターの保存が、設定ファイルの同じサービス ID を隠しているか。 */
+  shadowsConfig: boolean;
+  /** 呼んでも動かない理由（ひな形の接尾辞が不正など）。 */
+  error: string | null;
+  notes: string[];
+}
+
+export interface TemplateEntry {
+  prefix: string;
+  origin: string | null;
+  models: ModelSummary[];
+}
+
+export interface ServiceIdList {
+  services: Resolution[];
+  templates: TemplateEntry[];
+  default: Resolution;
+}
+
+/** server-local から呼ばれた 1 回の実行。 */
+export interface Execution {
+  /** UTC の ISO 8601。 */
+  at: string;
+  serviceId: string;
+  kind: 'chat' | 'learning' | 'sync';
+  source: ResolutionSource;
+  workflowId: string | null;
+  workflowName: string | null;
+  origin: string | null;
+}
