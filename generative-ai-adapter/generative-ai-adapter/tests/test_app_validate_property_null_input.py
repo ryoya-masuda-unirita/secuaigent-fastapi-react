@@ -76,6 +76,6 @@ def test_text_data_json_file_path_accepts_values_without_filesystem_validation(
 
 
 def test_set_property_null_optional_proxy_port_does_not_throw() -> None:
-    """Proxy ポート番号に None を渡しても例外にならないこと"""
+    """Proxy ポート番号に None を渡しても例外を出さないこと"""
     app = App()
     app.set_property(PropertyIds.PROXY_PORT, None)

@@ -157,7 +157,7 @@ def test_check_error_with_invalid_json(controller: AzureAISearchController) -> N
 
 
 def test_check_error_without_error_passes(controller: AzureAISearchController) -> None:
-    """error を含まない応答は成功として扱うこと"""
+    """error を含まない応答は成功として扱い、例外を出さないこと"""
     controller.check_error('{"value":[]}')
 
 

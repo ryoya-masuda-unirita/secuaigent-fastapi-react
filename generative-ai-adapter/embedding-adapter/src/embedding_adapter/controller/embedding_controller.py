@@ -352,21 +352,6 @@ class EmbeddingController:
             )
         return media.text
 
-    def request_embedding_api(self, input_str: str) -> list[float]:
-        """埋め込みモデルでベクトルを作る。
-
-        Parameters
-        ----------
-        input_str : str
-            入力文字列。
-
-        Returns
-        -------
-        list[float]
-            ベクトル。
-        """
-        return self.embedding_model.create_embedding(input_str)
-
     def import_embedding(
         self,
         meta_string: str,

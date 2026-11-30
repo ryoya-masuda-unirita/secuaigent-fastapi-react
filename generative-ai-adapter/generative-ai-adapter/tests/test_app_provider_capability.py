@@ -48,7 +48,7 @@ def test_legacy_provider_fails_closed_before_request_creation_and_model_call() -
 def test_runnable_and_unset_providers_pass_provider_capability_guard(
     vendor_name: str | None,
 ) -> None:
-    """未設定・実行できるプロバイダは検証を通ること"""
+    """未設定・実行できるプロバイダは検証を通り、例外を出さないこと"""
     vendor.validate_runnable_provider(vendor_name)
 
 

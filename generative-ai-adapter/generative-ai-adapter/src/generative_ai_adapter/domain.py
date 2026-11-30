@@ -571,22 +571,9 @@ class RequestSchema:
             self.messages = []
         self.messages.append(message)
 
-    def clear_message(self) -> None:
-        """メッセージを消す。"""
-        self.messages = None
-
     def set_response_json(self) -> None:
         """応答形式を JSON オブジェクトにする。"""
         self.response_format = {"type": "json_object"}
-
-    def clear_response_format(self) -> None:
-        """応答形式の指定を消す。"""
-        self.response_format = None
-
-    def clear_tools(self) -> None:
-        """ツールとツールの選択指定を消す。"""
-        self.tools = None
-        self.clear_tool_choice()
 
     def add_tool(self, tool: dict[str, Any]) -> None:
         """ツールを追加する。
@@ -604,7 +591,3 @@ class RequestSchema:
         """submit_question ツールを追加し、それを必ず呼ぶよう指定する。"""
         self.add_tool(submit_question_function())
         self.tool_choice = {"type": "function", "function": {"name": "submit_question"}}
-
-    def clear_tool_choice(self) -> None:
-        """ツールの選択指定を消す。"""
-        self.tool_choice = None

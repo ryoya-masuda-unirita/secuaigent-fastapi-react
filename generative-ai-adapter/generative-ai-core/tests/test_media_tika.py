@@ -416,7 +416,7 @@ class TestShutdown:
         assert len(fake.processes) == 1
 
     def test_shutdown_without_start_is_noop(self) -> None:
-        """起動していなくても、止める呼び出しがエラーにならないこと"""
+        """起動していなくても、止める呼び出しが例外を出さないこと"""
         FakeTika().client().shutdown()
 
     def test_does_not_stop_borrowed_server(self) -> None:
