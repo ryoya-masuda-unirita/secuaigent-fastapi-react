@@ -1,4 +1,5 @@
 import { render, screen, within } from '@testing-library/react';
+import type { Edge } from '@xyflow/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -9,9 +10,13 @@ import { PropertyPanel } from './PropertyPanel';
 
 function setup(
   nodeId: string | null,
-  options: { template?: TemplateId; mutate?: (n: FlowNode) => void } = {},
+  options: { template?: TemplateId; mutate?: (n: FlowNode) => void; wires?: Array<[string, string, string, string]> } = {},
 ) {
   const { nodes, edges } = toFlow(newGraph('wf-1', 'x', ['svc'], options.template ?? 'chat'));
+  for (const [source, output, target, input] of options.wires ?? []) {
+    const edge: Edge = { id: `${source}:${output}->${target}:${input}`, source, target, sourceHandle: `data:${output}`, targetHandle: `data:${input}` };
+    edges.push(edge);
+  }
   const node = nodeId ? (nodes.find((n) => n.id === nodeId) ?? null) : null;
   if (node) options.mutate?.(node);
   const onLabelChange = vi.fn();
@@ -61,71 +66,47 @@ describe('PropertyPanel', () => {
     expect(screen.getByRole('region', { name: '出力' })).toBeInTheDocument();
   });
 
-  it('生成AI: 入力にする文章の既定は、線でつながった前のノード', () => {
+  it('生成AI: 未接続の入力は渡さず、接続欄のチェックは表示しない', () => {
     setup('answer');
-
-    const select = screen.getByLabelText('入力にする文章');
-    expect(select).toHaveValue('');
-    expect(
-      within(select).getByRole('option', { name: /線でつながった前のノード（開始）の出力/ }),
-    ).toBeInTheDocument();
-    expect(within(select).getByRole('option', { name: '開始の質問' })).toBeInTheDocument();
+    expect(screen.getByLabelText('送る内容')).toHaveTextContent('文章は未接続');
+    expect(screen.getByText('会話履歴: 未接続（渡しません）')).toBeInTheDocument();
+    expect(screen.getByText('添付ファイル: 未接続（渡しません）')).toBeInTheDocument();
+    expect(screen.queryByLabelText('会話履歴を渡す')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('入力にする文章')).not.toBeInTheDocument();
   });
 
-  it('生成AI: 指示を変えると通知し、送る内容のプレビューに出す', async () => {
+  it('生成AI: 指示と文章の接続元をプレビューし、指示の変更を通知する', async () => {
     const { onConfigChange } = setup('answer', {
+      wires: [['start', 'question', 'answer', 'text']],
       mutate: (n) => (n.data.config.instruction = '一言で答えてください'),
     });
-
-    expect(screen.getByLabelText('送る内容')).toHaveTextContent(
-      '一言で答えてください （開始の質問）',
-    );
+    expect(screen.getByLabelText('送る内容')).toHaveTextContent('一言で答えてください （開始の質問）');
     await userEvent.type(screen.getByLabelText('指示'), '!');
-
-    expect(onConfigChange).toHaveBeenLastCalledWith('answer', {
-      instruction: '一言で答えてください!',
-    });
+    expect(onConfigChange).toHaveBeenLastCalledWith('answer', { instruction: '一言で答えてください!' });
   });
 
-  it('生成AI: 入力が開始の質問なら「元の質問も渡す」は押せない', () => {
-    setup('answer');
-
-    expect(screen.getByLabelText('元の質問も渡す')).toBeDisabled();
-  });
-
-  it('生成AI: 2 つ目の生成AI では「元の質問も渡す」を選べ、プレビューに見出しが出る', async () => {
-    const { onConfigChange } = setup('judge', {
+  it('生成AI: 接続した元質問・資料・履歴を表示し、添付は未接続とする', () => {
+    setup('judge', {
       template: 'rag-check',
-      mutate: (n) => (n.data.config.includeQuestion = true),
+      wires: [
+        ['answer', 'answer', 'judge', 'text'],
+        ['start', 'question', 'judge', 'question'],
+        ['search', 'documents', 'judge', 'documents'],
+        ['start', 'history', 'judge', 'history'],
+      ],
     });
-
-    expect(screen.getByLabelText('元の質問も渡す')).toBeEnabled();
-    expect(screen.getByLabelText('送る内容')).toHaveTextContent('【元の質問】');
-    await userEvent.click(screen.getByLabelText('会話履歴を渡す'));
-    expect(onConfigChange).toHaveBeenLastCalledWith('judge', { includeHistory: true });
-    // 資料を使って答える（RAG）ときは、アダプターが添付ファイルを受け取らない
-    expect(screen.getByLabelText('添付ファイルを渡す')).toBeDisabled();
+    expect(screen.getByLabelText('送る内容')).toHaveTextContent('【元の質問】 （開始の質問）');
+    expect(screen.getByLabelText('送る内容')).toHaveTextContent('【前のノードの出力】 （回答の答え）');
+    expect(screen.getByText('資料: 検索の資料')).toBeInTheDocument();
+    expect(screen.getByText('会話履歴: 開始の会話履歴')).toBeInTheDocument();
+    expect(screen.getByText('添付ファイル: 未接続（渡しません）')).toBeInTheDocument();
+    expect(screen.getByText(/資料と添付ファイルは同時に使えません/)).toBeInTheDocument();
   });
 
-  it('生成AI: 検索を素通りしてきた文章が質問そのものなら「元の質問も渡す」は押せない', () => {
-    setup('answer', { template: 'rag' });
-
-    expect(screen.getByLabelText('元の質問も渡す')).toBeDisabled();
-  });
-
-  it('生成AI: 前に検索があれば、その資料を使うと出す', () => {
-    setup('answer', { template: 'rag' });
-
-    expect(screen.getByText(/検索「検索」の資料を使って/)).toBeInTheDocument();
-  });
-
-  it('生成AI: 入力にする文章を選ぶと source を、前のノードに戻すと null を通知する', async () => {
-    const { onConfigChange } = setup('judge', { template: 'rag-check' });
-
-    await userEvent.selectOptions(screen.getByLabelText('入力にする文章'), 'start');
-    expect(onConfigChange).toHaveBeenLastCalledWith('judge', { source: 'start' });
-    await userEvent.selectOptions(screen.getByLabelText('入力にする文章'), '');
-    expect(onConfigChange).toHaveBeenLastCalledWith('judge', { source: null });
+  it('検索: 付加情報は接続時だけ渡すことを表示する', () => {
+    setup('search', { template: 'rag', wires: [['start', 'textData', 'search', 'textData']] });
+    expect(screen.getByText('付加情報: 接続済み')).toBeInTheDocument();
+    expect(screen.getByText('検索する文章: 未接続（空の文章）')).toBeInTheDocument();
   });
 
   it('生成AI: 接続先の VENDOR を選ぶと、その VENDOR の既定値で接続を埋める', async () => {
@@ -212,7 +193,7 @@ describe('PropertyPanel', () => {
   it('条件分岐: 条件と値を変えると通知する。空では値の欄を出さない', async () => {
     const { onConfigChange } = setup('check', { template: 'rag-check' });
 
-    expect(screen.getByLabelText('調べる文章')).toBeInTheDocument();
+    expect(screen.getByText('調べる文章: 未接続（空の文章）')).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText('値'), '!');
     expect(onConfigChange).toHaveBeenLastCalledWith('check', { value: 'OK!' });
     await userEvent.selectOptions(screen.getByLabelText('条件'), 'empty');
@@ -223,15 +204,15 @@ describe('PropertyPanel', () => {
     const { onConfigChange } = setup('end-ok', { template: 'rag-check' });
 
     const select = screen.getByLabelText('回答にするもの');
-    expect(select).toHaveValue('answer');
-    await userEvent.selectOptions(select, '__fixed__');
-    expect(onConfigChange).toHaveBeenLastCalledWith('end-ok', { fixedText: '', source: null });
+    expect(select).toHaveValue('wired');
+    await userEvent.selectOptions(select, 'fixed');
+    expect(onConfigChange).toHaveBeenLastCalledWith('end-ok', { fixedText: '' });
   });
 
   it('終了: 決まった文のときは、その文を編集できる', async () => {
     const { onConfigChange } = setup('end-ng', { template: 'rag-check' });
 
-    expect(screen.getByLabelText('回答にするもの')).toHaveValue('__fixed__');
+    expect(screen.getByLabelText('回答にするもの')).toHaveValue('fixed');
     await userEvent.type(screen.getByLabelText('決まった文'), '。');
     expect(onConfigChange).toHaveBeenLastCalledWith('end-ng', {
       fixedText: '根拠となる文書が見つからず、お答えできません。',

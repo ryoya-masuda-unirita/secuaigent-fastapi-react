@@ -1,29 +1,22 @@
 import type { NodeConfig, Operator } from '../api/types';
 import { NODE_OUTPUTS, OPERATOR_LABELS } from '../editor/model';
 import { FIELD_INPUT, FIELD_LABEL } from './nodeStyle';
-import { IoList, Section, SourceSelect } from './PropertyPanelParts';
-import { FROM_LINE } from './panelUtils';
+import { IoList, Section } from './PropertyPanelParts';
+import { portId } from '../editor/ports';
 
 const OPERATORS: Operator[] = ['contains', 'equals', 'empty'];
 import type { NodePanelProps } from './panelTypes';
 
 export function BranchPanel(props: NodePanelProps) {
-  const { node, nodes, edges, onConfigChange } = props;
+  const { node, edges, onConfigChange } = props;
   const config = node.data.config;
   const change = (patch: Partial<NodeConfig>) => onConfigChange(node.id, patch);
-  const setSource = (value: string) => change({ source: value === FROM_LINE ? null : value });
+  const connected = edges.some((edge) => edge.target === node.id && portId(edge.targetHandle) === 'text');
   const outputs = NODE_OUTPUTS.branch;
   return (
     <>
       <Section title="入力" hint="受け取った文章を、条件で調べる">
-        <SourceSelect
-          label="調べる文章"
-          node={node}
-          nodes={nodes}
-          edges={edges}
-          value={config.source ?? FROM_LINE}
-          onChange={setSource}
-        />
+        <p className="text-xs text-muted">調べる文章: {connected ? '接続済み' : '未接続（空の文章）'}</p>
         <div className="grid grid-cols-[8rem_1fr] gap-2">
           <label className="block">
             <span className={FIELD_LABEL}>条件</span>
