@@ -15,6 +15,17 @@ docker compose ps              # すべて healthy になれば起動完了
 docker compose down            # 停止（データも消すなら down -v）
 ```
 
+ワークフローはオンプレの DB にだけ置く（#653）。DB が空なら、例を取り込む（一度だけ。どちらか 1 組）。
+
+```bash
+cd ../waha-emulator
+uv run python scripts/import_workflow_config.py examples/echo              # Echo（キー不要。質問をそのまま返す）
+uv run python scripts/import_workflow_config.py ../onprem/workflows/bedrock  # Bedrock（「Bedrock で動かす」）
+```
+
+- どちらも、登録のないチャット（`onprem-chat` など）を受ける受け皿（サービス ID `*`）と、学習・同期・削除（`kb-learn`・`kb-sync`・`kb-delete`）が入る。サービス ID が重なるため、2 組は一緒に入れられない（後から入れたほうは 409 で飛ばす）
+- 画面（http://127.0.0.1:18092）で組んでもよい（下の「画面で組んだワークフローを、server-local から呼ぶ」）
+
 質問を送って確かめる。
 
 ```bash
@@ -30,7 +41,7 @@ curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
 | サービス | ホストのポート | 内容 |
 |---|---|---|
 | server-local | 18090 | 社内の SECURE の窓口（`secuaigent-server-local/`）。認証キーは `onprem-local-key` |
-| waha-emulator | 18091 | Waha!（とアダプタ）の代わり（`waha-emulator/`）。LLM は既定で echo |
+| waha-emulator | 18091 | Waha!（とアダプタ）の代わり（`waha-emulator/`）。ワークフローはオンプレの DB の `waha` スキーマ |
 | waha-emulator-ui | 18092 | ワークフローエディターの画面（`waha-emulator/ui/`） |
 | secuaigent-onprem-db | 15432 | オンプレの DB（pgvector + PGroonga + Apache AGE）。コンテナ名も `secuaigent-onprem-db` |
 
@@ -50,12 +61,11 @@ curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
 ### エミュレーターから見えるもの
 
 - `file-server/` が `/mnt/file-server`（読み取り専用）に見える。`SOURCE_ALLOWED_DIR` に設定してあり、`filepath` で渡されたパスの学習を、この中だけ許す
-- `waha-emulator/config/`（ワークフロー定義の例）が `/app/config` に見える。`.env` で `WAHA_WORKFLOWS_FILE=/app/config/workflows.example.json` を設定し、`assistantId` を `echo-rag` などにすると使える
 
 ## 画面で組んだワークフローを、server-local から呼ぶ
 
 1. http://127.0.0.1:18092 を開く。ノードと線でワークフローを組む画面
-2. 「新しいワークフロー」で ID・名前・サービス ID（例: `my-chat`）・ひな形（普通のチャット・下書き → 推敲・RAG チャット・根拠チェック付き RAG）を選んで作成する。キャンバスの左上の「はじめの手順」が、次にやること（接続先・保存・試し実行・SecuAiGent から呼ぶ）を済んだかどうか付きで出す。生成AI ノードを選び、右のパネルの「接続先」で VENDOR を `AWS Bedrock（Claude）` にする（URL・モデル名・API キーの `${BEDROCK_API_KEY}` が入る）。指示を書いて `保存` する。線を引けば前のノードの出力が次に渡る（`{{…}}` は書かない）。右上の「試し実行」で、ノードごとの入力・出力を見られる
+2. 「新しいワークフロー」で ID・名前・サービス ID（例: `my-chat`）・ひな形（普通のチャット・下書き → 推敲・RAG チャット・根拠チェック付き RAG・学習・同期・削除）を選んで作成する。キャンバスの左上の「はじめの手順」が、次にやること（接続先・保存・試し実行・SecuAiGent から呼ぶ）を済んだかどうか付きで出す。生成AI ノードを選び、右のパネルの「接続先」で VENDOR を `AWS Bedrock（Claude）` にする（URL・モデル名・API キーの `${BEDROCK_API_KEY}` が入る）。指示を書いて `保存` する。線を引けば前のノードの出力が次に渡る（`{{…}}` は書かない）。右上の「試し実行」で、ノードごとの入力・出力を見られる
 3. server-local の `assistantId` に、そのサービス ID を指定して呼ぶ（クラウドの画面からは、アシスタントの「サービスID」に入れる）。保存したワークフローは、再起動なしで、そのサービス ID で動く。どの定義で動いたかは、画面の「サービス ID を調べる」の最近の呼び出しで分かる
 
 ```bash
@@ -65,7 +75,8 @@ curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
 ```
 
 - 保存したワークフローは、オンプレの DB（`secuaigent-onprem-db` の `waha` スキーマ）に入る（#644）。エミュレーターを作り直しても残る。`docker compose down -v` は DB の volume も消すので消える。下の「ワークフローの保存先（DB）」
-- 設定ファイル（`WAHA_WORKFLOWS_FILE`）と同じサービス ID を保存すると、保存したほうが優先される。削除すると、設定ファイルの定義に戻る。優先順位とクラウド側との結びつきは下の「[サービス ID とモデルの設定](#サービス-id-とモデルの設定保存場所優先順位結びつき)」
+- 学習・同期・削除は、ひな形「学習」「同期」「削除」（開始 → 埋め込み → 終了）で組み、埋め込みノードの接続先（埋め込みの VENDOR・ベクトル DB）を選ぶ。サービス ID は、クラウドの学習先フォルダの「学習用・取得用・削除用サービスID」に入れる
+- サービス ID の当て方（完全一致・末尾 `*`・受け皿 `*`）とクラウド側との結びつきは、下の「[サービス ID とモデルの設定](#サービス-id-とモデルの設定保存場所優先順位結びつき)」
 - エミュレーターを作り直しても（`docker compose up -d --build waha-emulator` など）、画面の再起動は要らない
 - 版 3 以外の形式（版 1 の鎖・版 2 の `{{…}}` で値を渡す形式）は読み込まれない（#654）。`waha.workflows` に残っていると、警告ログを出して読み飛ばす（一覧に出ない）。`curl -X DELETE http://127.0.0.1:18092/admin/workflows/<id>` で消してから、版 3 で作り直す（残したままだと、同じ ID・サービス ID で作れない）。古い版の定義は、履歴として `waha.workflow_history` に残る（実行には使われない）
 
@@ -77,7 +88,7 @@ curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
 |---|---|
 | `waha.workflows` | ワークフロー 1 つに 1 行。`id`・`name`・`revision`（更新ごとに 1 増える版）・`definition`（定義の jsonb。ノードの `VENDOR`・`URL`・`MODEL_NAME`・`API_KEY` なども中に入る）・`created_at`・`updated_at` |
 | `waha.workflow_service_ids` | サービス ID 1 つに 1 行（`service_id` が主キー）。別のワークフローと同じサービス ID は DB が弾く（管理用 API は 409） |
-| `waha.workflow_history` | 作成・更新・削除・取り込み（`action` が `create`・`update`・`delete`・`import`）のたびに、その時点の `revision`・`definition`・`changed_at` を 1 行足す。ワークフローを消しても残る。「誰が」は記録しない（管理用 API に認証がない） |
+| `waha.workflow_history` | 作成・更新・削除（`action` が `create`・`update`・`delete`。#652 より前の JSON の取り込みは `import`）のたびに、その時点の `revision`・`definition`・`changed_at` を 1 行足す。ワークフローを消しても残る。「誰が」は記録しない（管理用 API に認証がない） |
 
 DB のクライアントで見る（ホストの DBeaver などからは `127.0.0.1:15432`、DB・ユーザー `secuaigent_onprem`、パスワード `secuaigent_onprem_password`）。
 
@@ -93,18 +104,6 @@ docker exec secuaigent-onprem-db psql -U secuaigent_onprem -d secuaigent_onprem 
 
 - **API キーなどの秘密は、DB に平文で入れない**。名前が `API_KEY`・`PASSWORD`・`SECRET`・`TOKEN` で終わるプロパティは `${BEDROCK_API_KEY}` のような環境変数の参照だけを書く。平文だと保存・検証が 400 になる。値はエミュレーターの環境変数（`.env`）に置く。`VENDOR` が `Echo` のノードの `API_KEY`（画面の既定値 `echo`）はダミーのため平文でよい
 - 検索ノード（オンプレの DB を検索する）の `VDB_PASSWORD` は `${SECUAIGENT_ONPREM_DB_PASSWORD}` と書く（compose でエミュレーターに `secuaigent_onprem_password` を渡してある）。画面の新規の検索ノードの既定値（`password`）のままだと保存が 400 になる
-- **JSON からの取り込み**: DB に切り替える前に保存した JSON（volume `waha-workflows` の `/app/data/workflows/*.json`）は、エミュレーターの起動時に、DB にまだない id だけを取り込む（何度起動しても重複しない）。一度 DB に入れたことのある id（画面で消したものを含む）は取り込まない。不正な定義・平文の秘密を含む定義（以前に画面で保存した検索ノードの `VDB_PASSWORD` など）・サービス ID が重なる定義は、警告ログ（`Workflow import skipped`）を出して読み飛ばす（ファイルは残る。`${…}` の参照に直してから `docker compose restart waha-emulator` で取り込める）。切り替えた後は `docker compose logs waha-emulator | grep 'import skipped'` で読み飛ばしがないかを確かめる
-- #645 より前のプロジェクト名（`naw-onprem`）の volume にだけ JSON が残っているときは、新しい volume に写してから再起動する
-
-  ```bash
-  docker run --rm -v naw-onprem_waha-workflows:/from:ro -v secuaigent-onprem_waha-workflows:/to alpine \
-    sh -c 'cp -n /from/*.json /to/ && chown 1000:1000 /to/*.json'
-  docker compose restart waha-emulator
-  docker compose logs waha-emulator | grep -i 'import'   # Workflow files imported: count=…
-  ```
-
-- DB を使わず従来の JSON ファイルに保存したいときは、`.env` で `WAHA_STUDIO_DATABASE_URL=`（空）にする
-
 注意: 画面と管理用 API（`/admin`）には、認証がない。
 
 - ホストの `127.0.0.1` だけに公開している。画面は管理用 API だけを、エミュレーターへ中継する
@@ -133,28 +132,30 @@ docker exec secuaigent-postgres psql -U root -d postgres \
   -c 'SELECT id, name, add, get, delete FROM indexes'
 ```
 
-### 呼ばれる側: エミュレーターが定義を選ぶ順（上ほど優先）
+### 呼ばれる側: エミュレーターがワークフローを選ぶ順（上ほど優先）
 
-| 順 | 定義 | 保存場所 | モデルの設定 |
+ワークフローは、オンプレの DB `secuaigent-onprem-db` の `waha.workflow_service_ids`（サービス ID）・`waha.workflows.definition`（定義）にだけある。モデルは、生成AI・検索・埋め込みノードの `VENDOR`・`MODEL_NAME`。
+
+| 順 | サービス ID の書き方 | 例 | 当たるもの |
 |---|---|---|---|
-| 1 | エディター（画面・管理用 API で保存したワークフロー） | オンプレの DB `secuaigent-onprem-db` の `waha.workflow_service_ids`（サービス ID）・`waha.workflows.definition`（定義） | 生成AI・検索ノードの `VENDOR`・`MODEL_NAME` |
-| 2 | 設定ファイルの `services` | `WAHA_WORKFLOWS_FILE`（例: `onprem/config/workflows.json` → コンテナ内 `/app/onprem-config/workflows.json`） | 各サービスの `properties`（`retrieval.properties`） |
-| 3 | 設定ファイルのひな形（`kb-learn-*` など） | 同上。末尾がそのまま保存先の名前になる | 同上（`{name}` が末尾に置き換わる） |
-| 4 | 既定 | 設定ファイルの `default`。設定ファイルがなければ `LLM_PROVIDER`（`.env`） | `default.properties`、または `LLM_PROVIDER`・`AZURE_OPENAI_*` |
+| 1 | 完全一致 | `kb-learn` | そのサービス ID だけ |
+| 2 | 末尾 `*`（前の部分が長いもの優先） | `kb-learn-*` | `kb-learn-` で始まるもの。末尾（接尾辞）がノードの接続の `{name}` に入る |
+| 3 | `*` だけ（受け皿） | `*` | 1・2 に当たらないチャット（チャットのワークフローだけに書ける） |
+| - | どれにも当たらない | | 失敗（`FAILURE: サービス ID「…」のワークフローが登録されていません`） |
 
-- 学習・同期（`filepath`・`start` などのパラメータ付き）は、1〜3 に登録がないと既定ではなく失敗になる
-- 同じサービス ID がエディターと設定ファイルの両方にあれば、エディターが使われる（エディターで消すと設定ファイルに戻る）
-- 設定ファイル・`.env` を変えたら `docker compose up -d waha-emulator` で作り直す。エディターの保存は再起動なしで効く
+- 呼び出しの種類（チャット・学習・同期・削除）とワークフローの種類が違えば、失敗にする（学習用のサービス ID をアシスタントに入れた、など）
+- 受け皿があると、サービス ID の打ち間違いでもエラーにならず受け皿で動く（WARNING が出る）。打ち間違いに気づきたいときは、受け皿を置かず、`onprem-chat` などを完全一致で登録する
+- 画面で保存・削除すると、再起動なしで効く
 
 ### どれが使われるかを確かめる
 
-- **画面**: http://127.0.0.1:18092 の右上「サービス ID を調べる」（はじめの画面・上部バーのサービス ID のチップからも開く）。サービス ID を入れると、使われる定義（エディター／設定ファイル／ひな形／既定）・定義のある場所・ワークフロー・ノードごとの VENDOR・MODEL_NAME が出る。登録済みのサービス ID の一覧と、server-local からの最近の呼び出し（既定で動いたものは警告の色）も見られる
+- **画面**: http://127.0.0.1:18092 の右上「サービス ID を調べる」（はじめの画面・上部バーのサービス ID のチップからも開く）。サービス ID を入れると、当たり方（完全一致／末尾 */受け皿 */登録なし）・当たった登録・ワークフローと種類・ノードごとの VENDOR・MODEL_NAME が出る。登録済みのサービス ID の一覧と、server-local からの最近の呼び出し（失敗・受け皿で動いたものは警告の色）も見られる
 - **管理用 API**: `curl -s 'http://127.0.0.1:18091/admin/service-ids/resolve?serviceId=onprem-chat'`（一覧は `/admin/service-ids`、最近の呼び出しは `/admin/executions`）。API キーなどの秘密は返さない
-- **ログ**: 呼ばれるたびに `Execute: …, serviceId=…, source=editor|config|config-template|default`。登録のないサービス ID で既定が動くと WARNING が出る
+- **ログ**: 呼ばれるたびに `Execute: …, serviceId=…, kind=…, source=exact|prefix|catch-all|unregistered, pattern=…, workflowId=…`。受け皿で動くと WARNING `Service ID not registered; running the catch-all workflow`、登録なし・種類違いで失敗するときは WARNING `Execute will fail` が出る
 
 ```bash
-docker compose logs waha-emulator | grep 'not registered'
-# … WARNING - Service ID not registered; running the default workflow: serviceId=typo, default=設定ファイル /app/onprem-config/workflows.json の default
+docker compose logs waha-emulator | grep 'not registered\|will fail'
+# … WARNING - Service ID not registered; running the catch-all workflow: serviceId=typo, workflowId=default
 ```
 
 ## クラウド側とつなぐ
@@ -177,35 +178,32 @@ docker compose logs waha-emulator | grep 'not registered'
 waha-emulator の LLM を、AWS Bedrock（Claude）にする。社内側（waha-emulator のアダプタ）から Bedrock を直接呼ぶので、質問はクラウドの server を通らない。
 
 1. Bedrock の API key（Bearer 方式）を用意する。Claude のモデルアクセスが有効なリージョンのもの
-2. ワークフロー定義を作る。接続先のリージョン・モデル名は書き換えてよい
-
-   ```bash
-   cd onprem
-   cp config/workflows.bedrock.example.json config/workflows.json
-   ```
-
-3. `.env` に次を書く（`cp .env.example .env` してコメントを外す）
+2. `.env` に次を書く（`cp .env.example .env` してコメントを外す）
 
    ```
-   WAHA_WORKFLOWS_FILE=/app/onprem-config/workflows.json
    BEDROCK_API_KEY=<Bedrock API key>
    ```
 
-4. 起動し直して、上の curl で質問する
+3. 起動し直して、Bedrock のワークフローの例（`workflows/bedrock/`）を取り込む。画面で組むなら、生成AI ノードの接続先で `AWS Bedrock（Claude）`、埋め込みの VENDOR で `AWS Bedrock（Titan）` を選ぶ
 
    ```bash
    docker compose up -d --build
+   cd ../waha-emulator && uv run python scripts/import_workflow_config.py ../onprem/workflows/bedrock
    ```
+
+4. 上の curl で質問する
+
+以前の設定ファイル（`config/workflows.json`）が手元にあれば、`uv run python scripts/import_workflow_config.py ../onprem/config/workflows.json` で同じように取り込める（[waha-emulator/README.md](../waha-emulator/README.md) の「以前の設定ファイルの定義を DB に移す」）。
 
 ### Bedrock の設定の注意
 
-- `config/workflows.json` の `default` は、エディターにも `workflows.json` にもないすべてのサービス ID（`onprem-chat` を含む）に使われる（上の「サービス ID とモデルの設定」）。`.gitignore` 済み。キーは `${BEDROCK_API_KEY}` で環境変数から渡す
+- 例の `default`（受け皿 `*`）は、ほかに登録のないチャット（`onprem-chat` を含む）に使われる（上の「サービス ID とモデルの設定」）。キーは `${BEDROCK_API_KEY}` で環境変数から渡す（DB には平文を入れない）
 - モデル名は、Bedrock で使えるモデル ID（例: `anthropic.claude-haiku-4-5`）。違うと HTTP 400 の失敗になる
 - 回答の生成と埋め込みで、`URL` の**ホストが違う**。API キーは同じものを使える
   - 回答の生成: Bedrock Mantle（`https://bedrock-mantle.<リージョン>.api.aws/anthropic`）
   - 埋め込み: Bedrock Runtime（`https://bedrock-runtime.<リージョン>.amazonaws.com`）
-- 例（`config/workflows.bedrock.example.json`）には、次が入っている
-  - 回答の生成（`default`）
+- 例（`workflows/bedrock/`。版 3 のワークフロー）には、次が入っている
+  - 回答の生成（`default`。受け皿 `*`）
   - RAG（`bedrock-rag`。検索 → 回答）
   - 学習・同期・削除（`kb-learn`・`kb-sync`・`kb-delete`）
 - 埋め込みのモデルは `amazon.titan-embed-text-v1`（1536 次元）。**Titan V2 は次元数が合わず使えない**。Titan G1 は英語向けで、日本語の検索の質は低い可能性がある
@@ -217,7 +215,11 @@ waha-emulator の LLM を、AWS Bedrock（Claude）にする。社内側（waha-
 
 ### 学習先フォルダごとに検索の対象を分ける
 
-例の設定（`workflows.bedrock.example.json`）には、サービス ID の末尾の名前で保存先を分けるひな形（`kb-learn-*`・`kb-sync-*`・`kb-delete-*`・`bedrock-rag-*`）が入っている。フォルダごとに設定を書き足したり、再起動したりしなくてよい。
+例（`workflows/bedrock/`）には、サービス ID の末尾の名前で保存先を分けるワークフロー（サービス ID が `kb-learn-*`・`kb-sync-*`・`kb-delete-*`・`bedrock-rag-*`。ワークフローの ID は `…-template`）が入っている。フォルダごとにワークフローを足したり、再起動したりしなくてよい。
+
+- 画面で組むときは、サービス ID を末尾 `*`（例: `kb-learn-*`）にし、埋め込み・検索ノードの `VDB_TABLE_NAME` を `docs_{name}` にする。`{name}` に、呼ばれたサービス ID の末尾が入る
+- `{name}` を使うワークフローは、サービス ID をすべて末尾 `*` にする（`kb-learn` のような完全一致と一緒には書けない）
+- 試し実行では、接尾辞（例: `hr`）を入れて動かす
 
 フォルダ「hr」の場合は、**4 つの名前の末尾を同じ名前（`hr`）にそろえる**。保存先は `docs_hr` になり、最初の学習で自動で作られる。
 

@@ -1,0 +1,84 @@
+{
+  "version": 3,
+  "id": "bedrock-rag",
+  "name": "RAG チャット bedrock-rag",
+  "serviceIds": [
+    "bedrock-rag"
+  ],
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "name": "開始",
+      "position": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "search",
+      "type": "retrieval",
+      "name": "検索",
+      "position": {
+        "x": 300,
+        "y": 0
+      },
+      "config": {
+        "properties": {
+          "VENDOR": "Bedrock",
+          "URL": "https://bedrock-runtime.ap-northeast-1.amazonaws.com",
+          "API_KEY": "${BEDROCK_API_KEY}",
+          "MODEL_NAME": "amazon.titan-embed-text-v1",
+          "VDB_VENDOR": "PostgreSQL(PGVector)",
+          "VDB_URL": "secuaigent-onprem-db:5432",
+          "VDB_USER_NAME": "secuaigent_onprem",
+          "VDB_PASSWORD": "${SECUAIGENT_ONPREM_DB_PASSWORD}",
+          "VDB_DATABASE_NAME": "secuaigent_onprem",
+          "VDB_TABLE_NAME": "docs",
+          "SEARCH_COUNT": "5"
+        }
+      }
+    },
+    {
+      "id": "answer",
+      "type": "llm",
+      "name": "回答",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "config": {
+        "properties": {
+          "VENDOR": "Bedrock",
+          "URL": "https://bedrock-mantle.ap-northeast-1.api.aws/anthropic",
+          "API_KEY": "${BEDROCK_API_KEY}",
+          "MODEL_NAME": "anthropic.claude-haiku-4-5"
+        },
+        "includeHistory": true
+      }
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "name": "終了",
+      "position": {
+        "x": 900,
+        "y": 0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source": "start",
+      "target": "search"
+    },
+    {
+      "source": "search",
+      "target": "answer"
+    },
+    {
+      "source": "answer",
+      "target": "end"
+    }
+  ]
+}

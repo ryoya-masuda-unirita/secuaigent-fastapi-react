@@ -28,18 +28,6 @@ def test_blank_source_allowed_dir_is_unset() -> None:
     )
 
 
-def test_removed_settings_are_ignored() -> None:
-    """消した設定（設定ファイル・JSON 保存・既定の LLM）は、渡しても使われないこと"""
-    settings = make_settings(
-        WAHA_WORKFLOWS_FILE="/app/config/w.json",
-        WAHA_STUDIO_DIR="/data/workflows",
-        LLM_PROVIDER="azure_openai",
-    )
-
-    for name in ("workflows_file", "studio_dir", "llm_provider"):
-        assert not hasattr(settings, name)
-
-
 def test_studio_database_url_is_unset_by_default_and_blank_is_unset() -> None:
     """DB の接続先は既定で未設定、空文字も未設定。接続先は repr に出さないこと"""
     assert make_settings().studio_database_url is None

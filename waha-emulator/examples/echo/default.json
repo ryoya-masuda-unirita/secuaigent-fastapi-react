@@ -1,0 +1,57 @@
+{
+  "version": 3,
+  "id": "default",
+  "name": "既定（受け皿 *。登録のないチャット）",
+  "serviceIds": [
+    "*"
+  ],
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "name": "開始",
+      "position": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "answer",
+      "type": "llm",
+      "name": "回答",
+      "position": {
+        "x": 300,
+        "y": 0
+      },
+      "config": {
+        "properties": {
+          "VENDOR": "Echo",
+          "URL": "http://echo.invalid",
+          "API_KEY": "echo",
+          "MODEL_NAME": "echo"
+        },
+        "includeHistory": true,
+        "includeAttachment": true
+      }
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "name": "終了",
+      "position": {
+        "x": 600,
+        "y": 0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source": "start",
+      "target": "answer"
+    },
+    {
+      "source": "answer",
+      "target": "end"
+    }
+  ]
+}

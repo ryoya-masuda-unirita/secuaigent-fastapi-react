@@ -235,7 +235,6 @@ describe('ServiceIdDialog', () => {
     expect(within(binding).getByText('DB: indexes.delete')).toBeInTheDocument();
     expect(within(binding).getByText(/前の部分が長いほう/)).toBeInTheDocument();
     expect(within(binding).getByText(/どれにも当たらなければ失敗/)).toBeInTheDocument();
-    expect(within(binding).queryByText(/WAHA_WORKFLOWS_FILE/)).not.toBeInTheDocument();
   });
 
   it('呼んでも動かない理由があれば、失敗すると出す', async () => {

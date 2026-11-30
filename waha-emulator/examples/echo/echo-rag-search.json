@@ -1,0 +1,85 @@
+{
+  "version": 3,
+  "id": "echo-rag-search",
+  "name": "RAG チャット echo-rag-search",
+  "serviceIds": [
+    "echo-rag-search"
+  ],
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "name": "開始",
+      "position": {
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "id": "search",
+      "type": "retrieval",
+      "name": "検索",
+      "position": {
+        "x": 300,
+        "y": 0
+      },
+      "config": {
+        "properties": {
+          "VENDOR": "Echo",
+          "URL": "http://echo.invalid",
+          "API_KEY": "echo",
+          "MODEL_NAME": "echo",
+          "VDB_VENDOR": "PostgreSQL(PGVector)",
+          "VDB_URL": "host.docker.internal:15432",
+          "VDB_USER_NAME": "secuaigent_onprem",
+          "VDB_PASSWORD": "${SECUAIGENT_ONPREM_DB_PASSWORD}",
+          "VDB_DATABASE_NAME": "secuaigent_onprem",
+          "VDB_TABLE_NAME": "vectors",
+          "SEARCH_COUNT": "3",
+          "PROVIDER_LLM_RERANK_ENABLED": "0"
+        }
+      }
+    },
+    {
+      "id": "answer",
+      "type": "llm",
+      "name": "回答",
+      "position": {
+        "x": 600,
+        "y": 0
+      },
+      "config": {
+        "properties": {
+          "VENDOR": "Echo",
+          "URL": "http://echo.invalid",
+          "API_KEY": "echo",
+          "MODEL_NAME": "echo"
+        },
+        "includeHistory": true
+      }
+    },
+    {
+      "id": "end",
+      "type": "end",
+      "name": "終了",
+      "position": {
+        "x": 900,
+        "y": 0
+      }
+    }
+  ],
+  "edges": [
+    {
+      "source": "start",
+      "target": "search"
+    },
+    {
+      "source": "search",
+      "target": "answer"
+    },
+    {
+      "source": "answer",
+      "target": "end"
+    }
+  ]
+}
