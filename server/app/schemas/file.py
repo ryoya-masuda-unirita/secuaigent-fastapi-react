@@ -6,6 +6,7 @@ from fastapi import Form, Query
 from pydantic import BaseModel, PlainSerializer
 
 from app.models.file import FileStatus
+from app.schemas.pagination import PagedResponse
 
 
 class FileResponse(BaseModel):
@@ -30,13 +31,8 @@ class FileResponse(BaseModel):
     updatedBy: str | None
 
 
-class PagedFileResponse(BaseModel):
+class PagedFileResponse(PagedResponse[FileResponse]):
     """ファイル一覧のページ応答。"""
-
-    content: list[FileResponse]
-    totalElements: int
-    number: int
-    size: int
 
 
 def _prefer_form(form_value: str | None, query_value: str | None) -> str | None:

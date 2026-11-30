@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from pydantic import BaseModel, Field, field_validator
 
 from app.models.prompt_template import NAME_MAX_LENGTH
+from app.schemas.pagination import PagedResponse
 
 
 class PromptTemplateCreateRequest(BaseModel):
@@ -69,10 +70,5 @@ class PromptTemplateResponse(BaseModel):
         return value.replace(tzinfo=UTC)
 
 
-class PagedPromptTemplateResponse(BaseModel):
+class PagedPromptTemplateResponse(PagedResponse[PromptTemplateResponse]):
     """プロンプトテンプレート一覧のページングレスポンス。"""
-
-    content: list[PromptTemplateResponse]
-    totalElements: int
-    number: int
-    size: int

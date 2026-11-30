@@ -5,6 +5,7 @@ from fastapi import Form
 from pydantic import BaseModel, Field, model_validator
 
 from app.models.index import IndexType
+from app.schemas.pagination import PagedResponse
 
 
 class IndexRequest(BaseModel):
@@ -69,13 +70,8 @@ class IndexResponse(BaseModel):
     updatedAt: datetime
 
 
-class PagedIndexResponse(BaseModel):
+class PagedIndexResponse(PagedResponse[IndexResponse]):
     """インデックス一覧のページングレスポンス。"""
-
-    content: list[IndexResponse]
-    totalElements: int
-    number: int
-    size: int
 
 
 class IndexAdditionalLearningForm:

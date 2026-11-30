@@ -12,16 +12,14 @@ from app.core.bedrock_embedding import (
     BEDROCK_EMBEDDING_MODEL_ID,
     BedrockEmbeddingError,
 )
+from app.core.file_vectorization import AZURE_EMBEDDING_MODEL_NAME
 from app.models.ai_model import AIModel, AIModelEndpointType
 from app.models.tenant_endpoint import EndpointType, TenantEndpoint
 from app.models.token_usage import TokenUsage
 from app.models.user import User
 from app.schemas.llm import LlmEmbeddingRequest
 from app.services.llm_embedding_service import LlmEmbeddingService
-from app.services.message_service import (
-    EMBEDDING_MODEL_NAME,
-    MessageService,
-)
+from app.services.message_service import MessageService
 from tests.unit.rag_helpers import (
     build_embedding_ai_model,
     build_embedding_endpoint,
@@ -95,7 +93,7 @@ class TestBuildRagContextEmbeddingSelection:
 
         bedrock.assert_not_awaited()
         assert azure.await_args is not None
-        assert azure.await_args.args[2] == EMBEDDING_MODEL_NAME
+        assert azure.await_args.args[2] == AZURE_EMBEDDING_MODEL_NAME
         assert (tokens, weight) == (5, 2.0)
 
     async def test_rag_picks_smallest_id_among_both_types(self) -> None:

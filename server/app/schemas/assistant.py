@@ -8,6 +8,7 @@ from app.core.validation_messages import RequestModel, ValidationMessages
 from app.models.ai_model import AIModelEndpointType
 from app.models.assistant import AssistantType
 from app.models.tenant_endpoint import EndpointType
+from app.schemas.pagination import PagedResponse
 
 
 class AssistantEndpointItemResponse(BaseModel):
@@ -54,13 +55,8 @@ class AssistantGetResponse(BaseModel):
     addedAt: datetime | None = None
 
 
-class PagedAssistantResponse(BaseModel):
+class PagedAssistantResponse(PagedResponse[AssistantGetResponse]):
     """管理者向けアシスタント一覧のページ応答。"""
-
-    content: list[AssistantGetResponse]
-    totalElements: int
-    number: int
-    size: int
 
 
 NAME_MAX_LENGTH = 32

@@ -4,6 +4,7 @@ from uuid import UUID
 from pydantic import BaseModel
 
 from app.models.room import RoomRating
+from app.schemas.pagination import PagedResponse
 
 
 class RoomCreateRequest(BaseModel):
@@ -43,13 +44,8 @@ class RoomListItemResponse(RoomResponse):
     pinned: bool
 
 
-class PagedRoomResponse(BaseModel):
+class PagedRoomResponse(PagedResponse[RoomListItemResponse]):
     """ルーム一覧のページングレスポンス。"""
-
-    content: list[RoomListItemResponse]
-    totalElements: int
-    number: int
-    size: int
 
 
 class AdminRoomHistoryItemResponse(BaseModel):
@@ -73,10 +69,5 @@ class AdminRoomHistoryDetailResponse(RoomResponse):
     rating: RoomRating | None = None
 
 
-class PagedAdminRoomHistoryResponse(BaseModel):
+class PagedAdminRoomHistoryResponse(PagedResponse[AdminRoomHistoryItemResponse]):
     """管理者向けルーム履歴一覧のページングレスポンス。"""
-
-    content: list[AdminRoomHistoryItemResponse]
-    totalElements: int
-    number: int
-    size: int
