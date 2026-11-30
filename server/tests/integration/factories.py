@@ -232,7 +232,10 @@ async def create_plan(
 async def create_active_subscription(
     session: AsyncSession, tenant_id: str, plan_id: str
 ) -> Subscription:
-    """今日から有効な（終了日のない）サブスクリプションを DB に入れる。
+    """今日（UTC）から有効な（終了日のない）サブスクリプションを DB に入れる。
+
+    請求期間を決める処理は UTC の日付で判定するため、開始日も UTC の日付で作る
+    （ローカルの日付で作ると、UTC と日付が違う時間帯に有効な契約として扱われない）。
 
     Parameters
     ----------
@@ -318,6 +321,11 @@ async def exceed_credit_quota(
         テナントID。
     plan : Plan | None
         使い切るプラン。省略すると `plan-quota-{tenant_id}`（上限 `QUOTA_PLAN_CREDITS`）を作る。
+
+    Raises
+    ------
+    ValueError
+        プランに月間クレジット上限がない場合。
     """
     if plan is None:
         plan = await create_plan(session, f"plan-quota-{tenant_id}", QUOTA_PLAN_CREDITS)
