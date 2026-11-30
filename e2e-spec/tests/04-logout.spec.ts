@@ -4,7 +4,7 @@ import { DASHBOARD_PATH, LOGIN_PATH } from '../src/pages/login.page.ts';
 import { SidebarPage, SIDEBAR_MESSAGES } from '../src/pages/sidebar.page.ts';
 
 /**
- * 04_ログアウト（10 項目）。項目書: 25DA61_結合テスト項目書_md/04_ログアウト.md
+ * 04_ログアウト（10 項目）。項目書: e2e-spec/spec-book/04_ログアウト.md
  *
  * 移植元との対応:
  * - 項番 9「ログアウト Edge」は、Playwright の Chromium（Edge と同じエンジン）で確かめる。Edge 本体ではない

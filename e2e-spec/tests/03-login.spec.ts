@@ -5,7 +5,7 @@ import { DASHBOARD_PATH, LOGIN_MESSAGES, LOGIN_PATH } from '../src/pages/login.p
 import { EXPIRED_PASSWORD_USER, TENANT_ID, USERS } from '../src/users.ts';
 
 /**
- * 03_ログイン（23 項目）。項目書: 25DA61_結合テスト項目書_md/03_ログイン.md
+ * 03_ログイン（23 項目）。項目書: e2e-spec/spec-book/03_ログイン.md
  *
  * 移植元との対応:
  * - このプロジェクトはテナントをサブドメインで識別しない。ログイン画面でテナント ID を入力する（CLAUDE.md「テナント識別方式」）。

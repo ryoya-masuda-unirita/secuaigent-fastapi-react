@@ -24,7 +24,7 @@ npm run spec:all
 
 ## このモジュールは何のためにあるか
 
-移植元（SecuAiGent V1.1.0）には、人が手で確かめた**結合テスト項目書**があります（ルートの `25DA61_結合テスト項目書_md/`。20 カテゴリ・627 項目。各項目に「テスト方法」「確認内容」「備考」が書かれている）。`e2e-spec` は、この**項目書の 1 項目を 1 つの Playwright テスト**にして、React + backend が移植元と同じに動くかを自動で確かめます。
+移植元（SecuAiGent V1.1.0）には、人が手で確かめた**結合テスト項目書**があります（`e2e-spec/spec-book/`。20 カテゴリ・627 項目。各項目に「テスト方法」「確認内容」「備考」が書かれている）。`e2e-spec` は、この**項目書の 1 項目を 1 つの Playwright テスト**にして、React + backend が移植元と同じに動くかを自動で確かめます。
 
 - 結果は、項目書のサマリと同じ形（カテゴリごとの 項目数・OK・NG・未実施）で集計します
 - NG は「移植元の挙動と React/backend の挙動の本当の差」です。原因ごとに `docs/issue-316/` に記録し、Issue にします
@@ -147,7 +147,7 @@ E2E_SPEC_PROJECT=naw-e2e-spec-b E2E_SPEC_FRONTEND_PORT=55283 E2E_SPEC_BACKEND_PO
 
 ### 1. 項目書を読む
 
-`25DA61_結合テスト項目書_md/NN_カテゴリ名.md` の表を読みます。列は、項番・小項目・テスト方法・確認内容・担当者・実行結果（1〜3 回目）・**備考**です。
+`spec-book/NN_カテゴリ名.md` の表を読みます。列は、項番・小項目・テスト方法・確認内容・担当者・実行結果（1〜3 回目）・**備考**です。
 
 - **備考には移植元の実際の挙動**（例: ログイン失敗は 403 と「Authentication failed」）が書かれています。それを正とします
 - 実行結果が 1 回目 NG で 3 回目 OK なら、直った後の挙動が正です
@@ -267,6 +267,7 @@ e2e-spec/
 │   ├── fixtures.ts            # 共通 fixture（テストはここから test / expect を import）
 │   ├── pages/                 # Page Object
 │   └── reporter/              # 項目書の読み込み・集計・Playwright のレポーター
+├── spec-book/                 # 移植元の結合テスト項目書（Markdown。NN_カテゴリ名.md）
 ├── tests/                     # NN-<カテゴリ>.spec.ts（カテゴリごとに 1 ファイル）
 └── playwright.config.ts
 ```

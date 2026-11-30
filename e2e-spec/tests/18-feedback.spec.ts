@@ -21,7 +21,7 @@ import { quote, sql, sqlNumber } from '../src/sql-e.ts';
 import { TENANT_ID } from '../src/users.ts';
 
 /**
- * 18_フィードバック管理（52 項目）。項目書: 25DA61_結合テスト項目書_md/18_フィードバック管理.md
+ * 18_フィードバック管理（52 項目）。項目書: e2e-spec/spec-book/18_フィードバック管理.md
  *
  * 移植元との対応:
  * - 期待値の「正」は DB（SQL）。一覧の件数・並び順は画面や API を介さず DB から取り、画面に出る値と突き合わせる

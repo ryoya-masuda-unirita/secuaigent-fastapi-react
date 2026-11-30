@@ -3,7 +3,7 @@ import path from 'node:path';
 import { SPEC_BOOK_DIR } from '../env.ts';
 
 /**
- * 結合テスト項目書（25DA61_結合テスト項目書_md/）の読み込み。
+ * 結合テスト項目書（e2e-spec/spec-book/）の読み込み。
  * カテゴリ 1 ファイルにつき 1 つの表があり、先頭の列が項番。項番は "20.0" のように小数で書かれていることがある。
  */
 

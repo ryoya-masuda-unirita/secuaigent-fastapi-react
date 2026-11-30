@@ -11,7 +11,7 @@ import { USER_MESSAGES, USER_TEXT_MAX_LENGTH, UserAdminPage } from '../src/pages
 import { TENANT_ID } from '../src/users.ts';
 
 /**
- * 13_ユーザー管理（24 項目）。項目書: 25DA61_結合テスト項目書_md/13_ユーザー管理.md
+ * 13_ユーザー管理（24 項目）。項目書: e2e-spec/spec-book/13_ユーザー管理.md
  *
  * 移植元との対応:
  * - 項番 2「ログインキー列」: 項目書は「******でマスク表示」だが、移植元の最新の画面（NAW-1342 のレビュー指摘で変更）は

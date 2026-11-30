@@ -5,7 +5,7 @@ import { expect, test as base } from '../src/fixtures.ts';
 import { SidebarPage } from '../src/pages/sidebar.page.ts';
 
 /**
- * 10_チャットルーム（16 項目）。項目書: 25DA61_結合テスト項目書_md/10_チャットルーム.md
+ * 10_チャットルーム（16 項目）。項目書: e2e-spec/spec-book/10_チャットルーム.md
  *
  * 移植元との対応:
  * - 画面の文言は「チャットの名前を変更」「上部に固定」「上部に固定を解除」「チャットを削除」（SIDEBAR.*）

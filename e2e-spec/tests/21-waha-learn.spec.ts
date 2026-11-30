@@ -2,7 +2,7 @@ import { expect, test } from '../src/fixtures.ts';
 import { startVectorDb, startWaha, vectorDbProperties, VECTOR_TABLE, WAHA_PORTS, type VectorDb, type WahaEnv } from '../src/waha-env.ts';
 
 /**
- * 21_Waha!生成AI学習（3 項目）。項目書: 25DA61_結合テスト項目書_md/21_Waha!生成AI学習.md
+ * 21_Waha!生成AI学習（3 項目）。項目書: e2e-spec/spec-book/21_Waha!生成AI学習.md
  *
  * 項目書は、Waha! の学習・削除ジョブを人が実行し、出力ファイルとデータベースの値を見て確かめる項目。ここでは、このリポジトリの
  * Waha! エミュレーター（waha-emulator/）が埋め込みアダプタ（generative-ai-adapter/embedding-adapter）を動かすので、同じジョブを

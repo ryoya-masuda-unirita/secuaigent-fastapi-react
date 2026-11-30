@@ -4,7 +4,7 @@ import { expect, test } from '../src/fixtures-chat.ts';
 import { ChatPage, CHAT_TEXT } from '../src/pages/chat.page.ts';
 
 /**
- * 08_チャット検索（15 項目）。項目書: 25DA61_結合テスト項目書_md/08_チャット検索.md
+ * 08_チャット検索（15 項目）。項目書: e2e-spec/spec-book/08_チャット検索.md
  *
  * 移植元との対応:
  * - 検索の対象は、ログインしているユーザーのルーム名（GET /api/rooms?name=）。他のテストのルームと混ざらないよう、
