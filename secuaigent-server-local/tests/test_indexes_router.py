@@ -2,116 +2,11 @@ from datetime import datetime, timedelta
 
 import httpx
 import pytest
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.models import File, FilePart, FileStatus
+from app.models import FileStatus
 from tests.conftest import FakeWahaClient
-
-BASE = "/api/admin/indexes/idx-1"
-TENANT = {"X-Tenant-ID": "tenant-1"}
-
-
-async def insert_file(
-    session_factory: async_sessionmaker[AsyncSession],
-    file_id: str,
-    *,
-    tenant_id: str = "tenant-1",
-    index_id: str = "idx-1",
-    display_name: str = "表示名",
-    user_id: str = "user-1",
-    status: FileStatus = FileStatus.ENABLE,
-    updated_at: datetime | None = None,
-    part_ids: list[str] | None = None,
-) -> None:
-    """学習ファイルとそのパートを、Waha! を通さず DB に直接入れる。
-
-    更新・削除・同期のテストで、既に登録済みのファイルがある状態を作るため。
-
-    Parameters
-    ----------
-    session_factory : async_sessionmaker[AsyncSession]
-        テスト用 DB のセッションファクトリ。
-    file_id : str
-        ファイル ID。ファイル名は "{file_id}.txt" になる。
-    tenant_id : str
-        テナント ID。
-    index_id : str
-        インデックス ID。
-    display_name : str
-        表示名。
-    user_id : str
-        登録者のユーザー ID。
-    status : FileStatus
-        ファイルの状態。
-    updated_at : datetime | None
-        更新日時。None なら自動で入る現在時刻のままにする。
-    part_ids : list[str] | None
-        一緒に入れるパートの ID。
-    """
-    async with session_factory() as session:
-        file = File(
-            id=file_id,
-            tenant_id=tenant_id,
-            name=f"{file_id}.txt",
-            display_name=display_name,
-            reference="ref",
-            status=int(status),
-            user_id=user_id,
-            index_id=index_id,
-        )
-        if updated_at is not None:
-            file.updated_at = updated_at
-        session.add(file)
-        await session.flush()
-        for part_id in part_ids or []:
-            session.add(FilePart(id=part_id, tenant_id=tenant_id, file_id=file_id))
-        await session.commit()
-
-
-async def get_file(
-    session_factory: async_sessionmaker[AsyncSession], file_id: str
-) -> File | None:
-    """API 呼び出し後の DB の状態を確かめるため、学習ファイルを新しいセッションで取り出す。
-
-    Parameters
-    ----------
-    session_factory : async_sessionmaker[AsyncSession]
-        テスト用 DB のセッションファクトリ。
-    file_id : str
-        ファイル ID。
-
-    Returns
-    -------
-    File | None
-        見つかったファイル。無ければ None。
-    """
-    async with session_factory() as session:
-        return await session.get(File, file_id)
-
-
-async def get_part_ids(
-    session_factory: async_sessionmaker[AsyncSession], file_id: str
-) -> list[str]:
-    """ファイルに紐づくパートの ID を、順序に依存せず比較できるよう並べ替えて返す。
-
-    Parameters
-    ----------
-    session_factory : async_sessionmaker[AsyncSession]
-        テスト用 DB のセッションファクトリ。
-    file_id : str
-        ファイル ID。
-
-    Returns
-    -------
-    list[str]
-        昇順に並べたパート ID。
-    """
-    async with session_factory() as session:
-        result = await session.execute(
-            select(FilePart.id).where(FilePart.file_id == file_id)
-        )
-        return sorted(result.scalars().all())
+from tests.helpers import BASE, TENANT, get_file, get_part_ids, insert_file
 
 
 class TestListFiles:
