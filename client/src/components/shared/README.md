@@ -84,6 +84,7 @@
 - [Table](docs/table.md)
 - [TableList / TableListItem](docs/tablelist-tablelistitem.md)
 - [Pagination](docs/pagination.md)
+- [FilterPagination](docs/filter-pagination.md)
 - [Tab](docs/tab.md)
 - [PageHeader](docs/pageheader.md)
 - [ContextMenu](docs/contextmenu.md)

@@ -1,3 +1,4 @@
+import { useAssistantSelection } from './use-assistant-selection';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '@/components/shared/dialog';
@@ -71,7 +72,6 @@ export function CategoryTab({ onSelectionActiveChange }: CategoryTabProps) {
   const listQuery = useAssistantCategories();
   const deleteMutation = useDeleteAssistantCategories();
 
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [formDialog, setFormDialog] = useState<FormDialogState>(null);
   const [deletingIds, setDeletingIds] = useState<string[] | null>(null);
 
@@ -80,12 +80,8 @@ export function CategoryTab({ onSelectionActiveChange }: CategoryTabProps) {
   const totalItems = allItems.length;
   const totalPages = Math.ceil(totalItems / filter.pageSize);
 
-  const allSelected = items.length > 0 && selectedIds.length === items.length;
-  const someSelected = selectedIds.length > 0 && !allSelected;
-
-  useEffect(() => {
-    onSelectionActiveChange(selectedIds.length > 0);
-  }, [selectedIds.length, onSelectionActiveChange]);
+  const { selectedIds, setSelectedIds, allSelected, someSelected, toggleSelected } =
+    useAssistantSelection(items.length, onSelectionActiveChange);
 
   // 最後のページの行をすべて消したとき、存在しないページに留まらないよう最終ページへ戻す
   useEffect(() => {
@@ -100,9 +96,6 @@ export function CategoryTab({ onSelectionActiveChange }: CategoryTabProps) {
       sortOrder: (order ?? undefined) as AssistantCategorySortOrder | undefined,
     });
   };
-
-  const toggleSelected = (id: string, checked: boolean) =>
-    setSelectedIds((prev) => (checked ? [...prev, id] : prev.filter((selected) => selected !== id)));
 
   const submitDelete = async () => {
     if (!deletingIds) return;

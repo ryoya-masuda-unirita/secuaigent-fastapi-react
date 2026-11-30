@@ -1,3 +1,4 @@
+import { useAssistantSelection } from './use-assistant-selection';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Dialog } from '@/components/shared/dialog';
@@ -72,7 +73,6 @@ export function AssistantTab({ onSelectionActiveChange }: AssistantTabProps) {
   const optionsQuery = useAssistantOptions();
   const deleteMutation = useDeleteAssistants();
 
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
   // 他のタブから戻ったとき、絞り込みが残っているのに検索欄だけ空にならないよう、ストアの値から始める
   const [searchInput, setSearchInput] = useState(filter.search ?? '');
   const [formDialog, setFormDialog] = useState<FormDialogState>(null);
@@ -89,12 +89,8 @@ export function AssistantTab({ onSelectionActiveChange }: AssistantTabProps) {
   const groupOptions = useMemo(() => options?.groupOptions ?? [NO_TEAM_OPTION], [options]);
   const serverApiOptions = options?.serverApiOptions;
 
-  const allSelected = items.length > 0 && selectedIds.length === items.length;
-  const someSelected = selectedIds.length > 0 && !allSelected;
-
-  useEffect(() => {
-    onSelectionActiveChange(selectedIds.length > 0);
-  }, [selectedIds.length, onSelectionActiveChange]);
+  const { selectedIds, setSelectedIds, allSelected, someSelected, toggleSelected } =
+    useAssistantSelection(items.length, onSelectionActiveChange);
 
   // 検索は入力が止まってから反映する（移植元は debounceTime(300) + distinctUntilChanged）
   const debouncedSearch = useDebouncedValue(searchInput);
@@ -127,9 +123,6 @@ export function AssistantTab({ onSelectionActiveChange }: AssistantTabProps) {
       sortOrder: (order ?? undefined) as AssistantSortOrder | undefined,
     });
   };
-
-  const toggleSelected = (id: string, checked: boolean) =>
-    setSelectedIds((prev) => (checked ? [...prev, id] : prev.filter((selected) => selected !== id)));
 
   const submitDelete = async () => {
     if (!deletingIds) return;
