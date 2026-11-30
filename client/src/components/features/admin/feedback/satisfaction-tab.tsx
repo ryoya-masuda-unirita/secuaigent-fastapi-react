@@ -1,7 +1,8 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CircularLoading } from '@/components/shared/circular-loading';
+import { useFeedbackListState } from './use-feedback-list-state';
+import { FeedbackBottomPagination, FeedbackListStatus } from './feedback-list-status';
 import { ContextMenu } from '@/components/shared/context-menu';
 import { FormSortInput, type SortOption } from '@/components/shared/form-sort-input';
 import { Pagination } from '@/components/shared/pagination';
@@ -56,9 +57,8 @@ export function SatisfactionTab() {
   const [selectedAssistant, setSelectedAssistant] = useState<string | null>(null);
   const [selectedSatisfaction, setSelectedSatisfaction] = useState<string | null>(null);
   const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
-  const [sortField, setSortField] = useState<string | null>('updatedAt');
-  const [sortOrder, setSortOrder] = useState<string | null>('desc');
-  const [currentPage, setCurrentPage] = useState(1);
+  const { sortField, setSortField, sortOrder, setSortOrder, currentPage, setCurrentPage, changeFilter } =
+    useFeedbackListState();
   const [learningItem, setLearningItem] = useState<SatisfactionFeedbackItem | null>(null);
 
   const assistantsQuery = useFeedbackAssistants();
@@ -124,11 +124,6 @@ export function SatisfactionTab() {
   const totalPages = feedbacks?.totalPages ?? 1;
   const range = buildPageRange(feedbacks, FEEDBACK_PAGE_SIZE);
   const countDisplay = range.total === 0 ? '' : t('FEEDBACK.PAGE_COUNT', range);
-
-  const changeFilter = (apply: () => void) => {
-    apply();
-    setCurrentPage(1);
-  };
 
   // 確定時に送る追加学習。ルームのやり取り（画面に表示中の版）の本文を、送信先が決まってから取る。
   // クラウドへは管理サーバーの原文と一対一で対応する通常の回答だけを送る（NAW-1462）
@@ -351,28 +346,11 @@ export function SatisfactionTab() {
           </TableListItem>
         ))}
 
-        {satisfactionQuery.isLoading ? (
-          <div className="flex justify-center py-8">
-            <CircularLoading />
-          </div>
-        ) : (
-          items.length === 0 && (
-            <div className="px-4 py-8 text-center text-text-muted">{t('FEEDBACK.NO_DATA')}</div>
-          )
-        )}
+        <FeedbackListStatus loading={satisfactionQuery.isLoading} empty={items.length === 0} />
       </TableList>
 
       {items.length > 0 && (
-        <div className="flex justify-center">
-          <Pagination
-            totalPages={totalPages}
-            useQueryParams={false}
-            showPageSize={false}
-            showFirstLast={false}
-            currentPageOverride={currentPage}
-            onPageChange={setCurrentPage}
-          />
-        </div>
+        <FeedbackBottomPagination totalPages={totalPages} currentPage={currentPage} onPageChange={setCurrentPage} />
       )}
 
       {learningItem?.roomId && (

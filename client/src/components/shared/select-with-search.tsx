@@ -5,7 +5,7 @@ import './select-with-search.css';
 import { cx } from './class-names';
 import { AppMatIcon } from './icons/app-mat-icon';
 import { SvgIcon } from './icons/svg-icon';
-import { useDocumentClick, useLatestRef, useModelState } from './select-hooks';
+import { useDocumentClick, useLatestRef, useModelState, useSelectVisibility } from './select-hooks';
 import type { SelectOption } from './types';
 import { useIsMobile } from './use-is-mobile';
 
@@ -73,13 +73,9 @@ export function SelectWithSearch<T = string>({
   const listboxId = useId();
   const isMobile = useIsMobile();
   const hostRef = useRef<HTMLDivElement>(null);
-  // 閉じたあと遅れて非表示にするタイマー。すぐ開き直したときに取り消せるよう持っておく
-  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(hideTimerRef.current), []);
   const mobileInputRef = useRef<HTMLInputElement>(null);
   const [value, setValue] = useModelState<T | null>(valueProp, onValueChange);
-  const [isOpen, setIsOpen] = useState(false);
-  const [isVisible, setIsVisible] = useState(false);
+  const { isOpen, isVisible, cancelHide, show, hide } = useSelectVisibility();
   const [searchQuery, setSearchQuery] = useState('');
   /** モバイルのドロワー内で入力を始めたら true。入力中に選択中ラベルで上書きしないため */
   const [isMobileSearchActive, setIsMobileSearchActive] = useState(false);
@@ -107,7 +103,7 @@ export function SelectWithSearch<T = string>({
 
   const open = () => {
 
-    clearTimeout(hideTimerRef.current);
+    cancelHide();
     if (disabled || !hostRef.current) return;
     const rect = hostRef.current.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom - VIEWPORT_MARGIN_PX;
@@ -118,16 +114,13 @@ export function SelectWithSearch<T = string>({
       width: size === 'small' ? width : `${rect.width}px`,
       maxHeight: `${maxHeight}px`,
     });
-    setIsVisible(true);
-    requestAnimationFrame(() => setIsOpen(true));
+    show();
   };
 
   const close = () => {
-    setIsOpen(false);
     setSearchQuery('');
     setIsMobileSearchActive(false);
-    clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = setTimeout(() => setIsVisible(false), CLOSE_DELAY_MS);
+    hide(CLOSE_DELAY_MS);
   };
 
   const toggle = () => {

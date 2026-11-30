@@ -1,4 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useGroupRemoval } from './use-group-removal';
+import { useGroupAddition } from './use-group-addition';
+import { useGroupDetailList } from './use-group-detail-list';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import {
@@ -16,7 +19,6 @@ import { SvgIcon } from '@/components/shared/icons/svg-icon';
 import { Pagination } from '@/components/shared/pagination';
 import { useDocumentClick } from '@/components/shared/select-hooks';
 import { useToastStore } from '@/components/shared/toast-store';
-import type { SelectOption } from '@/components/shared/types';
 import {
   fetchAddUserOptions,
   useAddGroupUsers,
@@ -50,14 +52,20 @@ export function GroupDetailUsersPage() {
   const updateRole = useUpdateGroupUserRole(groupId);
 
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
-  const [addOptions, setAddOptions] = useState<SelectOption[] | null>(null);
-  const [addSelection, setAddSelection] = useState<string[]>([]);
+  const { addOptions, setAddOptions, addSelection, setAddSelection, handleOpenAdd, handleAddSubmit } =
+    useGroupAddition({
+      load: () => fetchAddUserOptions(groupId),
+      add: addUsers,
+      onSuccess: () => toast.success(t('GROUPS.ADD_USER_SUCCESS')),
+      onError: () => toast.error(t('GROUPS.ADD_USER_FAILED')),
+    });
   const [editing, setEditing] = useState<UserApiItem | null>(null);
   const [editRoleValue, setEditRoleValue] = useState<GroupUserRole>('user');
-  const [removingIds, setRemovingIds] = useState<string[] | null>(null);
-
-  // 画面を離れる・別のグループへ移ったら条件と選択を捨てる。残すと、空に戻った検索欄の裏で前回の条件が効き続ける
-  useEffect(() => reset, [groupId, reset]);
+  const { removingIds, setRemovingIds, handleRemoveSubmit } = useGroupRemoval({
+    remove: removeUsers, clearSelection,
+    onSuccess: () => toast.success(t('GROUPS.REMOVE_USER_SUCCESS')),
+    onError: () => toast.error(t('GROUPS.REMOVE_USER_FAILED')),
+  });
 
   // 移植元の `@HostListener('document:click')`
   useDocumentClick(() => setOpenMenuId(null));
@@ -65,16 +73,10 @@ export function GroupDetailUsersPage() {
   // 読み込みに失敗したときは一覧を空にする（移植元の store と同じ）
   const items = data?.content ?? [];
   const totalItems = data?.totalElements ?? 0;
-  const totalPages = Math.max(1, Math.ceil(totalItems / filter.pageSize));
-  const from = (filter.pageIndex - 1) * filter.pageSize + 1;
-  const to = Math.min(filter.pageIndex * filter.pageSize, totalItems);
-  const countDisplay =
-    totalItems === 0 ? '' : t('GROUPS.PAGE_COUNT', { from, to, total: totalItems });
-
-  // 読み込んだページにないユーザーの選択は無いものとして扱う（移植元は読み込みのたびに選択を絞り込む）
-  const selectedItems = items.filter((item) => selectedIds.has(item.id));
-  const someSelected = selectedItems.length > 0;
-  const allSelected = items.length > 0 && selectedItems.length === items.length;
+  const { totalPages, countDisplay, someSelected, allSelected } = useGroupDetailList({
+    groupId, reset, items, selectedIds, totalItems,
+    pageIndex: filter.pageIndex, pageSize: filter.pageSize,
+  });
 
   const isCurrentUser = (user: UserApiItem) => matchesCurrentUser(user, currentUser);
 
@@ -100,21 +102,6 @@ export function GroupDetailUsersPage() {
   };
 
   // --- ユーザーの追加 ---
-  const handleAddUser = async () => {
-    setAddSelection([]);
-    setAddOptions(await fetchAddUserOptions(groupId));
-  };
-
-  const handleAddSubmit = async () => {
-    if (addUsers.isPending || addSelection.length === 0) return;
-    try {
-      await addUsers.mutateAsync(addSelection);
-      toast.success(t('GROUPS.ADD_USER_SUCCESS'));
-      setAddOptions(null);
-    } catch {
-      toast.error(t('GROUPS.ADD_USER_FAILED'));
-    }
-  };
 
   // --- 権限の編集 ---
   const handleEditRole = (user: UserApiItem) => {
@@ -154,17 +141,6 @@ export function GroupDetailUsersPage() {
     setRemovingIds(ids);
   };
 
-  const handleRemoveSubmit = async () => {
-    if (!removingIds || removeUsers.isPending) return;
-    try {
-      await removeUsers.mutateAsync(removingIds);
-      clearSelection();
-      toast.success(t('GROUPS.REMOVE_USER_SUCCESS'));
-      setRemovingIds(null);
-    } catch {
-      toast.error(t('GROUPS.REMOVE_USER_FAILED'));
-    }
-  };
 
   return (
     <>
@@ -196,7 +172,7 @@ export function GroupDetailUsersPage() {
                 fullWidth
                 className="w-full md:w-auto"
                 dataTestid="admin-groups-add-user-button"
-                onClick={() => void handleAddUser()}
+                onClick={() => void handleOpenAdd()}
               >
                 <SvgIcon name="addCircle" className="w-5 h-5" />
                 {t('GROUPS.ADD_USER')}

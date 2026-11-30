@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { CircularLoading } from '@/components/shared/circular-loading';
+import { useFeedbackListState } from './use-feedback-list-state';
+import { FeedbackBottomPagination, FeedbackListStatus } from './feedback-list-status';
 import { FormSortInput, type SortOption } from '@/components/shared/form-sort-input';
 import { Pagination } from '@/components/shared/pagination';
 import { Select } from '@/components/shared/select';
@@ -98,9 +99,8 @@ export function CountTab() {
   const { t } = useTranslation();
   const [selectedResponseStatus, setSelectedResponseStatus] = useState<string | null>(null);
   const [selectedSatisfaction, setSelectedSatisfaction] = useState<string | null>(null);
-  const [sortField, setSortField] = useState<string | null>('updatedAt');
-  const [sortOrder, setSortOrder] = useState<string | null>('desc');
-  const [currentPage, setCurrentPage] = useState(1);
+  const { sortField, setSortField, sortOrder, setSortOrder, currentPage, setCurrentPage, changeFilter } =
+    useFeedbackListState();
 
   const usersQuery = useFeedbackUsers({
     page: currentPage - 1,
@@ -155,11 +155,6 @@ export function CountTab() {
   const totalPages = feedbacks?.totalPages ?? 1;
   const range = buildPageRange(feedbacks, FEEDBACK_PAGE_SIZE);
   const countDisplay = range.total === 0 ? '' : t('FEEDBACK.PAGE_COUNT', range);
-
-  const changeFilter = (apply: () => void) => {
-    apply();
-    setCurrentPage(1);
-  };
 
   return (
     <>
@@ -271,28 +266,11 @@ export function CountTab() {
           </TableListItem>
         ))}
 
-        {isLoading ? (
-          <div className="flex justify-center py-8">
-            <CircularLoading />
-          </div>
-        ) : (
-          items.length === 0 && (
-            <div className="px-4 py-8 text-center text-text-muted">{t('FEEDBACK.NO_DATA')}</div>
-          )
-        )}
+        <FeedbackListStatus loading={isLoading} empty={items.length === 0} />
       </TableList>
 
       {items.length > 0 && (
-        <div className="flex justify-center">
-          <Pagination
-            totalPages={totalPages}
-            useQueryParams={false}
-            showPageSize={false}
-            showFirstLast={false}
-            currentPageOverride={currentPage}
-            onPageChange={setCurrentPage}
-          />
-        </div>
+        <FeedbackBottomPagination totalPages={totalPages} currentPage={currentPage} onPageChange={setCurrentPage} />
       )}
     </>
   );

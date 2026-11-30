@@ -7,23 +7,16 @@ import {
   LocalLearningResultUnknownError,
   reflectDeletedLearningFile,
 } from '@/components/features/admin/training-data/local-training-api';
-import {
-  indexRowToApiItem,
-  type IndexRow,
-} from '@/components/features/admin/training-data/training-data-api-normalize';
 import { useToastStore } from '@/components/shared/toast-store';
 import { fetchTrainingFolder } from '@/hooks/use-training-data-detail';
 import { ApiError, apiClient, resolveTenantId } from '@/lib/api-client';
 import { API_PATHS } from '@/lib/constants/api-paths';
-import { fetchAllPages, totalElementsOf } from '@/lib/utils/fetch-all-pages';
 import { useAuthStore } from '@/store/auth-store';
-import type { PagedResponse } from '@/types/api-response.type';
 import type {
   AdditionalLearningTarget,
   FeedbackLearningFile,
   LearningRequestDispatch,
   LocalLearningConnection,
-  TrainingDataApiItem,
 } from '@/types/training-data.types';
 import { LocalLearningReflectionError, reflectLearnedFile } from './feedback-local-learning';
 
@@ -34,102 +27,13 @@ import { LocalLearningReflectionError, reflectLearnedFile } from './feedback-loc
 // 同じ操作 ID で結果を照会してから続きを行う。同じ対象を同時に操作しないよう navigator.locks で排他する。
 // 変更は「新しい学習先への追加を確かめてから旧データを削除する」順にし、追加が確かめられないうちは旧データを残す。
 
-/** 学習ファイルを特定するキー。ローカルのファイルは、見つけたときの接続先も持つ */
-export type LearningFileKey = Pick<FeedbackLearningFile, 'id' | 'indexId'> & {
-  connection?: LocalLearningConnection;
-};
+import { findFiles } from './feedback-learning-files';
+import { canChooseAgain, canDetach, cloudCleanupDestination, isActiveLearningFile, sameFile, sameFileSet } from './feedback-learning-utils';
+import { LearningErrors, LearningOperationEndedError, LearningTargetsChangedError } from './feedback-learning-types';
+import type { AddLearning, CloudOperationState, DetachedAddition, LearningFileKey, LearningFiles, OperationState, PendingOperation } from './feedback-learning-types';
+export { LearningErrors, LearningTargetsChangedError } from './feedback-learning-types';
+export type { AddLearning, CloudOperationState, LearningFileKey } from './feedback-learning-types';
 
-/** 確認した学習データが、確定までの間に変わった（ダイアログで確認し直させる） */
-export class LearningTargetsChangedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'LearningTargetsChangedError';
-  }
-}
-
-/** 複数の処理の失敗をまとめたもの（tsconfig の lib に `AggregateError` が無いため自前で持つ） */
-export class LearningErrors extends Error {
-  readonly errors: unknown[];
-
-  constructor(errors: unknown[], message: string) {
-    super(message);
-    this.name = 'LearningErrors';
-    this.errors = errors;
-  }
-}
-
-/** 別のタブ・選び直しで、この操作が終わった */
-class LearningOperationEndedError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'LearningOperationEndedError';
-  }
-}
-
-/** 学習先へ追加学習を送る関数。ローカルなら追加したファイル、クラウドなら受領した学習ファイルを返す */
-export type AddLearning = (
-  indexId: string,
-  operationId: string,
-  connection?: LocalLearningConnection | null,
-  dispatch?: LearningRequestDispatch,
-) => Promise<FeedbackLearningFile | void>;
-
-/**
- * 途中の操作。段階は次の順に進む。
- * prepare（対象の確認）→ add（送信前）→ verify-add（送った・結果確認中）→ reflect-add（ローカルの記録中）
- * → delete（旧データの削除中）→ confirm-delete（削除対象が変わった・再確認待ち）
- */
-interface PendingOperation {
-  /** 学習先が無かった行への追加（旧データを消さない） */
-  additionOnly: boolean;
-  operationId: string;
-  /** 新しい学習先。null は解除 */
-  destinationIndexId: string | null;
-  /** 削除が残っている旧データ */
-  remaining: LearningFileKey[];
-  phase: 'prepare' | 'add' | 'verify-add' | 'reflect-add' | 'delete' | 'confirm-delete';
-  retryWithSameOperationId?: boolean;
-  /** サーバー側の後片付けが未完了（クラウドの 503 `LEARNING_OPERATION_CLEANUP_PENDING`） */
-  cleanupPending?: boolean;
-  added?: FeedbackLearningFile;
-  /** 追加を送った接続先。null はクラウド、undefined は未決定 */
-  destinationConnection?: LocalLearningConnection | null;
-  /** 削除を送ったが、消えたのを確かめていない旧データ */
-  sentDeletes?: LearningFileKey[];
-}
-
-/** 結果が分からないまま選び直した追加（後で結果を照会して片付ける） */
-interface DetachedAddition {
-  operationId: string;
-  indexId: string;
-  connection?: LocalLearningConnection | null;
-  added?: FeedbackLearningFile;
-}
-
-interface OperationState {
-  pending: PendingOperation | null;
-  detached: DetachedAddition[];
-}
-
-interface LearningFiles {
-  folders: Map<string, TrainingDataApiItem>;
-  connections: Map<string, LocalLearningConnection>;
-  files: FeedbackLearningFile[];
-}
-
-/** クラウドの操作の状態（server `FeedbackLearningOperationStateResponse.state`） */
-export type CloudOperationState =
-  | 'UNOBSERVED'
-  | 'RUNNING'
-  | 'UNKNOWN'
-  | 'LEGACY_UNKNOWN'
-  | 'RETRYABLE'
-  | 'CLEANUP_PENDING'
-  | 'SUCCEEDED'
-  | 'CLOSED';
-
-/** 学習先フォルダの一覧を取る 1 ページの件数（移植元と同じ） */
-const FOLDER_PAGE_SIZE = 100;
 const STORAGE_PREFIX = 'pending-feedback-learning';
 /** 送る前に断られたと分かる HTTP ステータス（同じ操作 ID で送り直さずに終える） */
 const REJECTED_BEFORE_ADDITION_STATUSES = [400, 401, 403, 404, 413, 415, 429];
@@ -671,44 +575,6 @@ async function reconcileDetachedAddition(
   });
 }
 
-async function listAllFolders(): Promise<TrainingDataApiItem[]> {
-  const rows = await fetchAllPages(async (page, size) => {
-    const res = await apiClient.get<PagedResponse<IndexRow>>(API_PATHS.INDEXES.LIST, {
-      params: { page, size },
-    });
-    const content = res?.content ?? [];
-    return { items: content, total: totalElementsOf(res, content.length) };
-  }, FOLDER_PAGE_SIZE);
-  return rows.map(indexRowToApiItem);
-}
-
-/** 対象に紐づく学習ファイルを、クラウドとローカルの学習先から集める */
-async function findFiles(target: AdditionalLearningTarget, indexId?: string): Promise<LearningFiles> {
-  const folders = new Map<string, TrainingDataApiItem>();
-  const connections = new Map<string, LocalLearningConnection>();
-  const localFiles = async (folder: TrainingDataApiItem) => {
-    const connection = await learningConnection(folder);
-    const files = await listFeedbackLearningFiles(folder, target, connection);
-    connections.set(folder.id, connection);
-    return files;
-  };
-  const cloudFiles = () =>
-    apiClient.get<FeedbackLearningFile[]>(PATHS.LIST, { params: { ...target } });
-  if (indexId) {
-    const folder = await fetchTrainingFolder(indexId);
-    folders.set(indexId, folder);
-    const files =
-      folder.type === 'LOCAL'
-        ? await localFiles(folder)
-        : (await cloudFiles()).filter((file) => file.indexId === indexId);
-    return { folders, connections, files };
-  }
-  for (const folder of await listAllFolders()) folders.set(folder.id, folder);
-  const localFolders = [...folders.values()].filter((folder) => folder.type === 'LOCAL');
-  const [cloud, ...local] = await Promise.all([cloudFiles(), ...localFolders.map(localFiles)]);
-  return { folders, connections, files: [...cloud, ...local.flat()] };
-}
-
 async function removeOldFiles(
   target: AdditionalLearningTarget,
   key: string,
@@ -982,52 +848,6 @@ function targetsChanged(message: string): never {
 
 function notify(message: string): void {
   useToastStore.getState().error(i18n.t(`FEEDBACK.${message}`));
-}
-
-function cloudCleanupDestination(operation: PendingOperation | null): string | null {
-  return operation?.phase === 'verify-add' &&
-    operation.cleanupPending &&
-    !operation.destinationConnection
-    ? operation.destinationIndexId
-    : null;
-}
-
-function canDetach(
-  operation: PendingOperation | null,
-): operation is PendingOperation & { destinationIndexId: string } {
-  return (
-    !!operation?.destinationIndexId && operation.phase === 'verify-add' && !operation.cleanupPending
-  );
-}
-
-function canChooseAgain(operation: PendingOperation | null): boolean {
-  return (
-    canDetach(operation) ||
-    (operation?.phase === 'confirm-delete' && !operation.sentDeletes?.length)
-  );
-}
-
-function sameFileSet(left: readonly LearningFileKey[], right: readonly LearningFileKey[]): boolean {
-  return (
-    left.length === right.length &&
-    right.every(
-      (other) =>
-        left.filter(
-          (file) =>
-            sameFile(file, other) &&
-            (!other.connection ||
-              isSameLocalLearningConnection(file.connection, other.connection, 'delete')),
-        ).length === 1,
-    )
-  );
-}
-
-function isActiveLearningFile(file: FeedbackLearningFile): boolean {
-  return file.status === undefined || file.status === 'ENABLE';
-}
-
-function sameFile(left: LearningFileKey, right: LearningFileKey): boolean {
-  return left.id === right.id && left.indexId === right.indexId;
 }
 
 function isRejectedBeforeAddition(error: unknown, isPendingOperation: boolean): boolean {

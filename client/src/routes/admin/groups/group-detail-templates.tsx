@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useGroupRemoval } from './use-group-removal';
+import { useGroupAddition } from './use-group-addition';
+import { useGroupDetailList } from './use-group-detail-list';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import {
@@ -9,7 +11,7 @@ import { GroupTemplatesTable } from '@/components/features/admin/groups/group-te
 import { Button } from '@/components/shared/button';
 import { CircularLoading } from '@/components/shared/circular-loading';
 import { Dialog } from '@/components/shared/dialog';
-import { FormCombobox, type ComboboxOption } from '@/components/shared/form-combobox';
+import { FormCombobox } from '@/components/shared/form-combobox';
 import { MatIcon } from '@/components/shared/icons/mat-icon';
 import { SvgIcon } from '@/components/shared/icons/svg-icon';
 import { Pagination } from '@/components/shared/pagination';
@@ -37,26 +39,26 @@ export function GroupDetailTemplatesPage() {
   const addTemplates = useAddGroupTemplates(groupId);
   const removeTemplates = useRemoveGroupTemplates(groupId);
 
-  const [addOptions, setAddOptions] = useState<ComboboxOption[] | null>(null);
-  const [addSelection, setAddSelection] = useState<string[]>([]);
-  const [deletingIds, setDeletingIds] = useState<string[] | null>(null);
-
-  // 画面を離れる・別のグループへ移ったら条件と選択を捨てる。残すと、空に戻った検索欄の裏で前回の条件が効き続ける
-  useEffect(() => reset, [groupId, reset]);
+  const { addOptions, setAddOptions, addSelection, setAddSelection, handleOpenAdd, handleAddSubmit } =
+    useGroupAddition({
+      load: () => fetchAddTemplateOptions(groupId),
+      add: addTemplates,
+      onSuccess: () => toast.success(t('GROUPS.ADD_TEMPLATE_SUCCESS')),
+      onError: () => toast.error(t('GROUPS.ADD_TEMPLATE_FAILED')),
+    });
+  const { removingIds: deletingIds, setRemovingIds: setDeletingIds, handleRemoveSubmit: handleDeleteSubmit } = useGroupRemoval({
+    remove: removeTemplates, clearSelection,
+    onSuccess: () => toast.success(t('GROUPS.DELETE_TEMPLATE_SUCCESS')),
+    onError: () => toast.error(t('GROUPS.DELETE_TEMPLATE_FAILED')),
+  });
 
   // 読み込みに失敗したときは一覧を空にする（移植元の store と同じ）
   const items = data?.items ?? [];
   const totalItems = data?.totalElements ?? 0;
-  const totalPages = Math.max(1, Math.ceil(totalItems / filter.pageSize));
-  const from = (filter.pageIndex - 1) * filter.pageSize + 1;
-  const to = Math.min(filter.pageIndex * filter.pageSize, totalItems);
-  const countDisplay =
-    totalItems === 0 ? '' : t('GROUPS.PAGE_COUNT', { from, to, total: totalItems });
-
-  // 読み込んだページにないテンプレートの選択は無いものとして扱う（移植元は読み込みのたびに選択を絞り込む）
-  const selectedItems = items.filter((item) => selectedIds.has(item.id));
-  const someSelected = selectedItems.length > 0;
-  const allSelected = items.length > 0 && selectedItems.length === items.length;
+  const { totalPages, countDisplay, someSelected, allSelected } = useGroupDetailList({
+    groupId, reset, items, selectedIds, totalItems,
+    pageIndex: filter.pageIndex, pageSize: filter.pageSize,
+  });
 
   const handleFilterChange = (event: GroupTemplatesFilterChange) => {
     updateFilter({
@@ -66,21 +68,6 @@ export function GroupDetailTemplatesPage() {
     });
   };
 
-  const handleOpenAdd = async () => {
-    setAddSelection([]);
-    setAddOptions(await fetchAddTemplateOptions(groupId));
-  };
-
-  const handleAddSubmit = async () => {
-    if (addTemplates.isPending || addSelection.length === 0) return;
-    try {
-      await addTemplates.mutateAsync(addSelection);
-      toast.success(t('GROUPS.ADD_TEMPLATE_SUCCESS'));
-      setAddOptions(null);
-    } catch {
-      toast.error(t('GROUPS.ADD_TEMPLATE_FAILED'));
-    }
-  };
 
   /** id を渡せばその 1 件、渡さなければ選択中のすべて */
   const handleDelete = (id?: string) => {
@@ -89,17 +76,6 @@ export function GroupDetailTemplatesPage() {
     setDeletingIds(ids);
   };
 
-  const handleDeleteSubmit = async () => {
-    if (!deletingIds || removeTemplates.isPending) return;
-    try {
-      await removeTemplates.mutateAsync(deletingIds);
-      clearSelection();
-      toast.success(t('GROUPS.DELETE_TEMPLATE_SUCCESS'));
-      setDeletingIds(null);
-    } catch {
-      toast.error(t('GROUPS.DELETE_TEMPLATE_FAILED'));
-    }
-  };
 
   return (
     <>

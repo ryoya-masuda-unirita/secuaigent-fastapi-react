@@ -1,3 +1,4 @@
+import { validateText } from './training-data-validation';
 import type { SelectOption } from '@/components/shared/types';
 
 // 移植元 training-data/utils/training-folder-form.helper.ts。
@@ -104,4 +105,9 @@ export function buildIndexPayload(
     endpointIds,
     groupIds,
   };
+}
+
+/** 作成と編集で共通の名前・説明の検証。 */
+export function validateFolderFields(name: string, description: string) {
+  return { name: validateText(name, 255, true), description: validateText(description, 1000, false) };
 }

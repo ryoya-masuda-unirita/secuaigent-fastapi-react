@@ -1,8 +1,9 @@
+import { useListFilterInputs } from '@/components/shared/use-list-filter-inputs';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FormSortInput, type SortOption } from '@/components/shared/form-sort-input';
-import { Pagination } from '@/components/shared/pagination';
-import { SearchInput } from '@/components/shared/search-input';
+import { FilterPagination } from '@/components/shared/filter-pagination';
+import { FilterSearch } from '@/components/shared/filter-search';
 import { Select } from '@/components/shared/select';
 import type { SelectOption } from '@/components/shared/types';
 import type {
@@ -40,10 +41,9 @@ export function GroupUsersFilter({
   onFilterChange,
 }: GroupUsersFilterProps) {
   const { t } = useTranslation();
-  const [searchQuery, setSearchQuery] = useState('');
+  const { searchQuery, setSearchQuery, sortField, setSortField, sortOrder, setSortOrder } =
+    useListFilterInputs<GroupMemberUserSortField, GroupSortOrder>('updatedAt', 'desc');
   const [filterRole, setFilterRole] = useState<GroupUsersRoleFilter>(ROLE_FILTER_ALL);
-  const [sortField, setSortField] = useState<GroupMemberUserSortField>('updatedAt');
-  const [sortOrder, setSortOrder] = useState<GroupSortOrder>('desc');
 
   const roleOptions: SelectOption[] = [
     { value: ROLE_FILTER_ALL, label: t('GROUPS.ALL_ROLES') },
@@ -97,16 +97,13 @@ export function GroupUsersFilter({
 
   return (
     <div className="library-filters">
-      <div className="flex flex-col gap-1 items-start w-full md:w-auto">
-        <span className="text-xs font-medium text-text-muted">{t('GROUPS.SEARCH_LABEL')}</span>
-        <SearchInput
-          className="md:w-40 w-full"
-          size="small"
-          value={searchQuery}
-          placeholder="GROUPS.SEARCH_PLACEHOLDER"
-          onValueChange={handleSearchChange}
-        />
-      </div>
+      <FilterSearch
+        label={t('GROUPS.SEARCH_LABEL')}
+        labelClassName="text-xs font-medium text-text-muted"
+        value={searchQuery}
+        placeholder="GROUPS.SEARCH_PLACEHOLDER"
+        onValueChange={handleSearchChange}
+      />
 
       <div className="flex flex-col gap-1 items-start w-full md:w-auto">
         <span className="text-xs font-medium text-text-muted">{t('GROUPS.FILTER_LABEL')}</span>
@@ -135,17 +132,12 @@ export function GroupUsersFilter({
         />
       </div>
 
-      <div className="flex items-center gap-3 w-full md:ml-auto md:w-auto justify-center md:justify-end">
-        <Pagination
-          totalPages={totalPages}
-          useQueryParams={false}
-          showPageSize={false}
-          showPageNumbers={false}
-          currentPageOverride={pageIndex}
-          countDisplay={countDisplay}
-          onPageChange={onPageIndexChange}
-        />
-      </div>
+      <FilterPagination
+        pageIndex={pageIndex}
+        totalPages={totalPages}
+        countDisplay={countDisplay}
+        onPageIndexChange={onPageIndexChange}
+      />
     </div>
   );
 }

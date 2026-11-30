@@ -67,3 +67,23 @@ export function getClippingAncestorBounds(host: HTMLElement): { top: number; bot
   }
   return { top: 0, bottom: window.innerHeight };
 }
+
+/** 選択パネルの開閉と、閉じるアニメーション後のアンマウントを共通化する。 */
+export function useSelectVisibility() {
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [isOpen, setIsOpen] = useState(false);
+  const [isVisible, setIsVisible] = useState(false);
+  useEffect(() => () => clearTimeout(hideTimerRef.current), []);
+
+  const cancelHide = () => clearTimeout(hideTimerRef.current);
+  const show = () => {
+    setIsVisible(true);
+    requestAnimationFrame(() => setIsOpen(true));
+  };
+  const hide = (delay: number) => {
+    setIsOpen(false);
+    cancelHide();
+    hideTimerRef.current = setTimeout(() => setIsVisible(false), delay);
+  };
+  return { isOpen, isVisible, cancelHide, show, hide };
+}

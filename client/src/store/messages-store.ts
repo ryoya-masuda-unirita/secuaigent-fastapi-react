@@ -1,16 +1,18 @@
+import type { MessagesState, MessagesStore } from './messages-store-types';
+export type { MessageLoadError, MessagesStore, SendMessageOptions } from './messages-store-types';
+import { buildMessageContentFormData, buildPendingTurn, createLibraryStreamSession, notifyContentFetchFailures } from './message-store-helpers';
 import i18next from 'i18next';
 import { create } from 'zustand';
 import { useMemo } from 'react';
 import { ApiError, apiClient, resolveTenantId } from '@/lib/api-client';
 import { API_PATHS } from '@/lib/constants/api-paths';
-import { getLibraryStreamBridge } from '@/lib/chat/library-stream-bridge';
 import { getAccessTokenForLocalContent } from '@/lib/chat/local-content-token';
 import { buildHistoryMessagesFromVisibleThread } from '@/lib/chat/message-history';
 import {
   resolveAssistantEndpoint,
   resolveAssistantModel,
 } from '@/lib/chat/message-content-endpoint';
-import { fetchMessageContents, type ContentFetchFailure } from '@/lib/chat/message-contents-api';
+import { fetchMessageContents } from '@/lib/chat/message-contents-api';
 import { CREDIT_QUOTA_EXCEEDED_STATUS } from '@/lib/chat/credit-quota';
 import { streamMessageContent, type ContentStreamTarget } from '@/lib/chat/message-content-stream';
 import {
@@ -31,8 +33,6 @@ import { buildFirstMessageRenameName } from '@/lib/utils/room-name';
 import { useToastStore } from '@/components/shared/toast-store';
 import { useCreditQuotaNoticeStore } from '@/store/credit-quota-notice-store';
 import { useRoomsStore } from '@/store/rooms-store';
-import type { Assistant } from '@/types/chat/assistant.type';
-import type { FileAttachment } from '@/types/chat/file-attachment.type';
 import {
   buildSendMessageTextData,
   mapMessageContentItemToAssistantMessage,
@@ -42,23 +42,12 @@ import {
   type CreateMessageApiResponse,
   type MessageContentApiItem,
   type MessageContentTextData,
-  type MessageListApiItem,
   type MessageListAssistant,
   type MessagesListApiResponse,
 } from '@/types/chat/message-api.type';
 import type { MessageContentStreamHandlers } from '@/types/chat/message-content-stream.type';
-import type { Message, MessageFeedbackRating } from '@/types/chat/message.type';
+import type { Message } from '@/types/chat/message.type';
 
-/** sendMessage の送信オプション。フラグ追加時はここに足す（位置引数を増やさない） */
-export interface SendMessageOptions {
-  assistantId?: string;
-  parentMessageId?: string;
-  useWebSearch?: boolean;
-  additionalPrompt?: string;
-  createLibrary?: boolean;
-}
-
-export type MessageLoadError = 'forbidden' | 'general' | null;
 
 const HTTP_FORBIDDEN = 403;
 
@@ -68,56 +57,7 @@ const HTTP_FORBIDDEN = 403;
  */
 let loadSequence = 0;
 
-/** 本文取得の失敗理由のうち、ローカルサーバーの接続情報の不備にあたるもの */
-const INVALID_ENDPOINT_REASONS = [
-  'no_endpoint',
-  'missing_destination',
-  'missing_api_key',
-  'assistant_not_found',
-];
 
-interface MessagesState {
-  /** 全バージョンのメッセージ（編集・再生成で増える）。表示するのは `useVisibleMessages` */
-  messages: Message[];
-  /** GET /api/messages の各メッセージの親子関係。バージョン切り替えの元 */
-  messageRecords: MessageListApiItem[];
-  /** 部屋で使ったアシスタントの情報（SECURE の接続先など） */
-  assistants: MessageListAssistant[];
-  /** 兄弟メッセージ（同じ親）のうち表示中のもの。キーは `toMessageGroupKey(parentId)` */
-  activeVersionIndex: Map<string, number>;
-  isLoading: boolean;
-  isGenerating: boolean;
-  loadError: MessageLoadError;
-  /**
-   * アシスタント一覧（`useAssistants`）。ルーム名の自動変更と SECURE の model の取得に使う。
-   * store は query cache を読めないため、`useChatActions` が一覧の更新のたびに入れる。
-   */
-  assistantCatalog: Assistant[];
-}
-
-interface MessagesActions {
-  setAssistantCatalog: (assistants: Assistant[]) => void;
-  clearMessages: () => void;
-  loadMessagesForRoom: (roomId: string, isInit?: boolean) => Promise<void>;
-  switchVersion: (groupKey: string, direction: 'prev' | 'next') => void;
-  getVersionInfo: (message: Message) => MessageVersionInfo | null;
-  sendMessage: (
-    content: string,
-    files: File[] | undefined,
-    roomId: string | null,
-    attachedFiles: FileAttachment[],
-    options?: SendMessageOptions,
-  ) => Promise<void>;
-  regenerateMessage: (messageContentId: string) => Promise<void>;
-  retryMessage: (messageContentId: string) => Promise<void>;
-  webSearchRetryMessage: (messageContentId: string) => Promise<void>;
-  deleteMessage: (messageId: string) => Promise<void>;
-  /** 評価を送る。フィードバック一覧の再取得は呼び出し側（`useChatActions`）が行う */
-  rateMessage: (messageId: string, rating: MessageFeedbackRating) => Promise<void>;
-  editMessage: (messageId: string, newText: string, roomId: string | null) => Promise<void>;
-}
-
-export type MessagesStore = MessagesState & MessagesActions;
 
 const INITIAL_STATE: MessagesState = {
   messages: [],
@@ -141,111 +81,6 @@ type AssistantStreamHandlers = Required<
 > &
   Pick<MessageContentStreamHandlers, 'onLibraryTitleDelta' | 'onLibraryContentDelta'>;
 
-function buildMessageContentFormData(options: {
-  textData: MessageContentTextData;
-  attachmentFiles?: File[];
-}): FormData {
-  const formData = new FormData();
-  formData.append(
-    'textData',
-    new Blob([JSON.stringify(options.textData)], { type: 'application/json' }),
-  );
-  for (const file of options.attachmentFiles ?? []) {
-    formData.append('attachmentFiles', file);
-  }
-  return formData;
-}
-
-/** ライブラリ生成を「いま進行中のストリーム」としてビューワーへ流す。開始・途中失敗・終了を 1 か所で扱う */
-function createLibraryStreamSession(roomId: string | null) {
-  let token: number | null = null;
-  const bridge = getLibraryStreamBridge();
-
-  const ensureToken = (): number | null => {
-    if (!bridge) return null;
-    token ??= bridge.beginLibraryStream(roomId);
-    return token;
-  };
-
-  return {
-    handlers: {
-      onLibraryTitleDelta: (text: string) => {
-        const current = ensureToken();
-        if (current !== null) bridge?.appendLibraryTitleDelta(current, text);
-      },
-      onLibraryContentDelta: (text: string) => {
-        const current = ensureToken();
-        if (current !== null) bridge?.appendLibraryContentDelta(current, text);
-      },
-    },
-    /** 途中で失敗したとき。表示をサーバー上の内容へ復元する */
-    abort: () => {
-      if (token !== null) {
-        void bridge?.abortLibraryStream(token);
-        token = null;
-      }
-    },
-    /** ストリームが終わったとき（abort 済みなら何もしない） */
-    end: () => {
-      if (token !== null) {
-        void bridge?.endLibraryStream(token, roomId ?? undefined);
-      }
-    },
-  };
-}
-
-function notifyContentFetchFailures(failures: ContentFetchFailure[]): void {
-  const toast = useToastStore.getState();
-  const hasInvalidEndpoint = failures.some((failure) =>
-    INVALID_ENDPOINT_REASONS.includes(failure.reason),
-  );
-  const hasFetchFailed = failures.some((failure) => failure.reason === 'fetch_failed');
-
-  if (hasInvalidEndpoint) {
-    toast.warning(i18next.t('CHAT.MESSAGES.LOCAL_ENDPOINT_INVALID'));
-  }
-  if (hasFetchFailed) {
-    toast.warning(i18next.t('CHAT.MESSAGES.LOCAL_FETCH_FAILED'));
-  }
-  if (!hasInvalidEndpoint && !hasFetchFailed) {
-    toast.warning(i18next.t('CHAT.MESSAGES.PARTIAL_LOAD_FAILED'));
-  }
-}
-
-/** 楽観的に追加する「ユーザーの発言」と「回答待ちの assistant」を作る */
-function buildPendingTurn(params: {
-  now: number;
-  userMessage: Omit<Message, 'id' | 'messageId' | 'role' | 'status' | 'answer' | 'context' | 'referenceFilePaths' | 'isRated'>;
-  assistantId?: string;
-}): { userMessage: Message; pendingAssistant: Message } {
-  const userId = `msg-${params.now}`;
-  const userMessage: Message = {
-    id: userId,
-    messageId: userId,
-    role: 'user',
-    status: 'COMPLETE',
-    answer: '',
-    context: '',
-    referenceFilePaths: [],
-    isRated: false,
-    ...params.userMessage,
-  };
-  const pendingAssistant: Message = {
-    id: `msg-${params.now + 1}`,
-    messageId: '',
-    role: 'assistant',
-    status: 'PENDING',
-    question: '',
-    answer: '',
-    context: '',
-    attachmentFiles: [],
-    referenceFilePaths: [],
-    isRated: false,
-    parentId: userId,
-    assistantId: params.assistantId,
-  };
-  return { userMessage, pendingAssistant };
-}
 
 /**
  * 移植元 MessageService（features/chat/services/messages.service.ts）。チャット画面のメッセージ一覧・バージョン切り替え・

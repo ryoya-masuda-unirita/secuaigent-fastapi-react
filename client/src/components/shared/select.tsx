@@ -1,11 +1,11 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import './select.css';
 import { cx } from './class-names';
 import { AppMatIcon } from './icons/app-mat-icon';
 import { SvgIcon } from './icons/svg-icon';
-import { useDocumentClick, useLatestRef, useModelState } from './select-hooks';
+import { useDocumentClick, useLatestRef, useModelState, useSelectVisibility } from './select-hooks';
 import type { SelectOption } from './types';
 import { useIsMobile } from './use-is-mobile';
 
@@ -64,12 +64,8 @@ export function Select<T = string>({
   const listboxId = useId();
   const isMobile = useIsMobile();
   const hostRef = useRef<HTMLDivElement>(null);
-  // 閉じたあと遅れて非表示にするタイマー。すぐ開き直したときに取り消せるよう持っておく
-  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(hideTimerRef.current), []);
   const [value, setValue] = useModelState<T | null>(valueProp, onValueChange);
-  const [isOpen, setIsOpen] = useState(false);
-  const [isVisible, setIsVisible] = useState(false);
+  const { isOpen, isVisible, cancelHide, show, hide } = useSelectVisibility();
   const [dropdownStyle, setDropdownStyle] = useState<DropdownStyle>({
     top: '0px',
     left: '0px',
@@ -82,7 +78,7 @@ export function Select<T = string>({
 
   const open = () => {
 
-    clearTimeout(hideTimerRef.current);
+    cancelHide();
     if (disabled || !hostRef.current) return;
     const rect = hostRef.current.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom - VIEWPORT_MARGIN_PX;
@@ -93,16 +89,11 @@ export function Select<T = string>({
       width: size === 'small' ? width : `${rect.width}px`,
       maxHeight: `${maxHeight}px`,
     });
-    setIsVisible(true);
-    // マウント後にクラスを切り替えてドロワーのスライドインを動かす
-    requestAnimationFrame(() => setIsOpen(true));
+    show();
   };
 
   const close = () => {
-    setIsOpen(false);
-    const delay = isMobile ? MOBILE_CLOSE_DELAY_MS : 0;
-    clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = setTimeout(() => setIsVisible(false), delay);
+    hide(isMobile ? MOBILE_CLOSE_DELAY_MS : 0);
   };
 
   const toggle = () => {

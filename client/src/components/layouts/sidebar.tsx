@@ -1,3 +1,4 @@
+import { SidebarDialogs, type SidebarDialog } from './sidebar/sidebar-dialogs';
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type UIEvent } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -6,8 +7,6 @@ import { ChatRenameDialog } from '@/components/features/chat/chat-rename-dialog'
 import { CircularLoading } from '@/components/shared/circular-loading';
 import { Dialog } from '@/components/shared/dialog';
 import { SvgIcon } from '@/components/shared/icons/svg-icon';
-import { ChatSearchModal } from '@/components/features/chat/chat-search-modal';
-import { NewChatDialog } from '@/components/features/chat/new-chat-dialog';
 import { SIDEBAR_ITEM_HEIGHT_PX } from '@/lib/constants/layout';
 import { ROUTES } from '@/lib/constants/routes';
 import { useAuthStore } from '@/store/auth-store';
@@ -18,20 +17,16 @@ import type { ActionItem, LayoutConfig, SectionGroup, UserMenuAction } from '@/t
 import { AdminSidebar } from './sidebar/admin-sidebar';
 import { BackSidebar } from './sidebar/back-sidebar';
 import { ChatContextMenu } from './sidebar/chat-context-menu';
-import { ChatDeleteDialog } from './sidebar/chat-delete-dialog';
 import { ChatRoomMenu } from './sidebar/chat-room-menu';
-import { ChatSortDialog } from './sidebar/chat-sort-dialog';
 import { SidebarHeaderSection } from './sidebar/sidebar-header-section';
 import { SidebarRouteButton } from './sidebar/sidebar-route-button';
 import { UserMenu } from './sidebar/user-menu';
 import { resolveSidebarMode } from './sidebar-mode';
-import { UsageDialog } from './usage-dialog';
 
 interface SidebarProps {
   config: LayoutConfig;
 }
 
-type SidebarDialog = 'new-chat' | 'chat-search' | 'usage' | 'chat-delete' | 'chat-sort' | null;
 
 interface RoomMenuState {
   isOpen: boolean;
@@ -495,19 +490,7 @@ export function Sidebar({ config }: SidebarProps) {
       </aside>
 
       {/* aside は transform を持ち fixed の基準になってしまうため、ダイアログは aside の外に置く（移植元は MatDialog で body 直下に出す） */}
-      <NewChatDialog open={openDialog === 'new-chat'} onClose={closeDialog} />
-      <ChatSearchModal open={openDialog === 'chat-search'} onClose={closeDialog} />
-      <UsageDialog open={openDialog === 'usage'} onClose={closeDialog} />
-      {openDialog === 'chat-delete' && (
-        <ChatDeleteDialog
-          onClose={(deletedRoomIds) => {
-            closeDialog();
-            if (deletedRoomIds?.length) handleDeletedRooms(deletedRoomIds);
-          }}
-        />
-      )}
-      {/* 移植元でも openSortDialog を呼ぶ箇所がない。部品だけ移してある */}
-      {openDialog === 'chat-sort' && <ChatSortDialog onClose={closeDialog} />}
+      <SidebarDialogs openDialog={openDialog} onClose={closeDialog} onDeletedRooms={handleDeletedRooms} />
       {renameRoomId && (
         <ChatRenameDialog
           initialName={allRooms.find((room) => room.id === renameRoomId)?.name ?? ''}

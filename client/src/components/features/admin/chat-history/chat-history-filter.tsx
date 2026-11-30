@@ -1,14 +1,15 @@
+import { useListFilterInputs } from '@/components/shared/use-list-filter-inputs';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FormSortInput, type SortOption } from '@/components/shared/form-sort-input';
-import { Pagination } from '@/components/shared/pagination';
+import { FilterPagination } from '@/components/shared/filter-pagination';
 import { PeriodFilter } from '@/components/shared/period-filter';
 import type {
   PeriodChange,
   PeriodOption,
   PeriodRange,
 } from '@/components/shared/period-filter-utils';
-import { SearchInput } from '@/components/shared/search-input';
+import { FilterSearch } from '@/components/shared/filter-search';
 import { SelectWithSearch } from '@/components/shared/select-with-search';
 import type { SelectOption } from '@/components/shared/types';
 import type { ChatHistorySortField, ChatHistorySortOrder } from '@/types/chat-history.types';
@@ -61,9 +62,8 @@ export function ChatHistoryFilter({
   const [period, setPeriod] = useState('');
   const [periodRange, setPeriodRange] = useState<PeriodRange | null>(null);
   const [user, setUser] = useState<string | null>(null);
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sortField, setSortField] = useState<ChatHistorySortField>('updatedAt');
-  const [sortOrder, setSortOrder] = useState<ChatHistorySortOrder>('desc');
+  const { searchQuery, setSearchQuery, sortField, setSortField, sortOrder, setSortOrder } =
+    useListFilterInputs<ChatHistorySortField, ChatHistorySortOrder>('updatedAt', 'desc');
 
   // 移植元は 6 つの値をまとめて通知する。state の更新を待たず、変えた値だけ差し替えて渡す
   const emit = (change: Partial<ChatHistoryFilterChange>) => {
@@ -108,19 +108,14 @@ export function ChatHistoryFilter({
 
   return (
     <div className="library-filters">
-      <div className="flex flex-col gap-1 items-start w-full md:w-auto">
-        <span className="text-label font-medium text-text-medium">
-          {t('CHAT_HISTORY.SEARCH_LABEL')}
-        </span>
-        <SearchInput
-          className="md:w-40 w-full"
-          size="small"
-          value={searchQuery}
-          placeholder="CHAT_HISTORY.SEARCH_PLACEHOLDER"
-          dataTestid="admin-chat-history-search-input"
-          onValueChange={handleSearchChange}
-        />
-      </div>
+      <FilterSearch
+        label={t('CHAT_HISTORY.SEARCH_LABEL')}
+        labelClassName="text-label font-medium text-text-medium"
+        value={searchQuery}
+        placeholder="CHAT_HISTORY.SEARCH_PLACEHOLDER"
+        dataTestid="admin-chat-history-search-input"
+        onValueChange={handleSearchChange}
+      />
 
       <div className="flex flex-col gap-1 items-start w-full md:w-auto">
         <span className="text-label font-medium text-text-medium">
@@ -167,17 +162,12 @@ export function ChatHistoryFilter({
         />
       </div>
 
-      <div className="flex items-center gap-3 w-full md:ml-auto md:w-auto justify-center md:justify-end">
-        <Pagination
-          totalPages={totalPages}
-          useQueryParams={false}
-          showPageSize={false}
-          showPageNumbers={false}
-          currentPageOverride={pageIndex}
-          countDisplay={countDisplay}
-          onPageChange={onPageIndexChange}
-        />
-      </div>
+      <FilterPagination
+        pageIndex={pageIndex}
+        totalPages={totalPages}
+        countDisplay={countDisplay}
+        onPageIndexChange={onPageIndexChange}
+      />
     </div>
   );
 }
