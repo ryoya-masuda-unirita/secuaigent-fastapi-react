@@ -1,12 +1,5 @@
 // 移植元 core/constants/validation.config.ts
 
-export interface ValidationRule {
-  required?: boolean;
-  minLength?: number;
-  maxLength?: number;
-  pattern?: RegExp;
-}
-
 /** パスワード最大文字数（半角ASCII） */
 export const PASSWORD_MAX_LENGTH = 64;
 
@@ -18,13 +11,5 @@ export const VALIDATION_ERROR_KEYS = {
   minLength: 'VALIDATION.MIN_LENGTH',
   maxLength: 'VALIDATION.MAX_LENGTH',
   email: 'VALIDATION.EMAIL',
-  pattern: 'VALIDATION.PATTERN',
   passwordAscii: 'VALIDATION.PASSWORD_ASCII_ONLY',
-} as const;
-
-export const VALIDATION_PATTERNS = {
-  email: /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/,
-  phone: /^[0-9+\-\s()]+$/,
-  alphanumeric: /^[a-zA-Z0-9]+$/,
-  url: /^(https?:\/\/)?([\da-z.-]+)\.([a-z.]{2,6})([/\w .-]*)*\/?$/,
 } as const;

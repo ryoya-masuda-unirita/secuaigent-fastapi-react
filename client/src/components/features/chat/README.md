@@ -132,7 +132,6 @@ cd ../client && npx vitest run --config vitest.e2e-local.config.ts
 
 ```tsx
 const allRooms = useRoomsStore((s) => s.allRooms);
-const pinnedRooms = useRoomsStore(useShallow(selectPinnedRooms));
 const { getAllRooms, loadNextRoomsPage, searchRooms, renameRoom, togglePinRoom,
         bulkUpdateRoomPins, saveRoomOrder, deleteRoom, deleteRooms, updateRoom } =
   useRoomsStore.getState();
@@ -160,7 +159,7 @@ const { createNewRoom, submitRoomFeedback } = useChatActions();
   - 最初のメッセージを `pending-message` に預けて `/chat/:roomId` へ移る
   - 移動先（`AdminChatRoomPage`）が送る
 - `AdminChatRoomPage` は、サイドバーのルーム一覧（#285）が未読み込みなら読み込む。ヘッダーのルーム名の元になる一覧は、サイドバー（`components/layouts/sidebar.tsx`）がマウント時に読み込む
-- `ChatNewRoomDialog` は、移植元でも開く手段がない（ヘッダーのボタンがコメントアウト）。部品だけ移してある
+- `ChatNewRoomDialog`（移植元 `<app-chat-new-room-dialog>`）は移植しない。移植元でも開く手段がない（ヘッダーのボタンがコメントアウト）ため（#662 で削除）
 
 ## 6. 入力欄に機能を差し込む（スロット）
 

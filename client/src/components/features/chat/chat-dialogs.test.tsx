@@ -9,7 +9,6 @@ import { mockPath } from '@/mocks/utils';
 import { useChatStore } from '@/store/chat-store';
 import { useRoomsStore } from '@/store/rooms-store';
 import { server } from '@/test/setup';
-import { ChatNewRoomDialog } from './chat-new-room-dialog';
 import { ChatRenameDialog } from './chat-rename-dialog';
 import { NewChatDialog } from './new-chat-dialog';
 
@@ -92,26 +91,6 @@ describe('ChatRenameDialog', () => {
     await userEvent.click(screen.getByRole('button', { name: 'COMMON.CANCEL' }));
 
     expect(onCancel).toHaveBeenCalled();
-  });
-});
-
-describe('ChatNewRoomDialog', () => {
-  test('既定のアシスタントを選んだ状態で出て、作成すると選んだ ID が渡ること', async () => {
-    server.use(
-      http.get(mockPath(API_PATHS.ASSISTANTS.LIST), () =>
-        HttpResponse.json([buildApiAssistant('a1', '一般'), buildApiAssistant('a2', '法務')]),
-      ),
-    );
-    const onCreate = vi.fn();
-    wrap(<ChatNewRoomDialog onCreate={onCreate} onCancel={vi.fn()} />);
-    const user = userEvent.setup();
-
-    const second = await screen.findByRole('option', { name: /法務/ });
-    expect(await screen.findByRole('option', { name: /一般/ })).toHaveAttribute('aria-selected', 'true');
-    await user.click(second);
-    await user.click(screen.getByRole('button', { name: 'COMMON.CREATE' }));
-
-    expect(onCreate).toHaveBeenCalledWith('a2');
   });
 });
 

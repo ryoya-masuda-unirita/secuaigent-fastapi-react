@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { PASSWORD_ASCII_PATTERN } from '@/lib/constants/validation';
-import { buildTokenUsageDateRange, formatApiDateTimeUtc, formatUtcDate } from './api-datetime';
+import { formatApiDateTimeUtc, formatUtcDate } from './api-datetime';
 import { formatLocalDate } from './display-date';
 import { resolveControlError } from './form-errors';
 import { scrollToFirstFormError } from './scroll-to-error';
 import { resolveTabQueryParam, shouldNormalizeTabQueryParam } from './tab-query-param';
-import { validate, validateEmail, validateRequired } from './validation';
 
 // 翻訳の代わりに、キーと埋め込み値をそのまま文字列にする
 const t = (key: string, options?: Record<string, unknown>) =>
@@ -14,19 +13,6 @@ const t = (key: string, options?: Record<string, unknown>) =>
 describe('api-datetime', () => {
   test('API 用の日時はミリ秒なしの UTC になること', () => {
     expect(formatApiDateTimeUtc(new Date('2025-05-28T15:04:05.123Z'))).toBe('2025-05-28T15:04:05Z');
-  });
-
-  test('本日分の範囲は UTC の日の始まりから現在までになること', () => {
-    const now = new Date('2025-05-28T10:30:00.000Z');
-    expect(buildTokenUsageDateRange('today', now)).toEqual({
-      from: '2025-05-28T00:00:00Z',
-      to: '2025-05-28T10:30:00Z',
-    });
-  });
-
-  test('今月分の範囲は UTC の月初から現在までになること', () => {
-    const now = new Date('2025-05-28T10:30:00.000Z');
-    expect(buildTokenUsageDateRange('month', now).from).toBe('2025-05-01T00:00:00Z');
   });
 
   test('請求期間の表示は UTC の日付になり、日付でなければ空になること', () => {
@@ -52,28 +38,6 @@ describe('display-date', () => {
 });
 
 describe('validation', () => {
-  test('必須の項目が空白だけならエラーになること', () => {
-    expect(validate('  ', {}, t)).toEqual({ isValid: false, error: 'VALIDATION.REQUIRED' });
-    expect(validateRequired('', t).isValid).toBe(false);
-  });
-
-  test('任意の項目が空なら他のルールを見ずに通ること', () => {
-    expect(validate('', { required: false, minLength: 3 }, t).isValid).toBe(true);
-  });
-
-  test('文字数・形式のルールで文言に上限・下限を埋め込むこと', () => {
-    expect(validate('ab', { minLength: 3 }, t).error).toBe('VALIDATION.MIN_LENGTH:{"min":3}');
-    expect(validate('abcd', { maxLength: 3 }, t).error).toBe('VALIDATION.MAX_LENGTH:{"max":3}');
-    expect(validate('abc', { pattern: /^\d+$/ }, t).error).toBe('VALIDATION.PATTERN');
-    expect(validate('123', { pattern: /^\d+$/ }, t)).toEqual({ isValid: true, error: '' });
-  });
-
-  test('メールアドレスの形式を確かめること', () => {
-    expect(validateEmail('a@example.com', t).isValid).toBe(true);
-    expect(validateEmail('invalid', t).error).toBe('VALIDATION.EMAIL');
-    expect(validateEmail('', t, false).isValid).toBe(true);
-  });
-
   test('パスワードは印字可能な半角 ASCII だけを許すこと', () => {
     expect(PASSWORD_ASCII_PATTERN.test('Pass word!1')).toBe(true);
     expect(PASSWORD_ASCII_PATTERN.test('パスワード')).toBe(false);

@@ -7,6 +7,7 @@ import { MemoryRouter } from "react-router-dom";
 import { API_PATHS } from "@/lib/constants/api-paths";
 import { mockPath } from "@/mocks/utils";
 import { server } from "@/test/setup";
+import { FILTER_COMMON_PROPS, openSortFieldLabels } from "@/test/sort-menu";
 import { GroupAssistantsFilter } from "./group-assistants-filter";
 
 /**
@@ -82,5 +83,12 @@ describe("グループのアシスタント一覧の絞り込み", () => {
     expect(onFilterChange).toHaveBeenLastCalledWith(
       expect.objectContaining({ categoryFilter: "" }),
     );
+  });
+
+  // NAW-1484: 名前は照合順序で読みの順に並ばないため、並べ替えの選択肢から名前系を外した
+  test("チーム詳細のアシスタントの並べ替えにアシスタント表示名順・カテゴリ順がなく、追加日時・接続サーバーを選べること", async () => {
+    expect(
+      await openSortFieldLabels(<GroupAssistantsFilter {...FILTER_COMMON_PROPS} />),
+    ).toEqual(["TEAM.ASSISTANT.SORT_BY_ADDED", "TEAM.ASSISTANT.SORT_BY_SERVER"]);
   });
 });

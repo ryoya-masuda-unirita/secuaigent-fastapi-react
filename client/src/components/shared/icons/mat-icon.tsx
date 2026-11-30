@@ -3,7 +3,7 @@ import type { MaterialSymbol } from 'material-symbols';
 /**
  * material-symbols のフォントは旧 Material Icons の名前（expand_more・drive_file_rename_outline など）も
  * リガチャとして描画できるが、型定義（MaterialSymbol）には正式名しかない。
- * 移植元が旧名を使っている箇所と、アイコン名を文字列で受け取る部品（Tab・Dialog・DropdownSelect）のために文字列も許可する
+ * 移植元が旧名を使っている箇所と、アイコン名を文字列で受け取る部品（Tab・Dialog）のために文字列も許可する
  */
 type MaterialSymbolName = MaterialSymbol | (string & Record<never, never>);
 

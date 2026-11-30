@@ -2,7 +2,7 @@ import { describe, test, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Dialog } from './dialog';
-import { querySvgIcon } from './icons/test-helpers';
+import { querySvgIcon } from '@/test/icon-queries';
 
 describe('Dialog', () => {
   describe('表示', () => {

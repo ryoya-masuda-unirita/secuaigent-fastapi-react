@@ -17,7 +17,7 @@
 | 一覧・ページ | Table・TableList / TableListItem・Pagination・Tab・PageHeader・ContextMenu |
 | 選択系（Select ほか） | Select・SelectWithSearch・ChunkSelect・MultiSelect・ComboboxMulti・FormSelect |
 | フォーム部品 | FormInput・FormTextarea・FormSwitch・FormRadio・FormSortInput・FormCombobox・SearchInput |
-| フィルター・ファイル・ローディングほか | PeriodFilter（期間フィルター）・DropdownSelect（ドロップダウン選択）・DateRangeSelect（期間選択・日付入力つき）・FileUpload（ファイルのドロップ・選択）・FileChip（添付ファイルのチップ）・FileImageChip（添付画像のサムネイル）・FileChipDocument（文書ファイルのチップ）・CircularProgress（使用量の円グラフ）・CircularLoading（リングのローディング）・Skeleton / SkeletonBlock（読み込み中のプレースホルダー）・Loading（ロゴつきローディング）・OptionalLabel（「任意」ラベル）・Radio（ラジオボタン）・MarkdownView（Markdown・チャート・mermaid の描画） |
+| フィルター・ファイル・ローディングほか | PeriodFilter（期間フィルター）・FileUpload（ファイルのドロップ・選択）・FileChip（添付ファイルのチップ）・FileImageChip（添付画像のサムネイル）・FileChipDocument（文書ファイルのチップ）・CircularLoading（リングのローディング）・Skeleton / SkeletonBlock（読み込み中のプレースホルダー）・Loading（ロゴつきローディング）・OptionalLabel（「任意」ラベル）・MarkdownView（Markdown・チャート・mermaid の描画） |
 
 ## 共通の約束事
 
@@ -36,10 +36,13 @@
 | `UiStore.isMobile` | `useIsMobile()`（`use-is-mobile.ts`、幅 768px 未満をモバイル） |
 | `src/types/common.ts` の `SelectOption`、`tab.type.ts` の `TabItem`、`table.interface.ts` | `types.ts` |
 
+移植元でもどの画面からも使われていない部品（`dropdown-select`・`date-range-select`・`circular-progress`・`radio`）は移植しない（#662 で削除）。ラジオボタンは `FormRadio` を使う。
+
 ### 文言
 
 `useTranslation()` の `t()` で翻訳する。props の説明に「i18n キー」とあるものは、キーを渡す（部品の中で翻訳する）。
 テストでは i18n を初期化しないので、`t()` はキーをそのまま返す。テストはキーで検証する。
+このファイルの例に出てくるキー（`ADMIN.USER_MANAGEMENT.*` など）には説明用の仮のものがある。実際に使うキーは辞書（`public/i18n/*.json`）にあるものにする。
 
 ### アイコン
 
@@ -110,7 +113,7 @@
 移植元: `shared/components/icon-button`。見た目は `index.css` の `.icon-button*`。
 
 ```tsx
-<IconButton variant="tertiary-gray" ariaLabel={t('COMMON.EDIT')} onClick={onEdit}>
+<IconButton variant="tertiary-gray" ariaLabel={t('TENANT.EDIT')} onClick={onEdit}>
   <SvgIcon name="edit" />
 </IconButton>
 ```
@@ -431,7 +434,7 @@ const columns: TableColumn<User>[] = [
     <>
       <button type="button" className="flex items-center gap-2 h-9 px-2 py-1 rounded-lg hover:bg-bg-secondary w-full text-left" onClick={() => { onEdit(); close(); }}>
         <AppMatIcon icon="edit" className="text-xl!" />
-        {t('COMMON.EDIT')}
+        {t('TENANT.EDIT')}
       </button>
     </>
   )}
@@ -873,59 +876,6 @@ const params = toDateTimeRange(resolvePeriodRange(period ?? '', range));
 // => { from: '2026-10-02T15:00:00.000Z', to: '2026-10-09T15:00:00.000Z' }
 ```
 
-### DropdownSelect（ドロップダウン選択）
-
-移植元: `shared/components/filter/dropdown-select/` → `dropdown-select.tsx`
-
-トリガーをクリックすると、body 直下（CDK overlay 相当）に選択肢のパネルと暗い backdrop を出す。backdrop クリックで閉じる。
-
-```tsx
-<DropdownSelect
-  options={[
-    { label: 'COMMON.ALL', value: 'all' },
-    { label: 'COMMON.ACTIVE', value: 'active' },
-  ]}
-  value={status}
-  onValueChange={setStatus}
-/>
-```
-
-| props | 型 | 既定値 | 説明 |
-|---|---|---|---|
-| `options` | `DropdownOption[]` | （必須） | `{ label, value, icon?(material-symbols 名) }` |
-| `placeholder` | `string` | `''` | 未選択時の文言。空なら先頭の選択肢 |
-| `translateLabels` | `boolean` | `true` | label を i18n キーとして翻訳する |
-| `panelWidth` | `string \| number` | `'auto'` | パネル幅（数値は px） |
-| `value` | `string` | `''` | |
-| `onValueChange` | `(value: string) => void` | | |
-| `className` | `string` | | |
-
-### DateRangeSelect（期間選択・日付入力つき）
-
-移植元: `shared/components/filter/date-range-select/` → `date-range-select.tsx`
-
-プリセットの一覧と、「期間を指定」行にホバーすると右に開く日付入力（`<input type="date">`）のサブメニュー。移植元でも画面からは使われていない。
-
-```tsx
-<DateRangeSelect
-  options={periodOptions}
-  period={period}
-  customRange={customRange}
-  onPeriodChange={setPeriod}
-  onCustomRangeChange={setCustomRange}
-/>
-```
-
-| props | 型 | 既定値 | 説明 |
-|---|---|---|---|
-| `options` | `DateRangeOption[]` | （必須） | `{ label(i18n キー), value }` |
-| `period` | `string` | `'all'` | 選択中のキー。期間指定は `'custom'` |
-| `customRange` | `DateRangeValue \| null` | `null` | `{ start, end }`（`YYYY-MM-DD`） |
-| `onPeriodChange` | `(period: string) => void` | | |
-| `onCustomRangeChange` | `(range: DateRangeValue \| null) => void` | | |
-| `onHandleChange` | `(change: { period; customRange? }) => void` | | 移植元の output `handleChange` |
-| `className` | `string` | | |
-
 ### FileUpload（ファイルのドロップ・選択）
 
 移植元: `shared/components/file/file-upload/` → `file-upload.tsx`
@@ -981,21 +931,6 @@ const params = toDateTimeRange(resolvePeriodRange(period ?? '', range));
 | props | 型 | 既定値 | 説明 |
 |---|---|---|---|
 | `name` | `string` | （必須） | ファイル名。拡張子を大文字で添える |
-| `className` | `string` | | |
-
-### CircularProgress（使用量の円グラフ）
-
-移植元: `shared/components/circular-progress/` → `circular-progress.tsx`
-
-```tsx
-<CircularProgress current={usage.used} limit={usage.limit} />
-```
-
-| props | 型 | 既定値 | 説明 |
-|---|---|---|---|
-| `current` | `number` | （必須） | 使用量 |
-| `limit` | `number` | （必須） | 上限（0 なら 0%） |
-| `label` | `string` | `'今月の使用量'` | 移植元どおり日本語固定 |
 | `className` | `string` | | |
 
 ### CircularLoading（リングのローディング）
@@ -1058,34 +993,6 @@ props は `className` のみ。文言は `CHAT.VIEWER.SAVE_LIBRARY_DIALOG.OPTION
   <OptionalLabel />
 </label>
 ```
-
-### Radio（ラジオボタン）
-
-移植元: `shared/components/radio/` → `radio.tsx`。見た目は index.css の `.input-radio*`。
-
-```tsx
-{options.map((o) => (
-  <Radio
-    key={o.value}
-    name="visibility"
-    value={o.value}
-    label={t(o.label)}
-    checked={visibility === o.value}
-    onHandleChange={(v) => setVisibility(String(v))}
-  />
-))}
-```
-
-| props | 型 | 既定値 | 説明 |
-|---|---|---|---|
-| `name` | `string` | （必須） | |
-| `value` | `string \| number` | （必須） | |
-| `label` | `string` | `''` | 表示文言（翻訳しない。必要なら `t()` を渡す） |
-| `disabled` | `boolean` | `false` | |
-| `checked` | `boolean` | `false` | |
-| `onHandleChange` | `(value: string \| number) => void` | | 選ばれたとき自分の value を通知（移植元の output `handleChange`） |
-| `children` | `ReactNode` | | label の前に出す内容 |
-| `className` | `string` | | |
 
 ### MarkdownView（Markdown・チャート・mermaid の描画）
 

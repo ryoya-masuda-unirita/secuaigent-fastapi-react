@@ -1,4 +1,4 @@
-import { ICON_PATHS, type SvgIconName } from './svg-icon-paths';
+import { ICON_PATHS, type SvgIconName } from '@/components/shared/icons/svg-icon-paths';
 
 /** テスト用: 指定した名前の material-symbols アイコン（MatIcon・AppMatIcon）を探す */
 export function queryMatIcon(container: ParentNode, name: string): HTMLElement | null {

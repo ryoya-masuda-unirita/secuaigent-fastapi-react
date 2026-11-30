@@ -92,11 +92,6 @@ const INITIAL_STATE: RoomsState = {
   currentRoomsPage: 0,
 };
 
-/** ピン留めされたルーム（移植元 pinnedRooms） */
-export function selectPinnedRooms(state: Pick<RoomsState, 'allRooms'>): ChatRoom[] {
-  return state.allRooms.filter((room) => room.isPinned);
-}
-
 function applyRoomOrder(rooms: ChatRoom[], order: RoomOrderUpdate[] | null): ChatRoom[] {
   if (!order?.length) return rooms;
 

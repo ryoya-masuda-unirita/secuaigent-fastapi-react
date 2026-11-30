@@ -52,7 +52,6 @@ export const API_PATHS = {
     CREATE: `${API_PREFIX}/messages`,
     CONTENT: `${API_PREFIX}/messages/content`,
     CONTENTS: `${API_PREFIX}/messages/contents`,
-    CONTENT_DETAIL: (id: string) => `${API_PREFIX}/messages/contents/${id}`,
     DETAIL: (id: string) => `${API_PREFIX}/messages/${id}`,
     FEEDBACK: (messageId: string) => `${API_PREFIX}/messages/${messageId}/feedback`,
   },
@@ -75,9 +74,6 @@ export const API_PATHS = {
   },
 
   // ─── Token / Credit Usage ─────────────────────────────────
-  TOKEN_USAGES: {
-    GET: `${API_PREFIX}/token-usages`,
-  },
   CREDIT_USAGE: {
     ME: `${API_PREFIX}/credit-usage/me`,
     WORKSPACE: `${API_PREFIX}/credit-usage/workspace`,
@@ -85,15 +81,6 @@ export const API_PATHS = {
   ADMIN_TOKEN_USAGES: {
     LIST: `${API_PREFIX}/admin/token-usages`,
     SUMMARY: `${API_PREFIX}/admin/token-usages/summary`,
-  },
-
-  // ─── Tags ─────────────────────────────────────────────────
-  TAGS: {
-    LIST: `${API_PREFIX}/tags`,
-    CREATE: `${API_PREFIX}/tags`,
-    UPDATE: (id: string) => `${API_PREFIX}/tags/${id}`,
-    DELETE: (id: string) => `${API_PREFIX}/tags/${id}`,
-    DETAIL: (id: string) => `${API_PREFIX}/tags/${id}`,
   },
 
   // ─── Admin: Library Tags ──────────────────────────────────
@@ -106,12 +93,9 @@ export const API_PATHS = {
 
   // ─── Library ──────────────────────────────────────────────
   LIBRARY: {
-    LIST: `${API_PREFIX}/libraries`,
     SEARCH: `${API_PREFIX}/libraries/search`,
     LOCAL_TITLE_SOURCES: `${API_PREFIX}/libraries/local-title-sources`,
-    CREATE: `${API_PREFIX}/libraries`,
     DETAIL: (id: string) => `${API_PREFIX}/libraries/${id}`,
-    DETAIL_LIST: (id: string) => `${API_PREFIX}/libraries/${id}/list`,
   },
 
   // ─── Libraries (Chat viewer) ──────────────────────────────
@@ -133,10 +117,7 @@ export const API_PATHS = {
     DETAIL: (id: string) => `${API_PREFIX}/admin/indexes/${id}`,
     SYNC: (id: string) => `${API_PREFIX}/admin/indexes/${id}/sync`,
     FILES: (id: string) => `${API_PREFIX}/admin/indexes/${id}/files`,
-    FILES_BULK_DELETE: (id: string) => `${API_PREFIX}/admin/indexes/${id}/files/bulk-delete`,
     FILE: (id: string, fileId: string) => `${API_PREFIX}/admin/indexes/${id}/files/${fileId}`,
-    ADDITIONAL_LEARNING: (indexId: string) =>
-      `${API_PREFIX}/admin/indexes/${indexId}/additionalLearning`,
     ADDITIONAL_LEARNING_OPERATION: (indexId: string, operationId: string) =>
       `${API_PREFIX}/admin/indexes/${indexId}/additionalLearning/operations/${operationId}`,
     ADDITIONAL_LEARNING_OPERATION_CLOSE: (indexId: string, operationId: string) =>
@@ -152,7 +133,6 @@ export const API_PATHS = {
     FILE: (indexId: string, fileId: string) => `api/admin/indexes/${indexId}/files/${fileId}`,
     SYNC: (indexId: string) => `api/admin/indexes/${indexId}/sync`,
     // ローカル用サーバーの受け口の綴り（Leaning）に合わせる
-    ADDITIONAL_LEARNING: (indexId: string) => `api/admin/indexes/${indexId}/additionalLeaning`,
     FEEDBACK_LEARNING_ADDITION: (indexId: string, operationId: string) =>
       `api/admin/indexes/${indexId}/additionalLeaning/operations/${operationId}`,
     FEEDBACK_LEARNING_FILES: (indexId: string) =>
@@ -187,22 +167,16 @@ export const API_PATHS = {
       LIST: `${API_PREFIX}/admin/users`,
       // 移植元（user-list-api.service）は loginId を encodeURIComponent してからパスに入れる
       DETAIL: (loginId: string) => `${API_PREFIX}/admin/users/${encodeURIComponent(loginId)}`,
-      IMPORT: `${API_PREFIX}/admin/users/import`,
     },
     ASSISTANTS: {
       LIST: `${API_PREFIX}/admin/assistants`,
       DETAIL: (id: string) => `${API_PREFIX}/admin/assistants/${id}`,
-      SERVER_OPTIONS: `${API_PREFIX}/admin/assistants/server-options`,
-      API_OPTIONS: `${API_PREFIX}/admin/assistants/api-options`,
-      MODEL_OPTIONS: `${API_PREFIX}/admin/assistants/model-options`,
       ENDPOINTS_BY_TYPE: (type: string) => `${API_PREFIX}/admin/assistants/endpoints/${type}`,
       AI_MODELS: `${API_PREFIX}/admin/assistants/AIModels`,
-      DICTIONARY_OPTIONS: `${API_PREFIX}/admin/assistants/dictionary-options`,
     },
     ASSISTANT_CATEGORIES: {
       LIST: `${API_PREFIX}/admin/assistant-categories`,
       DETAIL: (id: string) => `${API_PREFIX}/admin/assistant-categories/${id}`,
-      OPTIONS: `${API_PREFIX}/admin/assistant-categories/options`,
     },
     PROMPT_TEMPLATES: {
       LIST: `${API_PREFIX}/admin/prompt-templates`,
@@ -231,9 +205,6 @@ export const API_PATHS = {
     FEEDBACK_ROOMS: {
       LIST: `${API_PREFIX}/admin/feedbackRoom`,
     },
-    LEARNING_FOLDERS: {
-      LIST: `${API_PREFIX}/admin/learning-folders`,
-    },
     FEEDBACK_LEARNING_FILES: {
       LIST: `${API_PREFIX}/admin/feedback-learning-files`,
       FILE: (indexId: string, fileId: string) =>
@@ -242,7 +213,6 @@ export const API_PATHS = {
         `${API_PREFIX}/admin/feedback-learning-files/${indexId}/${fileId}/local`,
     },
     LIBRARY: {
-      LIST: `${API_PREFIX}/libraries`,
       UPDATE: (id: string) => `${API_PREFIX}/libraries/${id}`,
       DELETE: (id: string) => `${API_PREFIX}/libraries/${id}`,
     },

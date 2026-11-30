@@ -1,6 +1,6 @@
 import { describe, test, expect, vi, beforeEach, afterEach } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { queryMatIcon } from './icons/test-helpers';
+import { queryMatIcon } from '@/test/icon-queries';
 import { ToastContainer } from './toast-container';
 import { showErrorToast, useToastStore } from './toast-store';
 
