@@ -38,6 +38,10 @@
 
 `client/.claude/CLAUDE.md`・`03`・`06`・PR 本文を「ja から 465 件・en から 460 件（和集合 486 件）」に直した。
 
+### 6. client/AGENTS.md が新しい方針と食い違う（🟡 注意。自分で見つけた）→ 対応済み
+
+PR が develop と競合したため `origin/develop` を取り込んだ（`client/.claude/CLAUDE.md` の「画面を直す・足す手順」が #536 で書き換わっていた。develop 側の手順を採り、手順 1 に i18n のキーが足りないときの扱いを足した）。develop では `client/AGENTS.md`（Codex 用。「CLAUDE.md と揃える」と決めている）が新しくなっていて、i18n は「方針を見直し中のため CLAUDE.md に従う」と保留していた。決まった方針と、この PR の CLAUDE.md の変更（API パス・共通 hooks・`test/`・手順・テストの置き方）を AGENTS.md に写した。差分は見出し・冒頭の説明・Codex 用の補足など、もともと意図された違いだけになった。
+
 ## 自分で読んだ確認
 
 - 消した部品・関数・API パスは、移植元でも使われておらず、React の本番コードからの参照が 0 であることを `grep` で確かめた。`LIBRARY.DETAIL` は一度誤って消したが、型チェックの失敗で気づいて戻した（Issue の一覧にもない）
