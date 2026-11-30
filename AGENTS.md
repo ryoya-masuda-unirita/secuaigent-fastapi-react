@@ -5,7 +5,7 @@
 このリポジトリでは、既存運用を `Codex` でも同じ品質で再現する。
 詳細な反復手順は `.codex/skills/` へ切り出し、`AGENTS.md` には全体方針と呼び出し条件だけを残す。
 
-Codex の運用ルールは、この `AGENTS.md` と `.codex/skills/` を正とすること。旧設定ファイルは互換運用のため残っていても、Codex の実行時ルールとして参照しない。
+Codex の運用ルールは、この `AGENTS.md` と `.codex/skills/` を正とすること。旧設定ファイルは互換運用のため残っていても、Codex の実行時ルールとして参照しない。ただし `server/` の規約は、`server/AGENTS.md` の指示どおり `server/.claude/CLAUDE.md` を読んで従う（#671 で重複をなくし、そちらを正にした）。
 
 ## プロジェクト概要
 

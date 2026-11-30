@@ -34,9 +34,10 @@ class FileStorage(Protocol):
 class LocalFileStorage:
     """ローカルファイルシステムを使ったファイルストレージ実装。
 
-    インフラ（AWS S3バケット等）が未整備な現時点の暫定実装。`{root}/{tenant_id}/
-    {file_id}_{filename}`に保存し、`storage_url`には`file://`スキームの絶対パスを格納する。
-    S3等への移行時は`FileStorage`を実装する別クラスに差し替えるだけでよい設計とする。
+    学習データファイル・インデックスのファイルの保存先（`get_file_storage`）。
+    `{root}/{tenant_id}/{file_id}_{filename}`に保存し、`storage_url`には`file://`
+    スキームの絶対パスを格納する。S3 の実装（`S3FileStorage`）はあるが、今はユーザー
+    インポートだけが使う。S3 へ移すときは`get_file_storage`の返す実装を差し替える。
     """
 
     def __init__(self, root: Path) -> None:

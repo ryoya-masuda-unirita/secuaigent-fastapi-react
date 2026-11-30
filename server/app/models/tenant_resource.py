@@ -18,6 +18,8 @@ class TenantResource(SQLModel, table=True):
     """
 
     __tablename__ = "tenant_resources"
+    # マイグレーション 020 と同じ名前・列（autogenerate が削除の差分を出さないように揃える）
+    __table_args__ = (sa.Index("idx_tenant_resources_tenant_id", "tenant_id"),)
 
     id: str = Field(
         max_length=36, primary_key=True, default_factory=lambda: uuid.uuid4().hex

@@ -1,9 +1,10 @@
 """Azure AI Searchへのベクトル類似検索を行うクライアント。
 
 移植元(Spring Boot)版はSpring AIの`AzureVectorStore`（`VectorStoreFactory`経由）を使い、
-インデックスのスキーマ自動作成も行うが、本モジュールでは検索のみを実装する（ファイル
-アップロード時のインデックス登録・スキーマ管理はFile/Index管理API自体が未移植のため
-別Issueで対応する。既存インデックスへの検索のみが対象）。
+インデックスのスキーマ自動作成も行うが、本モジュールでは既存インデックスへの検索のみを
+実装する。学習ファイルのベクトルの保存・削除は pgvector（`file_vectorization`・
+`pgvector_store`）だけが対象で、VDB の接続先が Azure AI Search のときはベクトルを
+保存・削除しない（Azure AI Search への登録・スキーマ管理は移植していない）。
 
 フィールド名（`content`・`metadata`・`embedding`）は移植元が使うSpring AI
 `AzureVectorStore`の標準スキーマに合わせている。

@@ -81,8 +81,12 @@ class MessageContent(SQLModel, table=True):
     """メッセージの回答本文（質問再生成・回答再生成のたびに更新される）。"""
 
     __tablename__ = "message_contents"
-    # 外部キー（CASCADE）・結合・IN の絞り込みで使う。マイグレーション issue433 と同じ名前・列
-    __table_args__ = (sa.Index("message_contents_message_id_idx", "message_id"),)
+    # message_id の索引は、外部キー（CASCADE）・結合・IN の絞り込みで使う。マイグレーション
+    # issue433・012 と同じ名前・列（autogenerate が削除の差分を出さないように揃える）
+    __table_args__ = (
+        sa.Index("message_contents_message_id_idx", "message_id"),
+        sa.Index("message_contents_created_at_idx", "id", "created_at"),
+    )
 
     id: str = Field(
         max_length=32, primary_key=True, default_factory=lambda: uuid.uuid4().hex
@@ -214,7 +218,8 @@ class MessageFeedback(SQLModel, table=True):
             nullable=False,
         ),
     )
-    # RAGインデックスへの参照。インデックス機能自体が未移植のため外部キー制約は付けない。
+    # RAGインデックスへの参照。移植元は indexes.id への外部キー（ON DELETE SET NULL）を
+    # 持つが、こちらはインデックス機能の移植前にこの列を足したため、外部キーを付けていない。
     index_id: str | None = Field(default=None, max_length=64)
     created_at: datetime = Field(
         sa_column=sa.Column(

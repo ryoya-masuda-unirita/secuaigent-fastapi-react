@@ -26,6 +26,19 @@ class LocalFeedbackLearningFile(SQLModel, table=True):
         sa.CheckConstraint(
             SUBJECT_CHECK, name="ck_local_feedback_learning_files_subject"
         ),
+        # マイグレーション issue595 と同じ名前・列・条件（autogenerate が削除の差分を出さないように揃える）
+        sa.Index(
+            "ix_local_feedback_learning_files_feedback",
+            "tenant_id",
+            "feedback_id",
+            postgresql_where=sa.text("NOT deleted AND feedback_id IS NOT NULL"),
+        ),
+        sa.Index(
+            "ix_local_feedback_learning_files_room",
+            "tenant_id",
+            "room_id",
+            postgresql_where=sa.text("NOT deleted AND room_id IS NOT NULL"),
+        ),
     )
 
     tenant_id: str = Field(max_length=32, primary_key=True)
