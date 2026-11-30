@@ -16,21 +16,3 @@ export interface ApiResponse<T = unknown> {
   data?: T;
   error?: string;
 }
-
-/**
- * Standard API error response format from backend.
- * All error responses follow this single format.
- */
-export interface ApiErrorResponse {
-  success: false;
-  error: string;
-}
-
-/**
- * Error response returned when X-Tenant-ID does not match.
- * HTTP 403 with this body indicates a tenant mismatch.
- */
-export interface TenantMismatchErrorResponse {
-  timestamp: number;
-  message: string;
-}

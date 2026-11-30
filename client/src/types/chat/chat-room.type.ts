@@ -48,14 +48,6 @@ export interface RoomsListApiResponse {
   size?: number;
 }
 
-// GET /api/rooms (domain model)
-export interface RoomsListResponse {
-  content: ChatRoom[];
-  total: number;
-  page: number;
-  pageSize: number;
-}
-
 export interface RoomListParams {
   [key: string]: string | number | boolean | undefined;
   page?: number;
@@ -105,12 +97,6 @@ export interface RenameRoomResponse {
 }
 
 export type RoomApiItem = RoomListApiItem | RenameRoomResponse;
-
-// DELETE /api/rooms/{roomId}
-export interface DeleteRoomResponse {
-  success: boolean;
-  roomId: string;
-}
 
 // POST /api/rooms/{roomId}/feedback
 export interface RoomFeedbackRequest {

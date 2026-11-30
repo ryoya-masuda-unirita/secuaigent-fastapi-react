@@ -7,8 +7,6 @@ export interface ValidationRule {
   pattern?: RegExp;
 }
 
-export type FormValidationSchema<T extends string> = Record<T, ValidationRule>;
-
 /** パスワード最大文字数（半角ASCII） */
 export const PASSWORD_MAX_LENGTH = 64;
 
