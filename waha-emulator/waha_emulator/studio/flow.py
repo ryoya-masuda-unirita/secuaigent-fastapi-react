@@ -107,6 +107,16 @@ class FlowEdge:
 
 
 @dataclass(frozen=True)
+class FlowDataEdge:
+    """出力ポートから入力ポートへ値を渡す線。"""
+
+    source: str
+    source_port: str
+    target: str
+    target_port: str
+
+
+@dataclass(frozen=True)
 class FlowDefinition:
     """版 3 のワークフロー。
 
@@ -132,6 +142,7 @@ class FlowDefinition:
     nodes: tuple[FlowNode, ...]
     edges: tuple[FlowEdge, ...]
     kind: WorkflowKind = WorkflowKind.CHAT
+    data_edges: tuple[FlowDataEdge, ...] | None = None
 
     def node(self, node_id: str) -> FlowNode:
         """ID からノードを返す（検証済みの定義だけで呼ぶ）。
