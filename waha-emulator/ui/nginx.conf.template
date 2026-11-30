@@ -23,6 +23,11 @@ server {
             return 403;
         }
 
+        # 試し実行の添付ファイル（20 MB まで）は base64 の JSON で来るため、4/3 倍に余裕を足す
+        client_max_body_size 28m;
+        # 試し実行は 120 秒まで待つ（既定の 60 秒では、画像説明などの長い実行が先に切れる）
+        proxy_read_timeout 130s;
+
         set $upstream "${WAHA_UPSTREAM}";
         proxy_pass $upstream;
     }
