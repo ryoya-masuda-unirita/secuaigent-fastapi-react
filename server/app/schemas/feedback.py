@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.models.message import MessageRating
 from app.models.room import RoomRating
+from app.schemas.pagination import PagedResponseWithPageCount
 
 _RESPONSE_STATUS_VALUES = {"has_response", "no_response"}
 _SATISFACTION_VALUES = {"star1", "star2", "star3", "star4", "star5"}
@@ -104,15 +105,8 @@ class FeedbackUserItemResponse(BaseModel):
     updatedAt: datetime
 
 
-class PagedFeedbackUserResponse(BaseModel):
+class PagedFeedbackUserResponse(PagedResponseWithPageCount[FeedbackUserItemResponse]):
     """ユーザー別フィードバック集計のページ応答。"""
-
-    content: list[FeedbackUserItemResponse]
-    totalElements: int
-    number: int
-    size: int
-    totalPages: int
-    numberOfElements: int
 
 
 class FeedbackUserListResponse(BaseModel):
@@ -181,15 +175,10 @@ class FeedbackMessageItemResponse(BaseModel):
     updatedAt: datetime
 
 
-class PagedFeedbackMessageResponse(BaseModel):
+class PagedFeedbackMessageResponse(
+    PagedResponseWithPageCount[FeedbackMessageItemResponse]
+):
     """メッセージ評価一覧のページ応答。"""
-
-    content: list[FeedbackMessageItemResponse]
-    totalElements: int
-    number: int
-    size: int
-    totalPages: int
-    numberOfElements: int
 
 
 class ExternalServerInfoResponse(BaseModel):
@@ -262,15 +251,8 @@ class FeedbackRoomItemResponse(BaseModel):
     updatedAt: datetime
 
 
-class PagedFeedbackRoomResponse(BaseModel):
+class PagedFeedbackRoomResponse(PagedResponseWithPageCount[FeedbackRoomItemResponse]):
     """ルーム評価一覧のページ応答。"""
-
-    content: list[FeedbackRoomItemResponse]
-    totalElements: int
-    number: int
-    size: int
-    totalPages: int
-    numberOfElements: int
 
 
 class FeedbackRoomListResponse(BaseModel):

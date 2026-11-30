@@ -2,6 +2,8 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+from app.schemas.pagination import PagedResponse
+
 
 class GroupCreateRequest(BaseModel):
     """グループ作成のリクエスト。"""
@@ -89,10 +91,5 @@ class GroupMemberUserResponse(BaseModel):
     updatedAt: datetime
 
 
-class PagedGroupMemberResponse(BaseModel):
+class PagedGroupMemberResponse(PagedResponse[GroupMemberUserResponse]):
     """グループ所属ユーザー一覧のページ応答。"""
-
-    content: list[GroupMemberUserResponse]
-    totalElements: int
-    number: int
-    size: int

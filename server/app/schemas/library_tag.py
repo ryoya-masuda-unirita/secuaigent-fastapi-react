@@ -4,6 +4,7 @@ from typing import Annotated
 from pydantic import BaseModel, Field, field_validator
 
 from app.core.validation_messages import RequestModel, ValidationMessages
+from app.schemas.pagination import PagedResponse
 
 NAME_MAX_LENGTH = 255
 _NAME_REQUIRED_MESSAGE = "タグ名は必須です"
@@ -83,10 +84,5 @@ class LibraryTagListResponse(BaseModel):
     tags: list[LibraryTagResponse]
 
 
-class LibraryTagPageResponse(BaseModel):
+class LibraryTagPageResponse(PagedResponse[LibraryTagResponse]):
     """ライブラリタグ一覧のページングレスポンス。"""
-
-    content: list[LibraryTagResponse]
-    totalElements: int
-    number: int
-    size: int

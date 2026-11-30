@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.core.validation_messages import RequestModel, ValidationMessages
 from app.schemas.message import EndpointResponse
+from app.schemas.pagination import PagedResponse
 
 NAME_MAX_LENGTH = 255
 _NAME_REQUIRED_MESSAGE = "ライブラリ名は必須です"
@@ -218,13 +219,8 @@ class LibraryPageItemResponse(BaseModel):
     assistant: LibraryAssistantResponse | None = None
 
 
-class LibraryPageResponse(BaseModel):
+class LibraryPageResponse(PagedResponse[LibraryPageItemResponse]):
     """ライブラリ一覧（ページ）のレスポンス。"""
-
-    content: list[LibraryPageItemResponse]
-    totalElements: int
-    number: int
-    size: int
 
 
 class LibraryListItemResponse(BaseModel):
