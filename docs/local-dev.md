@@ -76,3 +76,15 @@ curl -s -i -X POST http://localhost:8001/auth/login \
 | 接続拒否 | バックエンドが **8001** で起動しているか、`client/.env` の `VITE_API_URL` が `http://localhost:8001` か |
 | CORS エラー | `server/.env` の `CORS_ALLOWED_ORIGINS` に `http://localhost:5173` が含まれているか |
 | DB エラー | `docker compose up -d postgres redis localstack` で DB が起動しているか、`alembic upgrade head` 済みか、`seed.sql` が投入済みか |
+
+### リポジトリを移した・名前を変えたとき（`.venv` の作り直し）
+
+リポジトリのフォルダを移したり名前を変えたりしたら、Python の各ディレクトリ（`server/`・`secuaigent-server-local/`・`generative-ai-adapter/`・`waha-emulator/`）の `.venv` を作り直す。`.venv/bin/` のスクリプト（`pytest`・`uvicorn` など）の shebang に旧パスが残り、`uv run pytest` などが起動しなくなるため（#667）。
+
+```bash
+# ディレクトリごとに実行する
+cd server
+rm -rf .venv && uv sync
+```
+
+Python のバージョンは各ディレクトリの `.python-version`（3.12。CI と同じ）で決まる。
