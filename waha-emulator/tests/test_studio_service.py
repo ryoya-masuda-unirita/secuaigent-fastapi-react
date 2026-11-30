@@ -336,7 +336,7 @@ def test_service_validate_does_not_save() -> None:
 
 
 def test_service_validate_accepts_own_service_ids() -> None:
-    """保存済みのワークフロー自身のサービス ID は、検証で競合にならないこと"""
+    """保存済みワークフロー自身のサービス ID は、例外を出さずに検証できること。"""
     service = _service()
     service.create(flow_data("wf-1", service_ids=["svc"]))
 

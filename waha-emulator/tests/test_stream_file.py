@@ -40,7 +40,7 @@ def test_open_rejects_path_outside_allowed_dir(tmp_path: Path, relative: str) ->
 
 
 def test_open_allows_path_inside_allowed_dir(tmp_path: Path) -> None:
-    """許可ディレクトリの中のファイルは開けること"""
+    """許可ディレクトリの中のファイルは、例外を出さずに開けること。"""
     path = tmp_path / "stream.txt"
     path.touch()
 

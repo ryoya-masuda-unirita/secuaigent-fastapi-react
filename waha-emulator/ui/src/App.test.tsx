@@ -224,6 +224,46 @@ describe('App', () => {
     ]);
   });
 
+  it('新しい Echo ノードにはカタログの固定値を使う', async () => {
+    const catalog = structuredClone(CATALOG);
+    const echo = catalog.vendors!.generativeAi.find((vendor) => vendor.name === 'Echo')!;
+    echo.fixed.MODEL_NAME = 'catalog-model';
+    mocked.getPropertyCatalog.mockResolvedValue(catalog);
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: '新しいワークフロー' }));
+    const dialog = screen.getByRole('dialog', { name: '新しいワークフロー' });
+    await userEvent.type(within(dialog).getByLabelText('ID'), 'catalog-check');
+    await userEvent.type(within(dialog).getByLabelText('名前'), '確認');
+    await userEvent.type(within(dialog).getByLabelText('サービス ID'), 'catalog-check');
+    await userEvent.click(within(dialog).getByRole('button', { name: '作成' }));
+    await userEvent.click(screen.getByRole('button', { name: '保存' }));
+    await screen.findByText('保存しました');
+    const graph = mocked.createWorkflow.mock.calls[0][0];
+    expect(graph.nodes.find((node) => node.type === 'llm')?.config?.properties?.MODEL_NAME).toBe(
+      'catalog-model',
+    );
+  });
+
+  it('旧カタログでも Echo のワークフローを作成できる', async () => {
+    mocked.getPropertyCatalog.mockResolvedValue({ ...CATALOG, vendors: undefined });
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: '新しいワークフロー' }));
+    const dialog = screen.getByRole('dialog', { name: '新しいワークフロー' });
+    await userEvent.type(within(dialog).getByLabelText('ID'), 'legacy-check');
+    await userEvent.type(within(dialog).getByLabelText('名前'), '旧形式');
+    await userEvent.type(within(dialog).getByLabelText('サービス ID'), 'legacy-check');
+    await userEvent.click(within(dialog).getByRole('button', { name: '作成' }));
+    await userEvent.click(screen.getByRole('button', { name: '保存' }));
+    await screen.findByText('保存しました');
+    const graph = mocked.createWorkflow.mock.calls[0][0];
+    expect(graph.nodes.find((node) => node.type === 'llm')?.config?.properties).toMatchObject({
+      VENDOR: 'Echo',
+      URL: 'http://echo.invalid',
+      API_KEY: 'echo',
+      MODEL_NAME: 'echo',
+    });
+  });
+
   it('未保存のまま別のワークフローを選ぶと確認し、断れば移動しない', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<App />);
@@ -295,6 +335,39 @@ describe('App', () => {
     const panel = await screen.findByRole('complementary', { name: 'プロパティ' });
     expect(panel).toHaveTextContent('条件分岐ノード');
     expect(within(panel).getByLabelText('ノードの名前')).toHaveValue('条件分岐');
+  });
+
+  it('パレットで追加した生成AI もカタログの Echo の接続値を使う', async () => {
+    const catalog = structuredClone(CATALOG);
+    catalog.vendors!.generativeAi.find((vendor) => vendor.name === 'Echo')!.fixed.MODEL_NAME =
+      'catalog-node';
+    mocked.getPropertyCatalog.mockResolvedValue(catalog);
+    render(<App />);
+    await openFirst();
+    await userEvent.click(screen.getByRole('button', { name: '生成AIを足す' }));
+    await userEvent.click(screen.getByRole('button', { name: '保存' }));
+    await screen.findByText('保存しました');
+    const graph = mocked.updateWorkflow.mock.calls[0][1];
+    expect(graph.nodes.find((node) => node.id === 'llm')?.config?.properties?.MODEL_NAME).toBe(
+      'catalog-node',
+    );
+  });
+
+  it('埋め込みノードには埋め込み用カタログの Echo の接続値を使う', async () => {
+    const catalog = structuredClone(CATALOG);
+    catalog.vendors!.embedding[0].fixed.MODEL_NAME = 'embedding-catalog';
+    mocked.getPropertyCatalog.mockResolvedValue(catalog);
+    render(<App />);
+    await openFirst();
+    await userEvent.click(screen.getByRole('button', { name: '埋め込みを足す' }));
+    await userEvent.click(screen.getByRole('button', { name: '保存' }));
+    await screen.findByText('保存しました');
+    const graph = mocked.updateWorkflow.mock.calls[0][1];
+    expect(graph.nodes.find((node) => node.type === 'embedding')?.config?.properties).toMatchObject({
+      MODEL_NAME: 'embedding-catalog',
+      TENANT_ID: 'tenant-default',
+      VDB_TABLE_NAME: 'docs',
+    });
   });
 
   it('試し実行は、未保存なら保存してから動かし、ノードに成功の印を付ける', async () => {
