@@ -52,6 +52,19 @@ function errorText(error: unknown): string {
   return error instanceof ApiError ? error.message : '予期しないエラーが起きました';
 }
 
+/** 新しく作る Echo ノードの接続値を、エミュレーターのカタログから入れる。 */
+function initializeEcho(
+  type: NodeType,
+  config: NodeConfig,
+  catalog: PropertyCatalog | null,
+): NodeConfig {
+  if (config.properties?.VENDOR !== 'Echo') return config;
+  const vendors = type === 'llm' ? catalog?.vendors?.generativeAi : catalog?.vendors?.embedding;
+  const echo = vendors?.find((vendor) => vendor.name === 'Echo');
+  if (!echo) return config;
+  return { ...config, properties: { ...config.properties, ...echo.fixed } };
+}
+
 /** 試し実行の記録から、ノードごとの状態を作る（失敗した記録があれば、そのノードを失敗にする）。 */
 function statusesOf(result: RunResult): Record<string, NodeStatus> {
   const statuses: Record<string, NodeStatus> = {};
@@ -187,10 +200,20 @@ export function useEditor() {
 
   const createNew = useCallback(
     (id: string, workflowName: string, ids: string[], template: TemplateId = 'chat') => {
+      const graph = newGraph(id, workflowName, ids, template);
       resetRun();
-      apply(newGraph(id, workflowName, ids, template), true);
+      apply(
+        {
+          ...graph,
+          nodes: graph.nodes.map((node) => ({
+            ...node,
+            config: initializeEcho(node.type, node.config ?? {}, catalog),
+          })),
+        },
+        true,
+      );
     },
-    [apply, resetRun],
+    [apply, catalog, resetRun],
   );
 
   const remove = useCallback(
@@ -315,12 +338,16 @@ export function useEditor() {
   }, []);
 
   /** 足したノードを選び、右のパネルで、すぐ設定できるようにする。 */
-  const placeSelected = useCallback((next: FlowNode[], added: FlowNode) => {
-    setNodes([
-      ...next.filter((n) => n.id !== added.id).map((n) => ({ ...n, selected: false })),
-      { ...added, selected: true },
-    ]);
-  }, []);
+  const placeSelected = useCallback(
+    (next: FlowNode[], added: FlowNode) => {
+      const config = initializeEcho(added.data.nodeType, added.data.config, catalog);
+      setNodes([
+        ...next.filter((n) => n.id !== added.id).map((n) => ({ ...n, selected: false })),
+        { ...added, data: { ...added.data, config }, selected: true },
+      ]);
+    },
+    [catalog],
+  );
 
   const addNodeAt = useCallback(
     (type: NodeType, position: Position) => {

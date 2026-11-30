@@ -24,9 +24,6 @@ from waha_emulator.studio.validation import GRAPH_ID_PATTERN
 
 logger = logging.getLogger(__name__)
 
-WORKFLOWS_TABLE = "workflows"
-SERVICE_IDS_TABLE = "workflow_service_ids"
-HISTORY_TABLE = "workflow_history"
 FIRST_REVISION = 1
 # DB が応答しないとき、保存の API（と、同じロックを待つ処理）が長く止まらないように
 CONNECT_TIMEOUT_SECONDS = 5

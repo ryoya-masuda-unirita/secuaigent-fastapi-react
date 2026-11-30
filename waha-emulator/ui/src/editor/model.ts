@@ -172,10 +172,9 @@ export const OPERATOR_LABELS: Record<Operator, string> = {
   equals: '等しい',
   empty: '空',
 };
-export const BRANCH_HANDLES: readonly Handle[] = ['true', 'false'];
 export const HANDLE_LABELS: Record<Handle, string> = { true: 'はい', false: 'いいえ' };
 
-/** 新しく足した生成AI の接続（確認用の Echo。キーなしで動く）。接続先のプルダウンで変える。 */
+/** VENDOR カタログが使えないときの Echo の互換値。 */
 export const ECHO_PROPERTIES: Readonly<Record<string, string>> = {
   VENDOR: 'Echo',
   URL: 'http://echo.invalid',
