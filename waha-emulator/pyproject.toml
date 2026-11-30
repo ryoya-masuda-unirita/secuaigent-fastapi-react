@@ -63,7 +63,7 @@ convention = "numpy"
 
 [tool.mypy]
 # 標準実行コマンド: `cd waha-emulator && uv run mypy`
-files = ["waha_emulator", "tests"]
+files = ["waha_emulator", "tests", "scripts"]
 python_version = "3.12"
 plugins = ["pydantic.mypy"]
 strict = true

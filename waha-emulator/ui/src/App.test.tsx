@@ -39,24 +39,24 @@ beforeEach(() => {
   mocked.validateWorkflow.mockResolvedValue({ ok: true });
   mocked.updateWorkflow.mockImplementation((_id, graph) => Promise.resolve(graph));
   mocked.createWorkflow.mockImplementation((graph) => Promise.resolve(graph));
-  mocked.listServiceIds.mockResolvedValue({ services: [], templates: [], default: resolution('') });
+  mocked.listServiceIds.mockResolvedValue({ services: [], templates: [], catchAll: [] });
   mocked.listExecutions.mockResolvedValue([]);
   mocked.resolveServiceId.mockImplementation((serviceId) =>
-    Promise.resolve({ ...resolution(serviceId), source: 'editor', workflowName: '社内QA' }),
+    Promise.resolve({ ...resolution(serviceId), source: 'exact', workflowName: '社内QA' }),
   );
 });
 
-/** サービス ID の解決結果（既定）。 */
+/** サービス ID の解決結果（登録なし）。 */
 function resolution(serviceId: string): Resolution {
   return {
     serviceId,
-    source: 'default',
-    origin: 'LLM_PROVIDER=echo（設定ファイルなし）',
+    source: 'unregistered',
+    pattern: null,
+    origin: null,
     workflowId: null,
     workflowName: null,
+    kind: null,
     models: [],
-    templatePrefix: null,
-    shadowsConfig: false,
     error: null,
     notes: [],
   };

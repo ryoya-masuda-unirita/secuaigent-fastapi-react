@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -279,5 +279,89 @@ describe('imageExplanationsOf', () => {
   it('JSON でない・画像説明がないときは空', () => {
     expect(imageExplanationsOf('本文だけ')).toEqual([]);
     expect(imageExplanationsOf('{"answer":"a"}')).toEqual([]);
+  });
+
+  it('学習は、ファイルか filepath があれば押せ、確かめてから file・splitLength・filepath を通知する', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const { onRun } = setup({ kind: 'learn', serviceIds: ['kb-learn'] });
+    const run = screen.getByRole('button', { name: '試し実行' });
+    expect(run).toBeDisabled();
+    expect(screen.getByText(/実際のベクトル DB を変えます/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('試し実行の質問')).not.toBeInTheDocument();
+
+    const file = new File(['規程'], 'rule.txt', { type: 'text/plain' });
+    await userEvent.upload(screen.getByLabelText('学習するファイル'), file);
+    await userEvent.type(screen.getByLabelText('filepath（参照元）'), '/mnt/file-server/hr');
+    await userEvent.type(screen.getByLabelText('splitLength（分割文字数）'), '500');
+    await userEvent.click(run);
+
+    expect(confirm).toHaveBeenCalled();
+    expect(onRun).toHaveBeenCalledWith({
+      file,
+      splitLength: '500',
+      filepath: '/mnt/file-server/hr',
+    });
+    confirm.mockRestore();
+  });
+
+  it('学習・削除の確認でやめると、送らない', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const { onRun } = setup({ kind: 'delete', serviceIds: ['kb-delete'] });
+
+    await userEvent.type(screen.getByLabelText('削除するパート ID'), 'p-1');
+    await userEvent.click(screen.getByRole('button', { name: '試し実行' }));
+
+    expect(onRun).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it('削除は、1 行ずつのパート ID を通知する', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const { onRun } = setup({ kind: 'delete', serviceIds: ['kb-delete'] });
+
+    await userEvent.type(screen.getByLabelText('削除するパート ID'), 'p-1{enter}{enter} p-2 ');
+    await userEvent.click(screen.getByRole('button', { name: '試し実行' }));
+
+    expect(onRun).toHaveBeenCalledWith({ partIds: ['p-1', 'p-2'] });
+    confirm.mockRestore();
+  });
+
+  it('同期は、確かめずに start・end を通知し、結果の TSV を表で出す', async () => {
+    const confirm = vi.spyOn(window, 'confirm');
+    const { onRun } = setup({
+      kind: 'sync',
+      serviceIds: ['kb-sync'],
+      result: {
+        output: '"/docs/a.md"\t"p-1"\t"f-1"\r\n"/docs/b.md"\t"p-2"\t"f-2"\r\n',
+        error: null,
+        steps: [],
+        serviceId: 'kb-sync',
+      },
+    });
+
+    await userEvent.click(screen.getByRole('button', { name: '試し実行' }));
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(onRun).toHaveBeenCalledWith({ start: '0', end: '100' });
+    const table = screen.getByRole('table', { name: '結果' });
+    expect(within(table).getByText('/docs/a.md')).toBeInTheDocument();
+    expect(within(table).getByText('f-2')).toBeInTheDocument();
+    expect(screen.getByText('同期の結果（2 行）')).toBeInTheDocument();
+    confirm.mockRestore();
+  });
+
+  it('サービス ID がすべて末尾 * なら、接尾辞を入れるまで押せず、接尾辞も通知する', async () => {
+    const { onRun } = setup({ kind: 'sync', serviceIds: ['kb-sync-*'] });
+    const run = screen.getByRole('button', { name: '試し実行' });
+    expect(run).toBeDisabled();
+    expect(screen.getByText(/サービス ID kb-sync-<接尾辞> として呼びます/)).toBeInTheDocument();
+
+    await userEvent.type(screen.getByLabelText('接尾辞'), 'HR');
+    expect(run).toBeDisabled();
+    await userEvent.clear(screen.getByLabelText('接尾辞'));
+    await userEvent.type(screen.getByLabelText('接尾辞'), 'hr');
+    await userEvent.click(run);
+
+    expect(onRun).toHaveBeenCalledWith({ start: '0', end: '100', suffix: 'hr' });
   });
 });

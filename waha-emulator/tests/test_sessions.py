@@ -3,9 +3,9 @@ import asyncio
 import pytest
 
 from waha_emulator.errors import EmulatorError
-from waha_emulator.jobs import start_job
-from waha_emulator.sessions import JobStatus, SessionStore
-from waha_emulator.workflows.base import WorkflowRequest
+from waha_emulator.servicerun.jobs import start_job
+from waha_emulator.servicerun.sessions import JobStatus, SessionStore
+from waha_emulator.studio.context import WorkflowRequest
 
 IDLE_TIMEOUT_SECONDS = 60.0
 

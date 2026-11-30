@@ -36,21 +36,17 @@ services:
       - "127.0.0.1:18091:8080"
     environment:
       WAHA_AUTHKEY: ${WAHA_AUTHKEY:-onprem-waha-key}
-      LLM_PROVIDER: ${LLM_PROVIDER:-echo}
+      # ノードの接続に ${AZURE_OPENAI_API_KEY} などと書くための値（DB には秘密を保存しない）
       AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
       AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
       AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-}
       # 埋め込みの学習で、filepath で渡されたパスを読んでよいディレクトリ（下の file-server のマウント先）
       SOURCE_ALLOWED_DIR: ${SOURCE_ALLOWED_DIR:-/mnt/file-server}
-      # 画面（waha-emulator-ui）で組んだワークフローの保存先は、オンプレの DB の waha スキーマ（#644）。
-      # WAHA_STUDIO_DIR は DB に切り替える前の JSON の置き場所で、起動時に DB にない id だけを取り込む
+      # ワークフロー（画面で組むもの）の保存先は、オンプレの DB の waha スキーマだけ（#644・#652）
       WAHA_STUDIO_DATABASE_URL: ${WAHA_STUDIO_DATABASE_URL:-postgresql://secuaigent_onprem:secuaigent_onprem_password@secuaigent-onprem-db:5432/secuaigent_onprem}
       WAHA_STUDIO_DB_SCHEMA: ${WAHA_STUDIO_DB_SCHEMA:-waha}
       # 画面の検索ノードの VDB_PASSWORD に ${SECUAIGENT_ONPREM_DB_PASSWORD} と書くための値（DB 保存では平文を書けない）
       SECUAIGENT_ONPREM_DB_PASSWORD: ${SECUAIGENT_ONPREM_DB_PASSWORD:-secuaigent_onprem_password}
-      WAHA_STUDIO_DIR: ${WAHA_STUDIO_DIR:-/app/data/workflows}
-      # サービス ID ごとの設定（/app/config の例、Bedrock の定義など）。Bedrock の拡張とは別に使う
-      WAHA_WORKFLOWS_FILE: ${WAHA_WORKFLOWS_FILE:-}
       # アダプタがベクトルのテーブルを置くスキーマ（オンプレの DB の vector スキーマ。#645）
       VECTOR_DB_SCHEMA: ${VECTOR_DB_SCHEMA:-vector}
       # bedrock-ext: Bedrock で動かすときだけ使う（手順は README の「Bedrock で動かす」）
@@ -59,11 +55,7 @@ services:
       TZ: Asia/Tokyo
     volumes:
       - stream-output:/app/data/stream-output
-      - waha-workflows:/app/data/workflows
       - ./file-server:/mnt/file-server:ro
-      # ワークフロー定義の例（workflows.example.json など）。WAHA_WORKFLOWS_FILE=/app/config/... で指定する
-      - ../waha-emulator/config:/app/config:ro
-      - ./config:/app/onprem-config:ro  # bedrock-ext
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost', 8080), 3)"]
       interval: 5s
@@ -116,5 +108,4 @@ services:
 volumes:
   server-local-data:
   stream-output:
-  waha-workflows:
   secuaigent-onprem-db-data:

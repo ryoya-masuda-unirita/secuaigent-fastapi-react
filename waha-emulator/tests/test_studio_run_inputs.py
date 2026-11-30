@@ -7,6 +7,7 @@ from waha_emulator.studio.service import (
     StudioRunError,
     parse_run_attachment,
     parse_run_history,
+    parse_run_inputs,
 )
 
 
@@ -83,3 +84,89 @@ def test_parse_run_history_builds_server_local_json() -> None:
 def test_parse_run_history_empty_is_absent(value: object) -> None:
     """省略・空の会話履歴は、送らないこと（server-local も 0 件なら送らない）"""
     assert parse_run_history(value) is None
+
+
+def test_parse_run_inputs_reads_chat_fields() -> None:
+    """チャットの質問・添付・会話履歴を読み、ほかは空にすること"""
+    inputs = parse_run_inputs(
+        {
+            "question": "旅費は？",
+            "attachment": {"data": base64.b64encode(b"x").decode()},
+            "history": [{"role": "USER", "content": "前"}],
+        }
+    )
+
+    assert inputs.question == "旅費は？"
+    assert inputs.attachment is not None
+    assert inputs.history is not None
+    assert inputs.file is None
+    assert inputs.params == {}
+    assert inputs.suffix is None
+
+
+def test_parse_run_inputs_reads_learning_fields() -> None:
+    """学習のファイル・splitLength・filepath を、server-local と同じスロット・パラメータにすること"""
+    inputs = parse_run_inputs(
+        {
+            "file": {
+                "filename": "keihi.md",
+                "contentType": "text/markdown",
+                "data": base64.b64encode("精算".encode()).decode(),
+            },
+            "splitLength": " 500 ",
+            "filepath": "/mnt/file-server",
+        }
+    )
+
+    assert inputs.file is not None
+    assert inputs.file.filename == "keihi.md"
+    assert inputs.file.data == "精算".encode()
+    assert inputs.params == {"splitLength": "500", "filepath": "/mnt/file-server"}
+
+
+def test_parse_run_inputs_reads_sync_fields_and_suffix() -> None:
+    """同期の start・end と、接尾辞を読むこと（空の値は省いたものとして扱う）"""
+    inputs = parse_run_inputs(
+        {"start": "0", "end": "100", "suffix": "hr", "filepath": " "}
+    )
+
+    assert inputs.params == {"start": "0", "end": "100"}
+    assert inputs.suffix == "hr"
+
+
+def test_parse_run_inputs_builds_part_ids_file() -> None:
+    """削除のパート ID を、1 行に 1 つの file スロットにすること（空の要素は落とす）"""
+    inputs = parse_run_inputs({"partIds": ["11", " 12 ", ""]})
+
+    assert inputs.file is not None
+    assert inputs.file.data.decode().splitlines() == ["11", "12"]
+
+
+@pytest.mark.parametrize("value", [None, [], [""]])
+def test_parse_run_inputs_empty_part_ids_are_absent(value: object) -> None:
+    """省略・空のパート ID は、file スロットなしにすること"""
+    assert parse_run_inputs({"partIds": value}).file is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [1],
+        {"question": 1},
+        {"partIds": "11"},
+        {"partIds": [1]},
+        {"partIds": ["x" * 201]},
+        {"start": 0},
+        {"suffix": "x" * 1001},
+        {
+            "file": {"data": base64.b64encode(b"x").decode()},
+            "partIds": ["1"],
+        },
+    ],
+)
+def test_parse_run_inputs_rejects_invalid_body(body: object) -> None:
+    """形の違う本文は、400 にすること"""
+    with pytest.raises(StudioRunError) as error:
+        parse_run_inputs(body)
+
+    assert error.value.status == 400

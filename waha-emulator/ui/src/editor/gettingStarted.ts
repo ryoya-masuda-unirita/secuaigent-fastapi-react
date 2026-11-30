@@ -8,9 +8,13 @@ export const EXECUTION_POLL_MS = 5000;
 /** 試し用の VENDOR（質問をそのまま返す）。名前でも ID でも書ける。 */
 const ECHO_VENDORS = new Set(['echo', '99']);
 
-/** 生成AI ノードが 1 つ以上あり、どれも本物の LLM（Echo 以外）を選んでいるか。 */
+/**
+ * 接続先を選ぶノード（チャットは生成AI、学習・削除・同期は埋め込み）が 1 つ以上あり、
+ * どれも本物の接続先（Echo 以外）を選んでいるか。
+ */
 export function hasRealLlm(nodes: FlowNode[]): boolean {
-  const llms = nodes.filter((node) => node.data.nodeType === 'llm');
+  const target = nodes.some((node) => node.data.nodeType === 'embedding') ? 'embedding' : 'llm';
+  const llms = nodes.filter((node) => node.data.nodeType === target);
   return (
     llms.length > 0 &&
     llms.every((node) => {
@@ -21,7 +25,11 @@ export function hasRealLlm(nodes: FlowNode[]): boolean {
   );
 }
 
-/** 最近の呼び出しに、このワークフローがエディターの定義として呼ばれたものがあるか。 */
+/**
+ * 最近の呼び出しに、このワークフローが動いたもの（失敗の理由がない）があるか。
+ * 末尾 * のサービス ID は、呼ばれたサービス ID が登録と違う（接尾辞が付く）ため、ワークフローの ID で見る。
+ * 受け皿（*）で動いたものは、サービス ID を入れたことにならないため数えない。
+ */
 export function calledFromSecuAiGent(
   executions: Execution[],
   workflowId: string,
@@ -29,8 +37,8 @@ export function calledFromSecuAiGent(
 ): boolean {
   return executions.some(
     (run) =>
-      run.source === 'editor' &&
       run.workflowId === workflowId &&
-      serviceIds.includes(run.serviceId),
+      run.error === null &&
+      (run.source === 'prefix' || (run.source === 'exact' && serviceIds.includes(run.serviceId))),
   );
 }

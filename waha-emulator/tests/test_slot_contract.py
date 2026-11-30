@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from waha_emulator import sessions
+from waha_emulator.servicerun import sessions
 
 WAHA_CLIENT = (
     Path(__file__).resolve().parents[2]

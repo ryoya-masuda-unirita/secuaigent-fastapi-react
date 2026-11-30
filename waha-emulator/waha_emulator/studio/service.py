@@ -9,29 +9,52 @@ import logging
 import os
 import re
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
+from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any
 
-from waha_emulator.sessions import (
+from embedding_adapter.constants import EMBEDDING_VENDOR_MAP
+from embedding_adapter.constants import PropertyIds as EmbeddingPropertyIds
+from generative_ai_adapter.constants import PropertyIds
+from generative_ai_adapter.vendor import VENDOR_MAP
+from retrieval_adapter.constants import VENDOR_NAMES, RetrievalPropertyIds
+
+from waha_emulator.errors import EmulatorError
+from waha_emulator.servicerun.sessions import (
     SLOT_ATTACHMENT,
+    SLOT_FILE,
     SLOT_HISTORY,
     SLOT_QUESTION,
     SlotFile,
 )
-from waha_emulator.studio.db_store import ServiceIdConflictError
-from waha_emulator.studio.engine import FlowWorkflow, RunTrace
-from waha_emulator.studio.flow import FlowDefinition, compile_flow, parse_flow
-from waha_emulator.studio.store import ChangeAction, GraphStore, WorkflowStore
-from waha_emulator.studio.validation import GRAPH_ID_PATTERN, GraphError
-from waha_emulator.workflow_config import WorkflowDefinition
-from waha_emulator.workflows.base import Workflow, WorkflowRequest
-from waha_emulator.workflows.registry import WorkflowRegistry
-from waha_emulator.workflows.resolution import (
-    ModelSummary,
-    WorkflowInfo,
-    summarize_definition,
+from waha_emulator.studio.context import (
+    RuntimeDeps,
+    Workflow,
+    WorkflowError,
+    WorkflowRequest,
 )
+from waha_emulator.studio.db_store import ServiceIdConflictError, WorkflowStore
+from waha_emulator.studio.engine import FlowWorkflow
+from waha_emulator.studio.flow import FlowDefinition, compile_flow, parse_flow
+from waha_emulator.studio.nodes.embedding import OPERATION_LABELS, EmbeddingPlan
+from waha_emulator.studio.nodes.llm import LlmPlan
+from waha_emulator.studio.nodes.retrieval import RetrievalPlan
+from waha_emulator.studio.service_ids import (
+    CATCH_ALL,
+    KIND_LABELS,
+    UNREGISTERED_MESSAGE,
+    Match,
+    MatchSource,
+    ModelSummary,
+    Resolution,
+    WorkflowInfo,
+    WorkflowKind,
+    check_suffix,
+    match_service_id,
+    wildcard_prefix,
+)
+from waha_emulator.studio.validation import GRAPH_ID_PATTERN, GraphError
 
 logger = logging.getLogger(__name__)
 
@@ -62,11 +85,20 @@ ENV_REFERENCE_ONLY = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 ECHO_VENDOR = "echo"
 ECHO_DUMMY_SECRET_NAME = "API_KEY"
 
-# アダプターを動かす定義。生成AI・検索ノードの ID → 定義
-Plan = Mapping[str, WorkflowDefinition]
-WorkflowFactory = Callable[[FlowDefinition, Plan], Workflow]
 # 管理用 API・画面に出す、エディターの保存先の名前（保存先が分からないとき）
 EDITOR_ORIGIN = "エディター"
+# 末尾 * のサービス ID で作ったワークフローを覚えておく数の上限。接尾辞を変えながら
+# 呼ばれても、作ったワークフローが増え続けないようにする（超えたら古いものから捨てる）
+MAX_SUFFIX_WORKFLOWS = 256
+ROLE_GENERATIVE_AI = "生成AI"
+ROLE_RETRIEVAL = "検索（質問の埋め込み）"
+ROLE_EMBEDDING = "埋め込み"
+RUN_PARAMS = ("splitLength", "filepath", "start", "end")
+RUN_PARAM_MAX_LENGTH = 1000
+RUN_PART_IDS_MAX_COUNT = 1000
+RUN_PART_ID_MAX_LENGTH = 200
+PART_IDS_FILENAME = "partIds.txt"
+PART_IDS_LINE_SEPARATOR = "\r\n"
 
 
 class StudioNotFoundError(LookupError):
@@ -396,58 +428,244 @@ def restore_masked_values(data: Any, stored: Mapping[str, Any]) -> Any:
     return restored
 
 
-async def _run_with_trace(workflow: Workflow, request: WorkflowRequest) -> RunTrace:
-    """ワークフローを動かし、ノードごとの記録を返す。
+@dataclass(frozen=True)
+class RunInputs:
+    """試し実行の入力（server-local から呼ばれたときと同じスロット・パラメータにする）。
+
+    Attributes
+    ----------
+    question : str
+        質問（チャット）。それ以外は空。
+    attachment : SlotFile | None
+        添付ファイル（チャット）。
+    history : SlotFile | None
+        会話履歴（チャット）。
+    file : SlotFile | None
+        学習するファイル（学習）、またはパート ID を 1 行ずつ書いたファイル（削除）。
+    params : Mapping[str, str]
+        execute のパラメータ（学習の `splitLength`・`filepath`、同期の `start`・`end`）。
+    suffix : str | None
+        末尾 `*` のサービス ID で呼ぶときの接尾辞。
+    """
+
+    question: str = ""
+    attachment: SlotFile | None = None
+    history: SlotFile | None = None
+    file: SlotFile | None = None
+    params: Mapping[str, str] | None = None
+    suffix: str | None = None
+
+
+def _run_text(body: Mapping[str, Any], key: str, max_length: int) -> str | None:
+    """試し実行の本文から、省略できる文字列を取り出す。
 
     Parameters
     ----------
-    workflow : Workflow
-        動かすワークフロー（保存したワークフローの登録。FlowWorkflow のはず）。
-    request : WorkflowRequest
-        入力。
+    body : Mapping[str, Any]
+        本文。
+    key : str
+        項目名。
+    max_length : int
+        長さの上限。
 
     Returns
     -------
-    RunTrace
-        出力（失敗したら理由）と記録。
+    str | None
+        前後の空白を除いた値。省略・空は None。
 
     Raises
     ------
-    TypeError
-        登録が FlowWorkflow でないとき（保存したワークフローの登録が食い違っている）。
+    StudioRunError
+        文字列でない・長すぎるとき（400）。
     """
-    if not isinstance(workflow, FlowWorkflow):
-        raise TypeError(
-            f"保存したワークフローの登録が FlowWorkflow ではありません: {workflow!r}"
+    value = body.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str) or len(value) > max_length:
+        raise _bad_run_input(f"{key} は {max_length} 文字までの文字列にしてください")
+    return value.strip() or None
+
+
+def _part_ids_file(value: Any) -> SlotFile | None:
+    """試し実行の本文の `partIds` を、削除の file スロット（1 行に 1 つ）にする。
+
+    Parameters
+    ----------
+    value : Any
+        パート ID の配列。省略は None。
+
+    Returns
+    -------
+    SlotFile | None
+        file スロット。省略・空なら None。
+
+    Raises
+    ------
+    StudioRunError
+        配列でない・件数が多い・要素が文字列でないとき（400）。
+    """
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) > RUN_PART_IDS_MAX_COUNT:
+        raise _bad_run_input(
+            f"partIds は {RUN_PART_IDS_MAX_COUNT} 件までの文字列の配列にしてください"
         )
-    return await workflow.run_traced(request)
+    ids: list[str] = []
+    for part_id in value:
+        if not isinstance(part_id, str) or len(part_id) > RUN_PART_ID_MAX_LENGTH:
+            raise _bad_run_input(
+                f"partIds の要素は {RUN_PART_ID_MAX_LENGTH} 文字までの文字列にしてください"
+            )
+        if part_id.strip():
+            ids.append(part_id.strip())
+    if not ids:
+        return None
+    text = "".join(f"{part_id}{PART_IDS_LINE_SEPARATOR}" for part_id in ids)
+    return SlotFile(PART_IDS_FILENAME, "text/plain", text.encode("utf-8"))
+
+
+def parse_run_inputs(body: Any) -> RunInputs:
+    """試し実行の本文を、入力にする。
+
+    Parameters
+    ----------
+    body : Any
+        `{"question", "attachment", "history", "file", "splitLength", "filepath",
+        "start", "end", "partIds", "suffix"}`。どれも省略できる（ワークフローの種類ごとに
+        要るものは、実行の前に確かめる）。
+
+    Returns
+    -------
+    RunInputs
+        入力。
+
+    Raises
+    ------
+    StudioRunError
+        本文がオブジェクトでない・値の形が違うとき（400）。
+    """
+    if not isinstance(body, dict):
+        raise _bad_run_input("本文はオブジェクトにしてください")
+    question = body.get("question", "")
+    if not isinstance(question, str):
+        raise _bad_run_input("question は文字列にしてください")
+    params = {
+        key: value
+        for key in RUN_PARAMS
+        if (value := _run_text(body, key, RUN_PARAM_MAX_LENGTH)) is not None
+    }
+    file = parse_run_attachment(body.get("file"))
+    part_ids = _part_ids_file(body.get("partIds"))
+    if file is not None and part_ids is not None:
+        raise _bad_run_input("file と partIds は同時に書けません")
+    return RunInputs(
+        question=question,
+        attachment=parse_run_attachment(body.get("attachment")),
+        history=parse_run_history(body.get("history")),
+        file=file or part_ids,
+        params=params,
+        suffix=_run_text(body, "suffix", RUN_PARAM_MAX_LENGTH),
+    )
+
+
+class FailingWorkflow:
+    """いつも失敗するワークフロー（登録のないサービス ID・種類の違う呼び出し）。
+
+    `/result` に理由を出すため、execute は受け付けてジョブを失敗にする。
+    """
+
+    def __init__(self, message: str) -> None:
+        """失敗の理由を受け取る。
+
+        Parameters
+        ----------
+        message : str
+            `/result` に出す理由。
+        """
+        self.message = message
+
+    async def run(self, request: WorkflowRequest) -> str:
+        """いつも失敗する。
+
+        Parameters
+        ----------
+        request : WorkflowRequest
+            入力（使わない）。
+
+        Returns
+        -------
+        str
+            返らない（常に例外を送出する）。
+
+        Raises
+        ------
+        WorkflowError
+            常に送出する。
+        """
+        raise WorkflowError(self.message)
+
+
+def _summarize(node_name: str, plan: Any) -> ModelSummary | None:
+    """ノードのアダプタを動かす定義から、使うモデルを取り出す（秘密は取り出さない）。
+
+    Parameters
+    ----------
+    node_name : str
+        ノードの名前。
+    plan : Any
+        アダプタを動かす定義。
+
+    Returns
+    -------
+    ModelSummary | None
+        モデル。アダプタを動かさないノードは None。
+    """
+    names: Mapping[str, str]
+    if isinstance(plan, LlmPlan):
+        names, role = VENDOR_MAP, ROLE_GENERATIVE_AI
+        vendor_id, model_id = PropertyIds.VENDOR, PropertyIds.MODEL_NAME
+    elif isinstance(plan, RetrievalPlan):
+        names, role = VENDOR_NAMES, ROLE_RETRIEVAL
+        vendor_id = RetrievalPropertyIds.VENDOR
+        model_id = RetrievalPropertyIds.MODEL_NAME
+    elif isinstance(plan, EmbeddingPlan):
+        names = EMBEDDING_VENDOR_MAP
+        role = f"{ROLE_EMBEDDING}（{OPERATION_LABELS[plan.operation]}）"
+        vendor_id = EmbeddingPropertyIds.VENDOR
+        model_id = EmbeddingPropertyIds.MODEL_NAME
+    else:
+        return None
+    vendor = plan.properties.get(vendor_id, "")
+    return ModelSummary(
+        node_name, role, names.get(vendor, vendor), plan.properties.get(model_id, "")
+    )
 
 
 class StudioService:
-    """保存したワークフローを管理し、サービス ID で呼べるようにする。
+    """保存したワークフローを管理し、サービス ID からワークフローを選ぶ。
 
-    更新系は 1 つのロックで直列にする（サービス ID の重複確認がすり抜けないように）。
+    ロックは 2 つ。更新系（作成・更新・削除・読み込み）は `_lock` で直列にする（サービス ID の
+    重複確認がすり抜けないように。DB の読み書きの間も持つ）。メモリ上の対応表は `_maps_lock` で
+    守り、短い間だけ持つ。servicerun の execute（イベントループの上で動く）が使う `resolve` は
+    `_maps_lock` だけを取るため、画面の保存で DB が遅くても、チャットの呼び出しを止めない。
     """
 
     def __init__(
         self,
         store: WorkflowStore,
-        registry: WorkflowRegistry,
-        workflow_factory: WorkflowFactory,
+        deps: RuntimeDeps | None = None,
         environ: Mapping[str, str] | None = None,
         *,
         origin: str = EDITOR_ORIGIN,
     ) -> None:
-        """保存場所・レジストリ・ワークフローを作る関数を受け取る。
+        """保存場所と、アダプタを動かすときの部品を受け取る。
 
         Parameters
         ----------
         store : WorkflowStore
-            保存場所（ファイルか DB）。
-        registry : WorkflowRegistry
-            サービス ID → ワークフローの対応。
-        workflow_factory : WorkflowFactory
-            定義からワークフローを作る関数。
+            保存場所（DB。テストではメモリ上の偽物）。
+        deps : RuntimeDeps | None
+            アダプタを動かすときの部品（テストでプロバイダ・DB を差し替える）。
         environ : Mapping[str, str] | None
             環境変数（`${名前}` の展開に使う）。None なら os.environ。
         origin : str
@@ -455,32 +673,42 @@ class StudioService:
         """
         self._store = store
         self._origin = origin
-        self._registry = registry
-        self._factory = workflow_factory
+        self._deps = deps or RuntimeDeps()
         self._environ = os.environ if environ is None else environ
         self._lock = threading.Lock()
+        self._maps_lock = threading.Lock()
         self._raw: dict[str, dict[str, Any]] = {}
         self._graphs: dict[str, FlowDefinition] = {}
+        self._workflows: dict[str, FlowWorkflow] = {}
+        self._infos: dict[str, WorkflowInfo] = {}
+        # 書いたサービス ID（完全一致・末尾 *・受け皿）→ ワークフローの ID
+        self._service_ids: dict[str, str] = {}
+        # 末尾 * で呼ばれたときの、（ワークフローの ID、接尾辞）→ ワークフロー
+        self._suffix_workflows: dict[tuple[str, str], FlowWorkflow] = {}
 
     def load(self) -> None:
-        """保存されたワークフローを読み、登録する。
+        """保存されたワークフローを読み、サービス ID で呼べるようにする。
 
         不正なもの・サービス ID が他と重なるものは、警告ログを出して読み飛ばす。
         """
         with self._lock:
             for graph_id, data in self._store.load_all():
                 try:
-                    graph, definition = self._build(data)
+                    graph, plans = self._build(data)
                     if graph.id != graph_id:
                         raise GraphError(
-                            f"id（{graph.id}）がファイル名（{graph_id}）と違います"
+                            f"id（{graph.id}）が保存先の id（{graph_id}）と違います"
                         )
                     self._check_service_ids(graph)
-                    workflow = self._factory(graph, definition)
                 except (GraphError, StudioConflictError) as e:
                     logger.warning("Workflow skipped: id=%s, error=%s", graph_id, e)
                     continue
-                self._activate(graph, workflow, data, definition)
+                self._activate(graph, data, plans)
+            logger.info(
+                "Workflows loaded: count=%d, serviceIds=%s",
+                len(self._graphs),
+                sorted(self._service_ids),
+            )
 
     def list_workflows(self) -> list[dict[str, Any]]:
         """ワークフローの一覧を返す。
@@ -488,11 +716,16 @@ class StudioService:
         Returns
         -------
         list[dict[str, Any]]
-            ID・名前・サービス ID（ID の順）。
+            ID・名前・サービス ID・種類（ID の順）。
         """
-        with self._lock:
+        with self._maps_lock:
             items: list[dict[str, Any]] = [
-                {"id": g.id, "name": g.name, "serviceIds": list(g.service_ids)}
+                {
+                    "id": g.id,
+                    "name": g.name,
+                    "serviceIds": list(g.service_ids),
+                    "kind": g.kind.value,
+                }
                 for g in self._graphs.values()
             ]
             return sorted(items, key=lambda item: str(item["id"]))
@@ -515,20 +748,186 @@ class StudioService:
         StudioNotFoundError
             ワークフローがないとき。
         """
-        with self._lock:
+        with self._maps_lock:
             raw = self._raw.get(graph_id)
             if raw is None:
                 raise StudioNotFoundError(graph_id)
             return mask_secrets(raw)
 
-    async def run(
-        self,
-        graph_id: str,
-        question: str,
-        attachment: SlotFile | None = None,
-        history: SlotFile | None = None,
-    ) -> dict[str, Any]:
-        """保存したワークフローを、質問 1 つで 1 回動かす（画面の試し実行）。
+    # ---- サービス ID → ワークフロー ----
+
+    def resolve(
+        self, service_id: str, kind: WorkflowKind
+    ) -> tuple[Workflow, Resolution]:
+        """execute のサービス ID と呼び出しの種類から、動かすワークフローを選ぶ。
+
+        Parameters
+        ----------
+        service_id : str
+            execute のサービス ID。
+        kind : WorkflowKind
+            呼び出しの種類。
+
+        Returns
+        -------
+        tuple[Workflow, Resolution]
+            ワークフローと、どの登録から選んだか。登録がない・種類が違うときは、
+            いつも失敗するワークフロー。
+
+        Raises
+        ------
+        EmulatorError
+            末尾 `*` に当たり、`{name}` を使うワークフローなのに、接尾辞が不正なとき（400。
+            接尾辞は保存先のテーブル名などに入るため）。保存先は作らない。
+        """
+        with self._maps_lock:
+            found = match_service_id(service_id, self._service_ids, kind)
+            if found is None:
+                message = UNREGISTERED_MESSAGE.format(service_id=service_id)
+                return FailingWorkflow(message), Resolution(
+                    service_id, MatchSource.UNREGISTERED, error=message
+                )
+            resolution = self._resolution(service_id, found)
+            graph = self._graphs[found.workflow_id]
+            if graph.kind != kind:
+                message = (
+                    f"サービス ID「{service_id}」は{KIND_LABELS[graph.kind]}の"
+                    f"ワークフロー「{graph.id}」ですが、{KIND_LABELS[kind]}として"
+                    "呼ばれました。SecuAiGent 側のサービス ID の入れ場所を確かめてください"
+                )
+                return FailingWorkflow(message), Resolution(
+                    service_id, found.source, resolution.info, found.pattern, message
+                )
+            if found.suffix is None or not graph.uses_placeholder():
+                return self._workflows[graph.id], resolution
+            try:
+                check_suffix(found.suffix)
+            except GraphError as e:
+                raise EmulatorError(HTTPStatus.BAD_REQUEST, str(e)) from e
+            return self._suffix_workflow(graph, found.suffix), resolution
+
+    def explain(self, service_id: str) -> Resolution:
+        """サービス ID が呼ばれたら、どのワークフローで動くかを返す（ワークフローは作らない）。
+
+        受け皿（`*`）はチャットのときだけ使うため、チャットとして当てる。
+
+        Parameters
+        ----------
+        service_id : str
+            サービス ID。
+
+        Returns
+        -------
+        Resolution
+            どのワークフローで動くか。接尾辞が不正なら `error` に理由を入れる。
+        """
+        with self._maps_lock:
+            found = match_service_id(service_id, self._service_ids, WorkflowKind.CHAT)
+            if found is None:
+                return Resolution(
+                    service_id,
+                    MatchSource.UNREGISTERED,
+                    error=UNREGISTERED_MESSAGE.format(service_id=service_id),
+                )
+            resolution = self._resolution(service_id, found)
+            uses_name = self._graphs[found.workflow_id].uses_placeholder()
+            if found.suffix is not None and uses_name:
+                try:
+                    check_suffix(found.suffix)
+                except GraphError as e:
+                    return Resolution(
+                        service_id, found.source, resolution.info, found.pattern, str(e)
+                    )
+            return resolution
+
+    def service_id_entries(self) -> dict[str, list[dict[str, Any]]]:
+        """登録のあるサービス ID を、書き方ごとに返す（画面の「サービス ID を調べる」）。
+
+        Returns
+        -------
+        dict[str, list[dict[str, Any]]]
+            `services`（完全一致）・`templates`（末尾 `*`）・`catchAll`（受け皿。0 か 1 件）。
+            どれもサービス ID の順。
+        """
+        with self._maps_lock:
+            entries: dict[str, list[dict[str, Any]]] = {
+                "services": [],
+                "templates": [],
+                "catchAll": [],
+            }
+            for pattern in sorted(self._service_ids):
+                info = self._infos[self._service_ids[pattern]]
+                prefix = wildcard_prefix(pattern)
+                if prefix is None:
+                    source, group = MatchSource.EXACT, "services"
+                elif prefix:
+                    source, group = MatchSource.PREFIX, "templates"
+                else:
+                    source, group = MatchSource.CATCH_ALL, "catchAll"
+                entries[group].append(
+                    Resolution(pattern, source, info, pattern).to_json()
+                )
+            return entries
+
+    def _resolution(self, service_id: str, found: Match) -> Resolution:
+        """当たった登録の説明を作る。
+
+        Parameters
+        ----------
+        service_id : str
+            サービス ID。
+        found : Match
+            当たった登録。
+
+        Returns
+        -------
+        Resolution
+            説明。
+        """
+        return Resolution(
+            service_id, found.source, self._infos[found.workflow_id], found.pattern
+        )
+
+    def _suffix_workflow(self, graph: FlowDefinition, suffix: str) -> FlowWorkflow:
+        """接尾辞を `{name}` に入れたワークフローを作る（作ったものは覚えて使い回す）。
+
+        Parameters
+        ----------
+        graph : FlowDefinition
+            ワークフローの定義。
+        suffix : str
+            接尾辞（検証済み）。
+
+        Returns
+        -------
+        FlowWorkflow
+            ワークフロー。
+
+        Raises
+        ------
+        EmulatorError
+            接尾辞を入れた定義が不正なとき（400）。
+        """
+        if not graph.uses_placeholder():
+            return self._workflows[graph.id]
+        key = (graph.id, suffix)
+        cached = self._suffix_workflows.get(key)
+        if cached is not None:
+            return cached
+        try:
+            plans = compile_flow(graph, self._environ, suffix)
+        except GraphError as e:
+            raise EmulatorError(HTTPStatus.BAD_REQUEST, str(e)) from e
+        workflow = FlowWorkflow(graph, plans, self._deps)
+        if len(self._suffix_workflows) >= MAX_SUFFIX_WORKFLOWS:
+            self._suffix_workflows.pop(next(iter(self._suffix_workflows)))
+        self._suffix_workflows[key] = workflow
+        return workflow
+
+    # ---- 試し実行 ----
+
+    async def run(self, graph_id: str, inputs: RunInputs) -> dict[str, Any]:
+        """保存したワークフローを 1 回動かす（画面の試し実行）。
 
         server-local を通さず、サービス ID で呼ばれたときと同じワークフローを動かす。
         未保存の編集内容は動かさない（保存済みのものだけ）。ノードごとの
@@ -539,52 +938,36 @@ class StudioService:
         ----------
         graph_id : str
             ワークフローの ID。
-        question : str
-            質問。
-        attachment : SlotFile | None
-            添付ファイル（server-local の `attachmentfile` と同じく渡す）。
-        history : SlotFile | None
-            会話履歴（server-local の `histories.json` と同じ形）。
+        inputs : RunInputs
+            入力（ワークフローの種類に合うものを使う）。
 
         Returns
         -------
         dict[str, Any]
             `output`（outputfile の中身。失敗は None）・`error`（失敗の理由）・
-            `steps`（ノードごとの記録）。
+            `steps`（ノードごとの記録）・`serviceId`（呼んだことにしたサービス ID）。
 
         Raises
         ------
         StudioNotFoundError
             ワークフローがないとき。
         StudioRunError
-            質問が空・長すぎるとき、時間切れのとき。
+            入力が足りない・不正なとき、時間切れのとき。
         """
-        text = question.strip()
-        if not text:
-            raise StudioRunError(HTTPStatus.BAD_REQUEST, "質問を入力してください")
-        if len(text) > RUN_QUESTION_MAX_LENGTH:
-            raise StudioRunError(
-                HTTPStatus.BAD_REQUEST,
-                f"質問は {RUN_QUESTION_MAX_LENGTH} 文字までです",
-            )
-        with self._lock:
+        with self._maps_lock:
             graph = self._graphs.get(graph_id)
-        if graph is None:
-            raise StudioNotFoundError(graph_id)
-        workflow = self._registry.resolve(graph.service_ids[0], {})
-        inputs = {
-            SLOT_QUESTION: SlotFile("question.txt", "text/plain", text.encode("utf-8"))
-        }
-        if attachment is not None:
-            inputs[SLOT_ATTACHMENT] = attachment
-        if history is not None:
-            inputs[SLOT_HISTORY] = history
+            if graph is None:
+                raise StudioNotFoundError(graph_id)
+            service_id, workflow = self._run_target(graph, inputs.suffix)
         request = WorkflowRequest(
-            service_id=graph.service_ids[0], params={}, inputs=inputs, stream=None
+            service_id=service_id,
+            params=dict(inputs.params or {}),
+            inputs=self._run_slots(graph.kind, inputs),
+            stream=None,
         )
         try:
             async with asyncio.timeout(RUN_TIMEOUT_SECONDS):
-                trace = await _run_with_trace(workflow, request)
+                trace = await workflow.run_traced(request)
         except TimeoutError as e:
             raise StudioRunError(
                 HTTPStatus.GATEWAY_TIMEOUT,
@@ -594,7 +977,107 @@ class StudioService:
             "output": trace.output,
             "error": trace.error,
             "steps": [step.to_json() for step in trace.steps],
+            "serviceId": service_id,
         }
+
+    def _run_target(
+        self, graph: FlowDefinition, suffix: str | None
+    ) -> tuple[str, FlowWorkflow]:
+        """試し実行で呼んだことにするサービス ID と、動かすワークフローを決める。
+
+        Parameters
+        ----------
+        graph : FlowDefinition
+            ワークフローの定義。
+        suffix : str | None
+            接尾辞（完全一致・受け皿のサービス ID がないとき必須）。
+
+        Returns
+        -------
+        tuple[str, FlowWorkflow]
+            サービス ID と、ワークフロー。
+
+        Raises
+        ------
+        StudioRunError
+            接尾辞が要るのにない・不正なとき（400）。
+        """
+        exact = [s for s in graph.service_ids if wildcard_prefix(s) is None]
+        if exact and suffix is None:
+            return exact[0], self._workflows[graph.id]
+        prefixes = [p for s in graph.service_ids if (p := wildcard_prefix(s))]
+        if not prefixes:
+            # 受け皿（*）だけのワークフローは、接尾辞なしで動かす
+            return graph.service_ids[0], self._workflows[graph.id]
+        if suffix is None and CATCH_ALL in graph.service_ids:
+            # 受け皿も持つワークフローは、接尾辞がなければ受け皿として動かす
+            return CATCH_ALL, self._workflows[graph.id]
+        if suffix is None:
+            raise _bad_run_input(
+                "サービス ID が末尾 * のワークフローは、接尾辞（suffix）を入れて"
+                "試してください（例: hr）"
+            )
+        try:
+            if graph.uses_placeholder():
+                check_suffix(suffix)
+            workflow = self._suffix_workflow(graph, suffix)
+        except GraphError as e:
+            raise _bad_run_input(str(e)) from e
+        except EmulatorError as e:
+            raise _bad_run_input(e.message) from e
+        return prefixes[0] + suffix, workflow
+
+    @staticmethod
+    def _run_slots(kind: WorkflowKind, inputs: RunInputs) -> dict[str, SlotFile]:
+        """試し実行の入力を、server-local から呼ばれたときと同じスロットにする。
+
+        Parameters
+        ----------
+        kind : WorkflowKind
+            ワークフローの種類。
+        inputs : RunInputs
+            入力。
+
+        Returns
+        -------
+        dict[str, SlotFile]
+            入力スロット。
+
+        Raises
+        ------
+        StudioRunError
+            ワークフローの種類に要る入力がないとき（400）。
+        """
+        params = inputs.params or {}
+        if kind == WorkflowKind.CHAT:
+            text = inputs.question.strip()
+            if not text:
+                raise _bad_run_input("質問を入力してください")
+            if len(text) > RUN_QUESTION_MAX_LENGTH:
+                raise _bad_run_input(f"質問は {RUN_QUESTION_MAX_LENGTH} 文字までです")
+            slots = {
+                SLOT_QUESTION: SlotFile(
+                    "question.txt", "text/plain", text.encode("utf-8")
+                )
+            }
+            if inputs.attachment is not None:
+                slots[SLOT_ATTACHMENT] = inputs.attachment
+            if inputs.history is not None:
+                slots[SLOT_HISTORY] = inputs.history
+            return slots
+        if (
+            kind == WorkflowKind.LEARN
+            and inputs.file is None
+            and not params.get("filepath")
+        ):
+            raise _bad_run_input("学習するファイル（file）か filepath を入れてください")
+        if kind == WorkflowKind.DELETE and inputs.file is None:
+            raise _bad_run_input("削除するパート ID（partIds）を入れてください")
+        if kind == WorkflowKind.SYNC and not (params.keys() & {"start", "end"}):
+            raise _bad_run_input("同期の start・end を入れてください")
+        return {SLOT_FILE: inputs.file} if inputs.file is not None else {}
+
+    # ---- 作成・更新・削除 ----
 
     def validate(self, data: Any) -> None:
         """保存せずに、定義が正しいかを確かめる。
@@ -641,14 +1124,12 @@ class StudioService:
             # 作成では引き継ぐ保存済みの値がないため、伏せた値のままの定義は弾く
             checked = restore_masked_values(data, {})
             self._check_plaintext_secrets(checked)
-            graph, definition = self._build(checked)
+            graph, plans = self._build(checked)
             if graph.id in self._graphs or self._store.exists(graph.id):
                 raise StudioConflictError(f"id「{graph.id}」は、すでにあります")
             self._check_service_ids(graph)
-            # 失敗しうる処理（ワークフローの組み立て・保存）を、登録を変える前に済ませる
-            workflow = self._factory(graph, definition)
             self._write(graph.id, checked)
-            self._activate(graph, workflow, checked, definition)
+            self._activate(graph, checked, plans)
             return mask_secrets(checked)
 
     def update(self, graph_id: str, data: Any) -> dict[str, Any]:
@@ -680,16 +1161,15 @@ class StudioService:
                 raise StudioNotFoundError(graph_id)
             restored = restore_masked_values(data, self._raw[graph_id])
             self._check_plaintext_secrets(restored)
-            graph, definition = self._build(restored)
+            graph, plans = self._build(restored)
             if graph.id != graph_id:
                 raise GraphError("本文の id が、パスの id と違います")
             self._check_service_ids(graph)
-            # 失敗しうる処理（ワークフローの組み立て・保存）を、登録を変える前に済ませる。
+            # 失敗しうる処理（組み立て・保存）を、登録を変える前に済ませる。
             # 途中で失敗しても、元の保存と登録が残る
-            workflow = self._factory(graph, definition)
             self._write(graph_id, restored)
             self._deactivate(graph_id)
-            self._activate(graph, workflow, restored, definition)
+            self._activate(graph, restored, plans)
             return mask_secrets(restored)
 
     def delete(self, graph_id: str) -> None:
@@ -718,57 +1198,8 @@ class StudioService:
                 raise StudioNotFoundError(graph_id)
             self._store.delete(graph_id)
 
-    def import_files(self, source: GraphStore) -> int:
-        """JSON ファイルのワークフローのうち、保存場所にまだない ID のものを取り込む。
-
-        DB に切り替える前に保存したファイルを移すために使う（何度呼んでも重複しない）。
-        一度でも保存したことがある ID（エディターで消したものを含む）は取り込まない。
-        不正な定義・平文の秘密を含む定義・サービス ID が重なる定義は、警告ログを出して
-        読み飛ばす（元のファイルは消さないので、直してから再起動すれば取り込める）。
-        `load()` の前に呼ぶ。
-
-        Parameters
-        ----------
-        source : GraphStore
-            取り込み元のディレクトリ。
-
-        Returns
-        -------
-        int
-            取り込んだ数。
-        """
-        imported = 0
-        with self._lock:
-            for graph_id, data in source.load_all():
-                # 消したワークフローを、残ったファイルから取り込み直さない
-                if self._store.known(graph_id):
-                    logger.info(
-                        "Workflow import skipped (already saved or deleted): id=%s",
-                        graph_id,
-                    )
-                    continue
-                try:
-                    self._check_plaintext_secrets(data)
-                    graph, definition = self._build(data)
-                    if graph.id != graph_id:
-                        raise GraphError(
-                            f"id（{graph.id}）がファイル名（{graph_id}）と違います"
-                        )
-                    self._factory(graph, definition)
-                    self._write(graph_id, data, action=ChangeAction.IMPORT)
-                except ValueError as e:
-                    # 定義の不正（GraphError）・重なり（StudioConflictError）・DB に入らない値
-                    # （StoreDataError）。1 つのファイルのせいで起動できなくならないよう読み飛ばす
-                    logger.warning(
-                        "Workflow import skipped: id=%s, error=%s", graph_id, e
-                    )
-                    continue
-                imported += 1
-        logger.info("Workflow files imported: count=%d", imported)
-        return imported
-
     def _check_plaintext_secrets(self, data: Any) -> None:
-        """保存場所が平文の秘密を拒むとき、定義に平文の秘密がないことを確かめる。
+        """定義に平文の秘密がないことを確かめる（DB に秘密を入れないため）。
 
         Parameters
         ----------
@@ -780,8 +1211,6 @@ class StudioService:
         GraphError
             平文の秘密があるとき（ノードとプロパティの名前を示す。値は示さない）。
         """
-        if not self._store.rejects_plaintext_secrets:
-            return
         found = find_plaintext_secrets(data)
         if found:
             where = "、".join(
@@ -792,9 +1221,7 @@ class StudioService:
                 "${環境変数} の参照で書いてください"
             )
 
-    def _write(
-        self, graph_id: str, data: dict[str, Any], *, action: ChangeAction | None = None
-    ) -> None:
+    def _write(self, graph_id: str, data: dict[str, Any]) -> None:
         """保存場所に書く。DB の一意制約によるサービス ID の重なりは 409 にする。
 
         Parameters
@@ -803,8 +1230,6 @@ class StudioService:
             ワークフローの ID。
         data : dict[str, Any]
             定義。
-        action : ChangeAction | None
-            変更履歴に残す操作。None なら保存場所が決める。
 
         Raises
         ------
@@ -812,7 +1237,7 @@ class StudioService:
             サービス ID が、別のワークフローと重なるとき。
         """
         try:
-            self._store.write(graph_id, data, action=action)
+            self._store.write(graph_id, data)
         except ServiceIdConflictError as e:
             raise StudioConflictError(str(e)) from e
 
@@ -833,8 +1258,8 @@ class StudioService:
         stored = self._raw.get(graph_id, {}) if isinstance(graph_id, str) else {}
         return restore_masked_values(data, stored)
 
-    def _build(self, data: Any) -> tuple[FlowDefinition, Plan]:
-        """定義を検証し、アダプターを動かす定義にする。
+    def _build(self, data: Any) -> tuple[FlowDefinition, dict[str, Any]]:
+        """定義を検証し、アダプタを動かす定義にする。
 
         Parameters
         ----------
@@ -843,8 +1268,9 @@ class StudioService:
 
         Returns
         -------
-        tuple[FlowDefinition, Plan]
-            ワークフローの定義と、アダプターを動かす定義。
+        tuple[FlowDefinition, dict[str, Any]]
+            ワークフローの定義と、ノードごとのアダプタを動かす定義（`{name}` を使う
+            ワークフローは、検証用の接尾辞で作ったもの）。
 
         Raises
         ------
@@ -876,60 +1302,55 @@ class StudioService:
                     f"サービス ID {sorted(duplicated)} は、ワークフロー「{other.id}」が使っています"
                 )
 
-    def _workflow_info(self, graph: FlowDefinition, plan: Plan) -> WorkflowInfo:
+    def _workflow_info(
+        self, graph: FlowDefinition, plans: Mapping[str, Any]
+    ) -> WorkflowInfo:
         """サービス ID の解決結果に出す、ワークフローの説明を作る。
 
         Parameters
         ----------
         graph : FlowDefinition
             ワークフローの定義。
-        plan : Plan
-            アダプターを動かす定義（生成AI・検索ノードごと）。
+        plans : Mapping[str, Any]
+            ノードごとのアダプタを動かす定義。
 
         Returns
         -------
         WorkflowInfo
-            保存先・ワークフローの ID と名前・ノードごとのモデル。
+            保存先・ワークフローの ID と名前・種類・ノードごとのモデル。
         """
-        models: list[ModelSummary] = []
-        # ノードの並び（画面で置いた順）で出す
-        for node in graph.nodes:
-            node_plan = plan.get(node.id)
-            if node_plan is not None:
-                models.extend(summarize_definition(node_plan, node.name))
-        return WorkflowInfo(self._origin, tuple(models), graph.id, graph.name)
+        models = [
+            summary
+            for node in graph.nodes
+            if (summary := _summarize(node.name, plans.get(node.id))) is not None
+        ]
+        return WorkflowInfo(
+            self._origin, graph.id, graph.name, graph.kind, tuple(models)
+        )
 
     def _activate(
-        self,
-        graph: FlowDefinition,
-        workflow: Workflow,
-        data: dict[str, Any],
-        plan: Plan,
+        self, graph: FlowDefinition, data: dict[str, Any], plans: Mapping[str, Any]
     ) -> None:
-        """ワークフローを覚え、サービス ID に登録する（失敗しない処理だけ）。
+        """ワークフローを覚え、サービス ID で呼べるようにする（失敗しない処理だけ）。
 
         Parameters
         ----------
         graph : FlowDefinition
             ワークフローの定義。
-        workflow : Workflow
-            組み立て済みのワークフロー。
         data : dict[str, Any]
             保存した定義（JSON の値）。
-        plan : Plan
-            アダプターを動かす定義（モデルの説明に使う）。
+        plans : Mapping[str, Any]
+            ノードごとのアダプタを動かす定義。
         """
-        info = self._workflow_info(graph, plan)
-        for service_id in graph.service_ids:
-            if self._registry.has_registered(service_id):
-                logger.warning(
-                    "Saved workflow shadows a configured service: id=%s, serviceId=%s",
-                    graph.id,
-                    service_id,
-                )
-            self._registry.set_dynamic(service_id, workflow, info)
-        self._graphs[graph.id] = graph
-        self._raw[graph.id] = data
+        workflow = FlowWorkflow(graph, plans, self._deps)
+        info = self._workflow_info(graph, plans)
+        with self._maps_lock:
+            self._graphs[graph.id] = graph
+            self._raw[graph.id] = data
+            self._workflows[graph.id] = workflow
+            self._infos[graph.id] = info
+            for service_id in graph.service_ids:
+                self._service_ids[service_id] = graph.id
 
     def _deactivate(self, graph_id: str) -> None:
         """ワークフローのサービス ID の登録を外し、覚えているものを消す。
@@ -939,7 +1360,12 @@ class StudioService:
         graph_id : str
             ワークフローの ID。
         """
-        graph = self._graphs.pop(graph_id)
-        self._raw.pop(graph_id, None)
-        for service_id in graph.service_ids:
-            self._registry.remove_dynamic(service_id)
+        with self._maps_lock:
+            graph = self._graphs.pop(graph_id)
+            self._raw.pop(graph_id, None)
+            self._workflows.pop(graph_id, None)
+            self._infos.pop(graph_id, None)
+            for service_id in graph.service_ids:
+                self._service_ids.pop(service_id, None)
+            for key in [k for k in self._suffix_workflows if k[0] == graph_id]:
+                del self._suffix_workflows[key]

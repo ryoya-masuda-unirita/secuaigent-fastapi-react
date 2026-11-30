@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from waha_emulator.stream_file import StreamFile, StreamFileError
+from waha_emulator.servicerun.stream_file import StreamFile, StreamFileError
 
 
 def test_write_event_appends_single_line(tmp_path: Path) -> None:

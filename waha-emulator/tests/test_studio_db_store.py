@@ -12,18 +12,19 @@ import uuid
 from collections.abc import Iterator
 from typing import Any
 
+import httpx
 import psycopg
 import pytest
 from psycopg import sql
 
 from tests.conftest import make_settings, running_emulator
 from tests.studio_support import flow_data
+from waha_emulator.main import create_app
 from waha_emulator.studio.db_store import (
     DbGraphStore,
     ServiceIdConflictError,
     StoreDataError,
 )
-from waha_emulator.studio.store import ChangeAction
 
 DATABASE_URL = os.environ.get("WAHA_STUDIO_TEST_DATABASE_URL", "")
 ADMIN = "/admin/workflows"
@@ -113,7 +114,7 @@ def test_update_increments_revision_and_replaces_service_ids(schema: str) -> Non
 def test_delete_keeps_history(schema: str) -> None:
     """削除すると、行とサービス ID が消え、履歴（delete）は残ること。なくても失敗しないこと"""
     store = DbGraphStore(DATABASE_URL, schema)
-    store.write("wf-1", flow_data("wf-1"), action=ChangeAction.IMPORT)
+    store.write("wf-1", flow_data("wf-1"))
 
     store.delete("wf-1")
     store.delete("wf-1")
@@ -122,18 +123,7 @@ def test_delete_keeps_history(schema: str) -> None:
     assert _rows(schema, "SELECT count(*) FROM {schema}.workflow_service_ids") == [(0,)]
     assert _rows(
         schema, "SELECT action FROM {schema}.workflow_history ORDER BY history_id"
-    ) == [("import",), ("delete",)]
-
-
-def test_known_includes_deleted_workflow(schema: str) -> None:
-    """消したワークフローも、履歴に残るため「保存したことがある」とみなすこと"""
-    store = DbGraphStore(DATABASE_URL, schema)
-    store.write("wf-1", flow_data("wf-1"))
-    store.delete("wf-1")
-
-    assert store.known("wf-1")
-    assert not store.exists("wf-1")
-    assert not store.known("never")
+    ) == [("create",), ("delete",)]
 
 
 def test_value_rejected_by_jsonb_raises_store_data_error(schema: str) -> None:
@@ -145,7 +135,8 @@ def test_value_rejected_by_jsonb_raises_store_data_error(schema: str) -> None:
     with pytest.raises(StoreDataError):
         store.write("wf-1", data)
 
-    assert not store.known("wf-1")
+    assert not store.exists("wf-1")
+    assert _rows(schema, "SELECT count(*) FROM {schema}.workflow_history") == [(0,)]
 
 
 def test_duplicate_service_id_is_rejected_by_unique_constraint(schema: str) -> None:
@@ -181,7 +172,10 @@ async def test_admin_api_saves_to_db_and_survives_restart(schema: str) -> None:
     settings = make_settings(
         WAHA_STUDIO_DATABASE_URL=DATABASE_URL, WAHA_STUDIO_DB_SCHEMA=schema
     )
-    async with running_emulator(settings) as (_, client):
+    async with running_emulator(settings, store=DbGraphStore(DATABASE_URL, schema)) as (
+        _,
+        client,
+    ):
         created = await client.post(ADMIN, json=flow_data("polish"))
         assert created.status_code == 201
         conflict = await client.post(
@@ -189,10 +183,30 @@ async def test_admin_api_saves_to_db_and_survives_restart(schema: str) -> None:
         )
         assert conflict.status_code == 409
 
-    async with running_emulator(settings) as (_, client):
+    async with running_emulator(settings, store=DbGraphStore(DATABASE_URL, schema)) as (
+        _,
+        client,
+    ):
         listed = await client.get(ADMIN)
         run = await client.post(f"{ADMIN}/polish/run", json={"question": "こんにちは"})
 
     assert [w["id"] for w in listed.json()] == ["polish"]
     assert run.status_code == 200
+    assert _rows(schema, "SELECT id FROM {schema}.workflows") == [("polish",)]
+
+
+async def test_create_app_uses_database_url_from_settings(schema: str) -> None:
+    """保存場所を渡さなければ、設定の WAHA_STUDIO_DATABASE_URL の DB に保存すること"""
+    settings = make_settings(
+        WAHA_STUDIO_DATABASE_URL=DATABASE_URL, WAHA_STUDIO_DB_SCHEMA=schema
+    )
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://waha.test"
+        ) as client:
+            created = await client.post(ADMIN, json=flow_data("polish"))
+
+    assert created.status_code == 201
     assert _rows(schema, "SELECT id FROM {schema}.workflows") == [("polish",)]

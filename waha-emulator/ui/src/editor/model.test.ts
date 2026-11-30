@@ -3,7 +3,13 @@ import { describe, expect, it } from 'vitest';
 
 import type { GraphData, NodeType, VendorSpec } from '../api/types';
 import {
+  PALETTE_TYPES,
   RAG_CHECK_NG_TEXT,
+  SUFFIX_PATTERN,
+  graphKind,
+  needsSuffix,
+  wildcardPrefix,
+  workflowKind,
   addConnected,
   addNode,
   applyVendor,
@@ -491,5 +497,67 @@ describe('runInputReceivers', () => {
       attachment: false,
       history: true,
     });
+  });
+});
+
+
+describe('埋め込みノード（学習・削除・同期）', () => {
+  it('学習・同期・削除のひな形は、開始 → 埋め込み → 終了で、種類が決まる', () => {
+    for (const template of ['learn', 'sync', 'delete'] as const) {
+      const graph = newGraph('kb', '学習', ['kb-learn'], template);
+
+      expect(graph.nodes.map((n) => n.type)).toEqual(['start', 'embedding', 'end']);
+      expect(graph.edges).toEqual([
+        { source: 'start', target: 'embed' },
+        { source: 'embed', target: 'end' },
+      ]);
+      expect(graphKind(graph)).toBe(template);
+      expect(workflowKind(toFlow(graph).nodes)).toBe(template);
+    }
+  });
+
+  it('学習の既定は新規登録・分割 1000 文字で、同期・削除は登録方法・分割文字数を持たない', () => {
+    const learn = newGraph('kb', 'x', ['s'], 'learn').nodes[1].config;
+    const sync = newGraph('kb', 'x', ['s'], 'sync').nodes[1].config;
+
+    expect(learn).toMatchObject({ operation: 'learn', registerMode: 'new', defaultSplitLength: 1000 });
+    expect(learn?.properties?.VDB_VENDOR).toBe('PostgreSQL(PGVector)');
+    expect(sync).toEqual({ operation: 'sync', properties: expect.any(Object) });
+    expect(sync).not.toHaveProperty('source');
+  });
+
+  it('保存の形では、学習以外の登録方法・分割文字数を落とし、入力元を書かない', () => {
+    const { nodes, edges } = toFlow(newGraph('kb', 'x', ['s'], 'learn'));
+    const embed = nodes.find((n) => n.id === 'embed') as FlowNode;
+    embed.data.config = { ...embed.data.config, operation: 'delete', source: 'start' };
+
+    const saved = fromFlow({ id: 'kb', name: 'x', serviceIds: ['s'] }, nodes, edges);
+
+    expect(saved.nodes[1].config).toEqual({ operation: 'delete', properties: expect.any(Object) });
+    expect(saved.nodes[2].config).toEqual({});
+  });
+
+  it('パレットから埋め込みを足せる', () => {
+    expect(PALETTE_TYPES).toContain('embedding');
+    expect(canAddNode('embedding')).toEqual({ ok: true });
+    const node = addNode([], 'embedding', { x: 0, y: 0 });
+    expect(node.data.config.operation).toBe('learn');
+  });
+
+  it('線のラベルは、開始からはファイル・パラメータ、埋め込みからは結果', () => {
+    const { nodes, edges } = toFlow(newGraph('kb', 'x', ['s'], 'sync'));
+
+    expect(edgeLabel(nodes, edges, edges[0])).toBe('ファイル・パラメータ');
+    expect(edgeLabel(nodes, edges, edges[1])).toBe('同期の結果（TSV）');
+  });
+
+  it('サービス ID がすべて末尾 * なら、試し実行に接尾辞が要る', () => {
+    expect(needsSuffix(['kb-learn-*'])).toBe(true);
+    expect(needsSuffix(['kb-learn-*', 'kb-learn'])).toBe(false);
+    expect(needsSuffix(['*'])).toBe(false);
+    expect(wildcardPrefix('kb-learn-*')).toBe('kb-learn-');
+    expect(wildcardPrefix('kb-learn')).toBeNull();
+    expect(SUFFIX_PATTERN.test('hr_dept')).toBe(true);
+    expect(SUFFIX_PATTERN.test('hr-dept')).toBe(false);
   });
 });

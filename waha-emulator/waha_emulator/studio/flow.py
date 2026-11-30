@@ -1,16 +1,27 @@
 """版 3（線を引けば、前のノードの出力が次のノードに渡る）の保存形式の検証。
 
-ノードは `start`・`llm`・`retrieval`・`branch`・`end`。利用者は `{{…}}` を書かない。
-各ノードは、線でつながった直前のノードの出力（文章。検索のあとは資料も）を入力にする。
-直前より前の出力を使いたいときだけ、`config.source` に上流の開始・生成AI ノードの ID を書く。
-条件分岐は、「はい」「いいえ」の 2 つの出口を持つ。
+ノードの種類ごとの設定の検証と、アダプタを動かす定義（プラン）づくりは `nodes/<種類>.py` に
+任せ、ここではワークフロー全体（項目・ノードの数・線のつなぎ方・入力にするノード・
+サービス ID）を確かめる。利用者は `{{…}}` を書かない。各ノードは、線でつながった直前の
+ノードの出力を入力にし、直前より前の出力を使いたいときだけ `config.source` に上流の
+開始・生成AI ノードの ID を書く。条件分岐は「はい」「いいえ」の 2 つの出口を持つ。
+
+学習・削除・同期のワークフローは、開始 → 埋め込み → 終了の 3 つのノードだけで組む。
 """
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
+from waha_emulator.studio.nodes import NODES
+from waha_emulator.studio.nodes.branch import HANDLES as BRANCH_HANDLES
+from waha_emulator.studio.properties import substitute_name, uses_placeholder
+from waha_emulator.studio.service_ids import (
+    SAMPLE_SUFFIX,
+    WorkflowKind,
+    check_service_ids,
+)
 from waha_emulator.studio.validation import (
     GRAPH_ID_PATTERN,
     MAX_NAME_LENGTH,
@@ -19,47 +30,33 @@ from waha_emulator.studio.validation import (
     service_ids_value,
     text_value,
 )
-from waha_emulator.workflow_config import (
-    NORMAL_CHAT_OUTPUT_TYPE,
-    WorkflowConfigError,
-    WorkflowDefinition,
-    expand_env,
-    parse_definition,
-)
 
 FLOW_VERSION = 3
 NODE_START = "start"
 NODE_LLM = "llm"
-NODE_RETRIEVAL = "retrieval"
 NODE_BRANCH = "branch"
+NODE_EMBEDDING = "embedding"
 NODE_END = "end"
-NODE_TYPES = frozenset({NODE_START, NODE_LLM, NODE_RETRIEVAL, NODE_BRANCH, NODE_END})
+NODE_TYPES = frozenset(NODES)
 # `config.source` に選べるノード（自分で文章を作るノード）
 SOURCE_TYPES = frozenset({NODE_START, NODE_LLM})
 MAX_NODES = 50
-MAX_TEXT_LENGTH = 20000
-HANDLE_TRUE = "true"
-HANDLE_FALSE = "false"
-BRANCH_HANDLES = frozenset({HANDLE_TRUE, HANDLE_FALSE})
-OPERATOR_CONTAINS = "contains"
-OPERATOR_EQUALS = "equals"
-OPERATOR_EMPTY = "empty"
-OPERATORS = frozenset({OPERATOR_CONTAINS, OPERATOR_EQUALS, OPERATOR_EMPTY})
 NODE_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-RAG_OUTPUT_TYPE_VALUE = 1
 ROOT_KEYS = frozenset({"version", "id", "name", "serviceIds", "nodes", "edges"})
 NODE_KEYS = frozenset({"id", "type", "name", "position", "config"})
 EDGE_KEYS = frozenset({"source", "target"})
 EDGE_OPTIONAL_KEYS = frozenset({"sourceHandle"})
-LLM_FLAGS = ("includeQuestion", "includeHistory", "includeAttachment")
-CONFIG_KEYS: Mapping[str, frozenset[str]] = {
-    NODE_START: frozenset(),
-    NODE_LLM: frozenset({"instruction", "properties", "source", *LLM_FLAGS}),
-    NODE_RETRIEVAL: frozenset({"properties", "source"}),
-    NODE_BRANCH: frozenset({"operator", "value", "source"}),
-    NODE_END: frozenset({"source", "fixedText"}),
-}
 DEFAULT_NODE_POSITION = (0.0, 0.0)
+EMBEDDING_SHAPE_MESSAGE = (
+    "学習・削除・同期のワークフローは、開始 → 埋め込み → 終了の 3 つのノードだけで"
+    "組んでください（埋め込みは 1 つ。生成AI・検索・条件分岐とは混ぜられません）"
+)
+EMBEDDING_END_MESSAGE = (
+    "学習・削除・同期のワークフローの終了は、埋め込みの結果をそのまま返します"
+    "（決まった文・入力にするノードは書けません）"
+)
+# 埋め込みの結果は、移植元の Waha! では TSV そのもの。終了が JSON に包まないよう、設定を持たせない
+EMBEDDING_END_CONFIG: Mapping[str, Any] = {"source": None, "fixedText": None}
 
 
 @dataclass(frozen=True)
@@ -125,6 +122,8 @@ class FlowDefinition:
         ノード。
     edges : tuple[FlowEdge, ...]
         線。
+    kind : WorkflowKind
+        ワークフローの種類（埋め込みノードがなければチャット。あれば、その operation）。
     """
 
     id: str
@@ -132,6 +131,7 @@ class FlowDefinition:
     service_ids: tuple[str, ...]
     nodes: tuple[FlowNode, ...]
     edges: tuple[FlowEdge, ...]
+    kind: WorkflowKind = WorkflowKind.CHAT
 
     def node(self, node_id: str) -> FlowNode:
         """ID からノードを返す（検証済みの定義だけで呼ぶ）。
@@ -158,6 +158,33 @@ class FlowDefinition:
         """
         return next(node for node in self.nodes if node.type == NODE_START)
 
+    def previous_id(self, node_id: str) -> str | None:
+        """線でつながった直前のノードの ID を返す（入る線は 1 本まで）。
+
+        Parameters
+        ----------
+        node_id : str
+            ノード ID。
+
+        Returns
+        -------
+        str | None
+            直前のノードの ID（開始ノードは None）。
+        """
+        return next((e.source for e in self.edges if e.target == node_id), None)
+
+    def uses_placeholder(self) -> bool:
+        """ノードの接続の値に `{name}`（サービス ID の接尾辞）を使っているかを返す。
+
+        Returns
+        -------
+        bool
+            使っていれば True。
+        """
+        return any(
+            uses_placeholder(node.config.get("properties") or {}) for node in self.nodes
+        )
+
     def next_id(self, node_id: str, handle: str | None = None) -> str | None:
         """ノードから出る線の、入力先のノード ID を返す。
 
@@ -181,61 +208,6 @@ class FlowDefinition:
             ),
             None,
         )
-
-
-def _properties_value(raw: Any, where: str) -> dict[str, Any]:
-    """ノードの接続のプロパティ（`config.properties`）を取り出す。
-
-    Parameters
-    ----------
-    raw : Any
-        JSON の `properties`（省略は空）。
-    where : str
-        エラーメッセージに出す場所。
-
-    Returns
-    -------
-    dict[str, Any]
-        プロパティ。
-
-    Raises
-    ------
-    GraphError
-        オブジェクトでないとき。
-    """
-    if not isinstance(raw, dict):
-        raise GraphError(f"{where}: config.properties はオブジェクトにしてください")
-    return raw
-
-
-def _optional_text(raw: dict[str, Any], key: str, where: str) -> str:
-    """空でもよい文字列の項目（生成AI の指示）を取り出す。
-
-    Parameters
-    ----------
-    raw : dict[str, Any]
-        JSON の `config`。
-    key : str
-        項目名。
-    where : str
-        エラーメッセージに出す場所。
-
-    Returns
-    -------
-    str
-        文字列（省略は空）。
-
-    Raises
-    ------
-    GraphError
-        文字列でない・長すぎるとき。
-    """
-    value = raw.get(key, "")
-    if not isinstance(value, str) or len(value) > MAX_TEXT_LENGTH:
-        raise GraphError(
-            f"{where}: config.{key} は {MAX_TEXT_LENGTH} 文字までの文字列にしてください"
-        )
-    return value
 
 
 def _source_value(raw: dict[str, Any], where: str) -> str | None:
@@ -266,104 +238,8 @@ def _source_value(raw: dict[str, Any], where: str) -> str | None:
     return source
 
 
-def _llm_config(raw: dict[str, Any], where: str) -> dict[str, Any]:
-    """生成AI ノードの設定（指示・接続・渡すもののチェック）を検証する。
-
-    Parameters
-    ----------
-    raw : dict[str, Any]
-        JSON の `config`。
-    where : str
-        エラーメッセージに出す場所。
-
-    Returns
-    -------
-    dict[str, Any]
-        `instruction`・`properties`・`includeQuestion`・`includeHistory`・
-        `includeAttachment`。
-
-    Raises
-    ------
-    GraphError
-        設定が不正なとき。
-    """
-    config: dict[str, Any] = {
-        "instruction": _optional_text(raw, "instruction", where),
-        "properties": _properties_value(raw.get("properties", {}), where),
-    }
-    for flag in LLM_FLAGS:
-        value = raw.get(flag, False)
-        if not isinstance(value, bool):
-            raise GraphError(f"{where}: config.{flag} は真偽値にしてください")
-        config[flag] = value
-    return config
-
-
-def _branch_config(raw: dict[str, Any], where: str) -> dict[str, Any]:
-    """条件分岐ノードの設定（演算子・値）を検証する。
-
-    Parameters
-    ----------
-    raw : dict[str, Any]
-        JSON の `config`。
-    where : str
-        エラーメッセージに出す場所。
-
-    Returns
-    -------
-    dict[str, Any]
-        `operator`・`value`。
-
-    Raises
-    ------
-    GraphError
-        設定が不正なとき。
-    """
-    operator = raw.get("operator")
-    if not isinstance(operator, str) or operator not in OPERATORS:
-        raise GraphError(
-            f"{where}: config.operator は {sorted(OPERATORS)} のどれかです"
-        )
-    if operator == OPERATOR_EMPTY:
-        if "value" in raw:
-            raise GraphError(f"{where}: operator が empty のとき value は書けません")
-        return {"operator": operator, "value": ""}
-    if "value" not in raw:
-        raise GraphError(f"{where}: config.value が必要です")
-    value = text_value(raw["value"], f"{where}.config.value", MAX_TEXT_LENGTH)
-    return {"operator": operator, "value": value}
-
-
-def _end_config(raw: dict[str, Any], where: str) -> dict[str, Any]:
-    """終了ノードの設定（決まった文）を検証する。
-
-    Parameters
-    ----------
-    raw : dict[str, Any]
-        JSON の `config`。
-    where : str
-        エラーメッセージに出す場所。
-
-    Returns
-    -------
-    dict[str, Any]
-        `fixedText`（書かなければ None）。
-
-    Raises
-    ------
-    GraphError
-        決まった文が空・長すぎる、または `source` と一緒に書いたとき。
-    """
-    if "fixedText" not in raw:
-        return {"fixedText": None}
-    if raw.get("source") is not None:
-        raise GraphError(f"{where}: fixedText と source は同時に書けません")
-    text = text_value(raw["fixedText"], f"{where}.config.fixedText", MAX_TEXT_LENGTH)
-    return {"fixedText": text}
-
-
 def _config(node_type: str, raw: Any, where: str) -> dict[str, Any]:
-    """ノードの設定を検証し、省略した項目に既定値を入れて返す。
+    """ノードの設定を、ノードの種類のファイルで検証し、既定値を入れて返す。
 
     Parameters
     ----------
@@ -377,7 +253,7 @@ def _config(node_type: str, raw: Any, where: str) -> dict[str, Any]:
     Returns
     -------
     dict[str, Any]
-        設定。開始以外は `source`（省略は None）を持つ。
+        設定。`source` を書けるノードは `source`（省略は None）を持つ。
 
     Raises
     ------
@@ -386,20 +262,13 @@ def _config(node_type: str, raw: Any, where: str) -> dict[str, Any]:
     """
     if not isinstance(raw, dict):
         raise GraphError(f"{where}: config はオブジェクトにしてください")
-    unknown = set(raw) - CONFIG_KEYS[node_type]
+    spec = NODES[node_type]
+    unknown = set(raw) - spec.config_keys
     if unknown:
         raise GraphError(f"{where}: config に未知の項目があります: {sorted(unknown)}")
-    if node_type == NODE_START:
-        return {}
-    config: dict[str, Any] = {"source": _source_value(raw, where)}
-    if node_type == NODE_LLM:
-        config.update(_llm_config(raw, where))
-    elif node_type == NODE_RETRIEVAL:
-        config["properties"] = _properties_value(raw.get("properties", {}), where)
-    elif node_type == NODE_BRANCH:
-        config.update(_branch_config(raw, where))
-    else:
-        config.update(_end_config(raw, where))
+    config = spec.parse_config(raw, where)
+    if spec.accepts_source:
+        config["source"] = _source_value(raw, where)
     return config
 
 
@@ -693,34 +562,6 @@ def _ancestors(node_id: str, outgoing: Mapping[str, list[str]]) -> set[str]:
     return seen
 
 
-def _check_environment_references(
-    node: FlowNode, properties: Mapping[str, Any], environ: Mapping[str, str]
-) -> None:
-    """ノードのプロパティが参照する環境変数がすべてあることを確かめる。
-
-    Parameters
-    ----------
-    node : FlowNode
-        ノード。
-    properties : Mapping[str, Any]
-        ノードの接続のプロパティ。
-    environ : Mapping[str, str]
-        環境変数。
-
-    Raises
-    ------
-    GraphError
-        参照した環境変数がないとき（どのノードかを含める）。
-    """
-    for name, value in properties.items():
-        if not isinstance(value, str):
-            continue
-        try:
-            expand_env(value, environ)
-        except WorkflowConfigError as e:
-            raise GraphError(f"ノード「{node.id}」: {name}: {e}") from e
-
-
 def _check_sources(
     nodes: tuple[FlowNode, ...], outgoing: Mapping[str, list[str]]
 ) -> None:
@@ -753,6 +594,41 @@ def _check_sources(
             raise GraphError(f"{where}は、開始か生成AI のノードにしてください")
         if source_id not in _ancestors(node.id, outgoing):
             raise GraphError(f"{where}は、このノードより前に動きません")
+
+
+def _flow_kind(
+    nodes: tuple[FlowNode, ...], edges: tuple[FlowEdge, ...]
+) -> WorkflowKind:
+    """ワークフローの種類を決め、学習・削除・同期のワークフローの形を確かめる。
+
+    Parameters
+    ----------
+    nodes : tuple[FlowNode, ...]
+        ノード（構造は検証済み）。
+    edges : tuple[FlowEdge, ...]
+        線。
+
+    Returns
+    -------
+    WorkflowKind
+        埋め込みノードがなければチャット。あれば、その operation。
+
+    Raises
+    ------
+    GraphError
+        埋め込みのワークフローが、開始 → 埋め込み → 終了の形でないとき。
+    """
+    embeddings = [node for node in nodes if node.type == NODE_EMBEDDING]
+    if not embeddings:
+        return WorkflowKind.CHAT
+    types = sorted(node.type for node in nodes)
+    if types != sorted([NODE_START, NODE_EMBEDDING, NODE_END]):
+        raise GraphError(EMBEDDING_SHAPE_MESSAGE)
+    end = next(node for node in nodes if node.type == NODE_END)
+    if dict(end.config) != EMBEDDING_END_CONFIG:
+        raise GraphError(f"ノード「{end.id}」: {EMBEDDING_END_MESSAGE}")
+    # 構造の検証（到達・行き止まりなし・合流なし）で、開始 → 埋め込み → 終了の 1 本に決まる
+    return WorkflowKind(embeddings[0].config["operation"])
 
 
 def parse_flow(data: Any) -> FlowDefinition:
@@ -799,16 +675,18 @@ def parse_flow(data: Any) -> FlowDefinition:
     edges = tuple(_edge(raw, i) for i, raw in enumerate(raw_edges))
     outgoing = _check_structure(nodes, edges)
     _check_sources(nodes, outgoing)
-    return FlowDefinition(flow_id, name, service_ids, nodes, edges)
+    kind = _flow_kind(nodes, edges)
+    flow = FlowDefinition(flow_id, name, service_ids, nodes, edges, kind)
+    check_service_ids(service_ids, kind, flow.uses_placeholder())
+    return flow
 
 
 def compile_flow(
-    flow: FlowDefinition, environ: Mapping[str, str]
-) -> dict[str, WorkflowDefinition]:
-    """生成AI・検索ノードの接続を検証し、アダプターを動かす定義にする。
+    flow: FlowDefinition, environ: Mapping[str, str], suffix: str | None = None
+) -> dict[str, Any]:
+    """生成AI・検索・埋め込みノードの接続を検証し、アダプタを動かす定義にする。
 
-    `${環境変数}` を展開し、アダプターの保存時チェックを通す。生成AI は出力モード 0
-    （回答の JSON）で動かす。前に検索があるときは、実行時に RAG（出力モード 1）に切り替える。
+    `{name}` を接尾辞に置き換え、`${環境変数}` を展開し、アダプタの保存時チェックを通す。
 
     Parameters
     ----------
@@ -816,36 +694,30 @@ def compile_flow(
         ワークフローの定義。
     environ : Mapping[str, str]
         環境変数。
+    suffix : str | None
+        末尾 `*` のサービス ID で呼ばれたときの接尾辞。None なら、`{name}` を使う
+        ワークフローは検証用の接尾辞（`x`）で確かめる。
 
     Returns
     -------
-    dict[str, WorkflowDefinition]
-        生成AI・検索ノードの ID → アダプターを動かす定義（検索は、検索アダプターの設定を持つ）。
+    dict[str, Any]
+        ノードの ID → アダプタを動かす定義（ノードの種類のファイルが作るもの）。
 
     Raises
     ------
     GraphError
         接続が不正なとき（メッセージに、どのノードかを含める）。
     """
-    plans: dict[str, WorkflowDefinition] = {}
+    name = SAMPLE_SUFFIX if suffix is None else suffix
+    plans: dict[str, Any] = {}
     for node in flow.nodes:
-        if node.type not in (NODE_LLM, NODE_RETRIEVAL):
+        spec = NODES[node.type]
+        if spec.compile is None:
             continue
-        properties = node.config["properties"]
-        _check_environment_references(node, properties, environ)
-        if node.type == NODE_LLM:
-            raw: dict[str, Any] = {
-                "outputType": NORMAL_CHAT_OUTPUT_TYPE,
-                "properties": dict(properties),
-            }
-        else:
-            raw = {
-                "outputType": RAG_OUTPUT_TYPE_VALUE,
-                "properties": {},
-                "retrieval": {"properties": dict(properties)},
-            }
-        try:
-            plans[node.id] = parse_definition(raw, environ, f"ノード「{node.id}」")
-        except WorkflowConfigError as e:
-            raise GraphError(str(e)) from e
+        properties = node.config.get("properties") or {}
+        substituted = replace(
+            node,
+            config={**node.config, "properties": substitute_name(properties, name)},
+        )
+        plans[node.id] = spec.compile(substituted, environ)
     return plans

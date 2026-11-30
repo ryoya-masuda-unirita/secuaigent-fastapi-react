@@ -7,7 +7,8 @@ import {
   calledFromSecuAiGent,
   hasRealLlm,
 } from '../editor/gettingStarted';
-import type { FlowNode } from '../editor/model';
+import type { WorkflowKind } from '../api/types';
+import { workflowKind, type FlowNode } from '../editor/model';
 import { CheckIcon, ChevronDownIcon, CloseIcon } from './icons';
 
 interface Props {
@@ -40,6 +41,14 @@ function writeHidden(): void {
     // 覚えられないだけで、今は閉じる
   }
 }
+
+/** 学習先フォルダの、種類ごとのサービス ID の欄。 */
+const PLACE_FIELDS: Record<WorkflowKind, string> = {
+  chat: '',
+  learn: '「学習データ学習用サービスID」',
+  sync: '「学習データ取得用サービスID」',
+  delete: '「学習データ削除用サービスID」',
+};
 
 /** ワークフローを開いた後の「はじめの手順」。済んだ項目に印を付ける。 */
 export function GettingStarted({
@@ -84,21 +93,28 @@ export function GettingStarted({
   const collapsed = userCollapsed || compact;
 
   const serviceId = serviceIds[0] ?? '';
+  const embedding = nodes.some((node) => node.data.nodeType === 'embedding');
   const steps = [
     {
-      title: '生成AI の接続先を選ぶ',
-      text: '生成AI ノードを押し、右の「接続先」で VENDOR を選ぶ（Echo は質問をそのまま返す試し用）',
+      title: embedding ? '埋め込みの接続先を選ぶ' : '生成AI の接続先を選ぶ',
+      text: embedding
+        ? '埋め込みノードを押し、右の「接続先」で埋め込みの VENDOR とベクトル DB を選ぶ（Echo は試し用）'
+        : '生成AI ノードを押し、右の「接続先」で VENDOR を選ぶ（Echo は質問をそのまま返す試し用）',
       done: hasRealLlm(nodes),
     },
     { title: '保存する', text: '右上の「保存」（Ctrl/⌘ + S）', done: saved },
     {
       title: '試し実行で確かめる',
-      text: '右上の「試し実行」で質問を送り、ノードごとの動きを見る',
+      text: embedding
+        ? '右上の「試し実行」で、ファイル・パート ID などを送って動きを見る'
+        : '右上の「試し実行」で質問を送り、ノードごとの動きを見る',
       done: ranOk,
     },
     {
       title: 'SecuAiGent から呼ぶ',
-      text: `アシスタントの「サービスID」に ${serviceId || '（サービス ID）'} を入れて質問する`,
+      text: embedding
+        ? `学習先フォルダの${PLACE_FIELDS[workflowKind(nodes)]}に ${serviceId || '（サービス ID）'} を入れて動かす`
+        : `アシスタントの「サービスID」に ${serviceId || '（サービス ID）'} を入れて質問する`,
       done: called,
     },
   ];

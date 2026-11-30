@@ -13,7 +13,7 @@ import { Welcome } from './components/Welcome';
 import { NewWorkflowDialog, WorkflowPicker } from './components/WorkflowPicker';
 import type { NodeType } from './api/types';
 import { useEditor } from './editor/useEditor';
-import { type FlowNode, runInputReceivers } from './editor/model';
+import { type FlowNode, runInputReceivers, workflowKind } from './editor/model';
 import { useTheme } from './theme';
 
 const DISCARD_CONFIRMATION = '未保存の変更があります。破棄して移動しますか？';
@@ -157,6 +157,8 @@ function Editor() {
             {runOpen && (
               <RunPanel
                 key={openId}
+                kind={workflowKind(editor.nodes)}
+                serviceIds={editor.serviceIds}
                 dirty={dirty}
                 running={editor.running}
                 result={editor.runResult}

@@ -136,4 +136,27 @@ describe('試し実行の呼び出し', () => {
 
     expect(body()).toEqual({ question: 'x' });
   });
+
+  it('学習・同期・削除の項目と接尾辞は、空でないものだけを送る', async () => {
+    fetchMock.mockResolvedValue(respond(200, { output: '', error: null, steps: [] }));
+    const file = new File(['abc'], 'rule.txt', { type: 'text/plain' });
+
+    await runWorkflow('kb', {
+      file,
+      splitLength: ' 500 ',
+      filepath: '',
+      start: '0',
+      end: ' ',
+      partIds: [' p-1 ', ''],
+      suffix: 'hr',
+    });
+
+    expect(body()).toEqual({
+      file: { filename: 'rule.txt', contentType: 'text/plain', data: btoa('abc') },
+      splitLength: '500',
+      start: '0',
+      partIds: ['p-1'],
+      suffix: 'hr',
+    });
+  });
 });
