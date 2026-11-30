@@ -169,3 +169,71 @@ async def test_migrated_v3_matches_old_runtime_inputs(monkeypatch: Any) -> None:
         flow = parse_flow(graph)
         await FlowWorkflow(flow, compile_flow(flow, os.environ)).run(request)
     assert records[:2] == records[2:]
+
+
+async def test_migrated_rag_branch_matches_original() -> None:
+    """検索、2段生成、分岐、過去の回答を参照する旧定義は移行後も同じ結果になる。"""
+    from tests.retrieval_fakes import FakeSearchClient
+    from tests.studio_support import rag_check_flow_data
+    from tests.test_studio_engine import SequenceProvider, _request, _workflow
+
+    original = rag_check_flow_data()
+    outputs = []
+    prompts = []
+    for graph in (original, migrate_v3(original)):
+        provider = SequenceProvider(answers=["精算は5営業日以内です", "OK"])
+        result = await _workflow(graph, provider, FakeSearchClient()).run(_request())
+        outputs.append(json.loads(result))
+        prompts.append([request.last_user_text() for request in provider.received])
+    assert outputs[0] == outputs[1]
+    assert prompts[0] == prompts[1]
+    assert len(outputs[1]["references"]) == 2
+
+
+async def test_migrated_branch_passthrough_preserves_original_answer_json() -> None:
+    """旧版で分岐を素通しした回答 JSON・引用を移行後も返す。"""
+    from tests.retrieval_fakes import FakeSearchClient
+    from tests.studio_support import rag_check_flow_data
+    from tests.test_studio_engine import SequenceProvider, _request, _workflow
+
+    original = rag_check_flow_data()
+    next(n for n in original["nodes"] if n["id"] == "end-ok")["config"] = {}
+    outputs = []
+    for graph in (original, migrate_v3(original)):
+        provider = SequenceProvider(answers=["精算は5営業日以内です", "OK"])
+        result = await _workflow(graph, provider, FakeSearchClient()).run(_request())
+        outputs.append(json.loads(result))
+    assert outputs[0] == outputs[1]
+    assert outputs[1]["answer"] == "OK"
+    assert len(outputs[1]["references"]) == 2
+
+
+async def test_branch_text_output_does_not_leak_raw_answer_or_references() -> None:
+    """分岐の文章出口だけで、生成AI の回答 JSON や引用を暗黙に渡さない。"""
+    from tests.retrieval_fakes import FakeSearchClient
+    from tests.studio_support import rag_check_flow_data
+    from tests.test_studio_engine import SequenceProvider, _request, _workflow
+
+    original = rag_check_flow_data()
+    next(n for n in original["nodes"] if n["id"] == "end-ok")["config"] = {}
+    graph = migrate_v3(original)
+    graph["edges"] = [
+        e
+        for e in graph["edges"]
+        if not (e.get("kind") == "data" and e.get("target") == "end-ok")
+    ]
+    graph["edges"].append(
+        {
+            "kind": "data",
+            "source": "check",
+            "sourceHandle": "true",
+            "target": "end-ok",
+            "targetHandle": "text",
+        }
+    )
+    provider = SequenceProvider(answers=["精算は5営業日以内です", "OK"])
+    result = await _workflow(graph, provider, FakeSearchClient()).run(_request())
+    body = json.loads(result)
+    assert body["answer"] == "OK"
+    assert body["references"] == []
+    assert body["filepaths"] == []

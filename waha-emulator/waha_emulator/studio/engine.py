@@ -167,7 +167,12 @@ class FlowWorkflow:
             elif edge.source_port == "parameters":
                 ports[edge.target_port] = request.params
             else:
-                ports[edge.target_port] = state.outputs[edge.source]
+                output = state.outputs[edge.source]
+                # 文章を素通しする出口は文章だけを公開する。検索前や分岐前の
+                # 回答 JSON・引用を、つながっていない出口から暗黙に渡さない。
+                if edge.source_port in {"text", "true", "false"}:
+                    output = NodeOutput(output.text)
+                ports[edge.target_port] = output
         return ports
 
     @staticmethod

@@ -91,6 +91,12 @@ def migrate_v3(data: dict[str, Any]) -> dict[str, Any]:
             continue
         if not (node.type == "end" and node.config.get("fixedText") is not None):
             source = old_source or previous
+            if node.type == "end" and nodes[source].type in {"retrieval", "branch"}:
+                # 旧版は素通しノードも回答 JSON・引用を引き継いだ。新版の
+                # 文章出口は文章だけなので、旧回答を生成した出口につなぐ。
+                origin = text_origin(node.id)
+                if origin is not None and nodes[origin].type == "llm":
+                    source = origin
             connect(source, text_port(source, node.id), node.id, "text")
         if node.type in {"llm", "retrieval"}:
             connect(start, "textData", node.id, "textData")

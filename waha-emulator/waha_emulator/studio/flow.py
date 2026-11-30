@@ -314,7 +314,7 @@ def _node(raw: Any, index: int) -> FlowNode:
         raise GraphError(f"{where}.id は英数字・-・_ の 1〜64 文字にしてください")
     where = f"ノード「{node_id}」"
     node_type = raw.get("type")
-    if node_type not in NODE_TYPES:
+    if not isinstance(node_type, str) or node_type not in NODE_TYPES:
         raise GraphError(f"{where}: type は {sorted(NODE_TYPES)} のどれかです")
     name = text_value(raw.get("name", node_id), f"{where}.name", MAX_NAME_LENGTH)
     x, y = DEFAULT_NODE_POSITION

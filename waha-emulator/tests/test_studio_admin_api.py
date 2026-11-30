@@ -1091,3 +1091,17 @@ async def test_migration_is_validated_and_does_not_save(
     assert (await admin.get(ADMIN)).json() == before.json()
     assert (await admin.post(f"{ADMIN}/migrate", json=result)).status_code == 400
     assert (await admin.post(f"{ADMIN}/migrate", json=[])).status_code == 400
+
+
+@pytest.mark.parametrize("invalid_type", [[], {}, 1, None])
+async def test_invalid_node_type_returns_bad_request(
+    admin: httpx.AsyncClient, invalid_type: Any
+) -> None:
+    """不正なノード型は処理を壊さず 400 で拒否する。"""
+    from waha_emulator.studio.flow_migration import migrate_v3
+
+    for graph in (flow_data("wf-invalid"), migrate_v3(flow_data("wf-invalid"))):
+        graph["nodes"][0]["type"] = invalid_type
+        response = await admin.post(f"{ADMIN}/validate", json=graph)
+        assert response.status_code == 400
+        assert "type" in response.json()["detail"]
