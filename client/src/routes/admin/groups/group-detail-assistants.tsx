@@ -1,5 +1,6 @@
+import { useGroupRemoval } from './use-group-removal';
+import { useGroupAddition } from './use-group-addition';
 import { useGroupDetailList } from './use-group-detail-list';
-import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useParams } from 'react-router-dom';
 import {
@@ -10,7 +11,7 @@ import { GroupAssistantsTable } from '@/components/features/admin/groups/group-a
 import { Button } from '@/components/shared/button';
 import { CircularLoading } from '@/components/shared/circular-loading';
 import { Dialog } from '@/components/shared/dialog';
-import { FormCombobox, type ComboboxOption } from '@/components/shared/form-combobox';
+import { FormCombobox } from '@/components/shared/form-combobox';
 import { SvgIcon } from '@/components/shared/icons/svg-icon';
 import { MatIcon } from '@/components/shared/icons/mat-icon';
 import { Pagination } from '@/components/shared/pagination';
@@ -38,9 +39,18 @@ export function GroupDetailAssistantsPage() {
   const addAssistants = useAddGroupAssistants(groupId);
   const removeAssistants = useRemoveGroupAssistants(groupId);
 
-  const [addOptions, setAddOptions] = useState<ComboboxOption[] | null>(null);
-  const [addSelection, setAddSelection] = useState<string[]>([]);
-  const [deletingIds, setDeletingIds] = useState<string[] | null>(null);
+  const { addOptions, setAddOptions, addSelection, setAddSelection, handleOpenAdd, handleAddSubmit } =
+    useGroupAddition({
+      load: () => fetchAddAssistantOptions(groupId),
+      add: addAssistants,
+      onSuccess: () => toast.success(t('GROUPS.ADD_ASSISTANT_SUCCESS')),
+      onError: () => toast.error(t('GROUPS.ADD_ASSISTANT_FAILED')),
+    });
+  const { removingIds: deletingIds, setRemovingIds: setDeletingIds, handleRemoveSubmit: handleDeleteSubmit } = useGroupRemoval({
+    remove: removeAssistants, clearSelection,
+    onSuccess: () => toast.success(t('GROUPS.DELETE_ASSISTANT_SUCCESS')),
+    onError: () => toast.error(t('GROUPS.DELETE_ASSISTANT_FAILED')),
+  });
 
   // 読み込みに失敗したときは一覧を空にする（移植元の store と同じ）
   const items = data?.items ?? [];
@@ -60,21 +70,6 @@ export function GroupDetailAssistantsPage() {
     });
   };
 
-  const handleOpenAdd = async () => {
-    setAddSelection([]);
-    setAddOptions(await fetchAddAssistantOptions(groupId));
-  };
-
-  const handleAddSubmit = async () => {
-    if (addAssistants.isPending || addSelection.length === 0) return;
-    try {
-      await addAssistants.mutateAsync(addSelection);
-      toast.success(t('GROUPS.ADD_ASSISTANT_SUCCESS'));
-      setAddOptions(null);
-    } catch {
-      toast.error(t('GROUPS.ADD_ASSISTANT_FAILED'));
-    }
-  };
 
   /** id を渡せばその 1 件、渡さなければ選択中のすべて */
   const handleDelete = (id?: string) => {
@@ -83,17 +78,6 @@ export function GroupDetailAssistantsPage() {
     setDeletingIds(ids);
   };
 
-  const handleDeleteSubmit = async () => {
-    if (!deletingIds || removeAssistants.isPending) return;
-    try {
-      await removeAssistants.mutateAsync(deletingIds);
-      clearSelection();
-      toast.success(t('GROUPS.DELETE_ASSISTANT_SUCCESS'));
-      setDeletingIds(null);
-    } catch {
-      toast.error(t('GROUPS.DELETE_ASSISTANT_FAILED'));
-    }
-  };
 
   return (
     <>

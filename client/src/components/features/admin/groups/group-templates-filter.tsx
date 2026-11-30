@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useListFilterInputs } from '@/components/shared/use-list-filter-inputs';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FormSortInput, type SortOption } from '@/components/shared/form-sort-input';
 import { FilterPagination } from '@/components/shared/filter-pagination';
-import { SearchInput } from '@/components/shared/search-input';
+import { FilterSearch } from '@/components/shared/filter-search';
 import type { GroupSortOrder } from '@/types/admin/group-management.types';
 
 export interface GroupTemplatesFilterChange {
@@ -29,9 +30,8 @@ export function GroupTemplatesFilter({
   onFilterChange,
 }: GroupTemplatesFilterProps) {
   const { t } = useTranslation();
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sortField, setSortField] = useState<string | null>(null);
-  const [sortOrder, setSortOrder] = useState<GroupSortOrder>('desc');
+  const { searchQuery, setSearchQuery, sortField, setSortField, sortOrder, setSortOrder } =
+    useListFilterInputs<string | null, GroupSortOrder>(null, 'desc');
 
   const sortFieldOptions = useMemo<SortOption[]>(
     () => [
@@ -75,16 +75,13 @@ export function GroupTemplatesFilter({
 
   return (
     <div className="library-filters">
-      <div className="flex flex-col gap-1 items-start w-full md:w-auto">
-        <span className="text-xs font-medium text-text-muted">{t('COMMON.SEARCH')}</span>
-        <SearchInput
-          className="md:w-40 w-full"
-          size="small"
-          value={searchQuery}
-          placeholder="COMMON.SEARCH_PLACEHOLDER"
-          onValueChange={handleSearchChange}
-        />
-      </div>
+      <FilterSearch
+        label={t('COMMON.SEARCH')}
+        labelClassName="text-xs font-medium text-text-muted"
+        value={searchQuery}
+        placeholder="COMMON.SEARCH_PLACEHOLDER"
+        onValueChange={handleSearchChange}
+      />
 
       <div className="flex flex-col gap-1 items-start w-full md:w-auto">
         <label htmlFor="templates-sort" className="text-xs font-medium text-text-muted">

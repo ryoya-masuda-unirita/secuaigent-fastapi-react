@@ -1,8 +1,9 @@
+import { useListFilterInputs } from '@/components/shared/use-list-filter-inputs';
 import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FormSortInput, type SortOption } from '@/components/shared/form-sort-input';
 import { FilterPagination } from '@/components/shared/filter-pagination';
-import { SearchInput } from '@/components/shared/search-input';
+import { FilterSearch } from '@/components/shared/filter-search';
 import { Select } from '@/components/shared/select';
 import type { SelectOption } from '@/components/shared/types';
 import type { TemplateSortField, TemplateSortOrder } from '@/types/admin/template.types';
@@ -37,10 +38,9 @@ export function TemplateListFilter({
   onFilterChange,
 }: TemplateListFilterProps) {
   const { t } = useTranslation();
-  const [searchQuery, setSearchQuery] = useState('');
+  const { searchQuery, setSearchQuery, sortField, setSortField, sortOrder, setSortOrder } =
+    useListFilterInputs<TemplateSortField, TemplateSortOrder>(null, null);
   const [filterTeam, setFilterTeam] = useState('');
-  const [sortField, setSortField] = useState<TemplateSortField>(null);
-  const [sortOrder, setSortOrder] = useState<TemplateSortOrder>(null);
 
   const teamOptions = useMemo<SelectOption[]>(
     () => [
@@ -102,16 +102,13 @@ export function TemplateListFilter({
 
   return (
     <div className="library-filters">
-      <div className="flex flex-col gap-1 items-start w-full md:w-auto">
-        <span className="library-filter-label">{t('TEMPLATES.SEARCH_LABEL')}</span>
-        <SearchInput
-          className="md:w-40 w-full"
-          size="small"
-          value={searchQuery}
-          placeholder="TEMPLATES.SEARCH_PLACEHOLDER"
-          onValueChange={handleSearchChange}
-        />
-      </div>
+      <FilterSearch
+        label={t('TEMPLATES.SEARCH_LABEL')}
+        labelClassName="library-filter-label"
+        value={searchQuery}
+        placeholder="TEMPLATES.SEARCH_PLACEHOLDER"
+        onValueChange={handleSearchChange}
+      />
 
       <div className="flex flex-col gap-1 items-start w-full md:w-auto">
         <span className="library-filter-label">{t('TEMPLATES.FILTER_LABEL')}</span>

@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useListFilterInputs } from '@/components/shared/use-list-filter-inputs';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FormSortInput, type SortOption } from '@/components/shared/form-sort-input';
 import { FilterPagination } from '@/components/shared/filter-pagination';
-import { SearchInput } from '@/components/shared/search-input';
+import { FilterSearch } from '@/components/shared/filter-search';
 import type { GroupSortField, GroupSortOrder } from '@/types/admin/group-management.types';
 
 export interface GroupListFilterChange {
@@ -28,9 +29,8 @@ export function GroupListFilter({
   onFilterChange,
 }: GroupListFilterProps) {
   const { t } = useTranslation();
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sortField, setSortField] = useState<GroupSortField>('updatedAt');
-  const [sortOrder, setSortOrder] = useState<GroupSortOrder>('desc');
+  const { searchQuery, setSearchQuery, sortField, setSortField, sortOrder, setSortOrder } =
+    useListFilterInputs<GroupSortField, GroupSortOrder>('updatedAt', 'desc');
 
   const sortFieldOptions = useMemo<SortOption[]>(
     () => [
@@ -71,16 +71,13 @@ export function GroupListFilter({
 
   return (
     <div className="library-filters">
-      <div className="flex flex-col gap-1 items-start w-full md:w-auto">
-        <span className="text-xs font-medium text-text-muted">{t('GROUPS.SEARCH_LABEL')}</span>
-        <SearchInput
-          className="md:w-40 w-full"
-          size="small"
-          value={searchQuery}
-          placeholder="GROUPS.SEARCH_PLACEHOLDER"
-          onValueChange={handleSearchChange}
-        />
-      </div>
+      <FilterSearch
+        label={t('GROUPS.SEARCH_LABEL')}
+        labelClassName="text-xs font-medium text-text-muted"
+        value={searchQuery}
+        placeholder="GROUPS.SEARCH_PLACEHOLDER"
+        onValueChange={handleSearchChange}
+      />
 
       <div className="flex flex-col gap-1 items-start w-full md:w-auto">
         <label htmlFor="group-list-sort" className="text-xs font-medium text-text-muted">
