@@ -4,8 +4,6 @@ import { chooseSelectOption, chooseSort, dialogOf, openAdminConsolePage, textsOf
 /** ユーザー管理画面（/admin/users）の Page Object。 */
 
 export const USER_ADMIN_PATH = '/admin/users';
-/** 一覧の 1 ページの件数（frontend の INITIAL_USER_LIST_FILTER.pageSize）。 */
-export const USER_PAGE_SIZE = 10;
 /** 表示名・ユーザー ID の最大文字数（移植元 Validators.maxLength(100)）。 */
 export const USER_TEXT_MAX_LENGTH = 100;
 

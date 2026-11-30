@@ -59,7 +59,7 @@ jobs:
         run: npm run typecheck
 
   explorer-unit:
-    name: e2e-explorer の単体テスト（設定）
+    name: e2e-explorer の単体テスト（ブラウザなし）
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -76,6 +76,12 @@ jobs:
       - name: 依存関係をインストール
         run: npm ci
 
-      # ブラウザを使わないテストだけ（巡回のテスト crawler.test.ts は、ブラウザが要るため、手元で流す）
+      # ブラウザを使わないテストだけ（巡回・判定役のテスト crawler.test.ts・oracle.test.ts は、
+      # browser・page の fixture でブラウザを使うため、手元で流す）
       - name: テストを実行
-        run: npx playwright test tests/config.test.ts
+        run: >-
+          npx playwright test
+          tests/config.test.ts
+          tests/inputs.test.ts
+          tests/report.test.ts
+          tests/shared-registry.test.ts
