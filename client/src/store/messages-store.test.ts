@@ -84,6 +84,7 @@ describe('loadMessagesForRoom', () => {
 });
 
 
+describe('deleteMessage / rateMessage', () => {
 describe('古い読み込みの応答', () => {
   test('ルームを切り替えたあとに届いた前のルームの応答は捨てること', async () => {
     let releaseSlow: () => void = () => undefined;
@@ -113,4 +114,5 @@ describe('古い読み込みの応答', () => {
     expect(state().messageRecords.map((r) => r.id)).toEqual(['mb']);
     expect(state().isLoading).toBe(false);
   });
+});
 });
