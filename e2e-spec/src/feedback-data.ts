@@ -17,9 +17,6 @@ export const HELP_DESK_ASSISTANT_NAME = '社内ヘルプデスク';
 /** 追加学習の学習先にできるフォルダ（seed-demo。画面の名前は「社内規程・FAQ」）。 */
 export const FAQ_FOLDER_ID = 'd1000000000400080000000000000001';
 export const FAQ_FOLDER_NAME = '社内規程・FAQ';
-/** 学習先フォルダに紐づくデータが 1 件もないフォルダ（seed）。 */
-export const OTHER_FOLDER_ID = 'd1000000000400080000000000000002';
-export const OTHER_FOLDER_NAME = '営業ナレッジ（社内サーバー）';
 
 /** 更新日時を未来にして、更新日時の降順（既定）で必ず 1 ページ目に出るようにする。 */
 const FUTURE_OFFSET = "interval '1 hour'";

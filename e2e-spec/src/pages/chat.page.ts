@@ -3,9 +3,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 /** チャット画面（/dashboard・/chat/new・/chat/:roomId）の Page Object。 */
 
 export const DASHBOARD_PATH = '/dashboard';
-export const CHAT_NEW_PATH = '/chat/new';
 export const chatRoomPath = (roomId: string): string => `/chat/${roomId}`;
-export const chatViewerPath = (roomId: string): string => `/chat/viewer/${roomId}`;
 
 /** 画面の文言（public/i18n/ja.json の CHAT.*・HEADER.*。移植元の ja.json と同じ）。 */
 export const CHAT_TEXT = {

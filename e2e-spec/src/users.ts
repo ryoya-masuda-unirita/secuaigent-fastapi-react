@@ -53,16 +53,6 @@ export const USERS: Record<RoleName, SeedUser> = {
   },
 };
 
-/** 初回ログイン（パスワード設定が必要）のユーザー。 */
-export const FIRST_LOGIN_USER: SeedUser = {
-  tenantId: TENANT_ID,
-  loginId: 'first-login-user',
-  password: 'firstlogin@1234',
-  role: 'USER',
-  name: '初回ログインユーザー',
-  description: '初回ログイン（is_required_password_reset = true）',
-};
-
 /** パスワードの期限が切れたユーザー。 */
 export const EXPIRED_PASSWORD_USER: SeedUser = {
   tenantId: TENANT_ID,

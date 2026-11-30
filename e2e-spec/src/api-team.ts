@@ -1,5 +1,5 @@
 import type { APIRequestContext } from '@playwright/test';
-import { ApiError, createUser, deleteUser, type CreatedUser } from './api.ts';
+import { ApiError, createUser, type CreatedUser } from './api.ts';
 
 /**
  * 14_チーム管理用の API ヘルパー。チーム（グループ）と、その所属ユーザー・アシスタント・テンプレートを API で準備する。
@@ -187,16 +187,6 @@ export async function createUsers(
 ): Promise<CreatedUser[]> {
   const indexes = Array.from({ length: count }, (_, index) => index);
   return Promise.all(indexes.map((index) => createUser(api, { loginId: loginIdFor(index), name: nameFor(index), activate: false })));
-}
-
-/**
- * まとめて作ったユーザーを消す。
- *
- * @param api テナント管理者でログイン済みの APIRequestContext
- * @param users 消すユーザー
- */
-export async function deleteUsers(api: APIRequestContext, users: Pick<CreatedUser, 'loginId'>[]): Promise<void> {
-  await Promise.all(users.map((user) => deleteUser(api, user)));
 }
 
 /**
