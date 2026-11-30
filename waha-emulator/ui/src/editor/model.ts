@@ -183,20 +183,24 @@ export const ECHO_PROPERTIES: Readonly<Record<string, string>> = {
   MODEL_NAME: 'echo',
 };
 
-/** 検索ノードを足したときの初期値。接続先は、書き換える前提の仮の値。 */
+/** 検索ノードの初期値。オンプレの学習と同じ Bedrock とベクトル DB を使う。 */
 const DEFAULT_RETRIEVAL_PROPERTIES: Record<string, string> = {
-  ...ECHO_PROPERTIES,
+  VENDOR: 'Bedrock',
+  URL: 'https://bedrock-runtime.ap-northeast-1.amazonaws.com',
+  API_KEY: '${BEDROCK_API_KEY}',
+  MODEL_NAME: 'amazon.titan-embed-text-v1',
   VDB_VENDOR: 'PostgreSQL(PGVector)',
-  VDB_URL: 'db.invalid:5432',
-  VDB_USER_NAME: 'user',
-  VDB_PASSWORD: 'password',
-  VDB_DATABASE_NAME: 'appdb',
-  VDB_TABLE_NAME: 'vectors',
+  VDB_URL: 'secuaigent-onprem-db:5432',
+  VDB_USER_NAME: 'secuaigent_onprem',
+  VDB_PASSWORD: '${SECUAIGENT_ONPREM_DB_PASSWORD}',
+  VDB_DATABASE_NAME: 'secuaigent_onprem',
+  VDB_TABLE_NAME: 'docs',
 };
 
-/** 埋め込みノードを足したときの初期値（検索と同じ仮の接続に、テナント ID を足す）。 */
+/** 埋め込みノードは確認用の Echo を既定にする。 */
 const DEFAULT_EMBEDDING_PROPERTIES: Record<string, string> = {
   ...DEFAULT_RETRIEVAL_PROPERTIES,
+  ...ECHO_PROPERTIES,
   TENANT_ID: 'tenant-default',
 };
 

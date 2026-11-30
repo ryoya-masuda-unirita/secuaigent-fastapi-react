@@ -148,8 +148,8 @@ export function SecretInput({ field, value, envVars, onChange }: SecretProps) {
             onChange={(event) => onChange(event.target.value)}
             className={FIELD_INPUT}
           />
-          <p className="mt-1 text-xs text-muted">
-            保存先が DB のときは、平文を書けません。環境変数を使ってください
+          <p role={value ? 'alert' : undefined} className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+            {field.name} は DB に平文で保存できません。「環境変数」に切り替えて名前を選んでください
           </p>
         </>
       )}
