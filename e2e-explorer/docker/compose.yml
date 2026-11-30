@@ -2,7 +2,7 @@
 # 巡回は削除・権限変更も実行するため、開発用のコンテナ（ルートの docker-compose.yml の secuaigent-*）
 # とは名前・ポート・データを分ける。データは tmpfs に置き、env:down で消える。
 # ポートはホストの 127.0.0.1 だけに出す。変えるときは E2E_*_PORT と explorer.config.json の target を合わせる。
-name: naw-e2e-explorer
+name: secuaigent-e2e-explorer
 
 x-backend-env: &backend-env
   DATABASE_URL: postgresql+asyncpg://root:root@postgres:5432/postgres
@@ -47,7 +47,7 @@ services:
     build:
       context: ../../server
       dockerfile: Dockerfile
-    image: naw-e2e-explorer-backend
+    image: secuaigent-e2e-explorer-backend
     environment: *backend-env
     command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
     depends_on:
@@ -66,7 +66,7 @@ services:
         condition: service_completed_successfully
 
   backend:
-    image: naw-e2e-explorer-backend
+    image: secuaigent-e2e-explorer-backend
     environment: *backend-env
     ports:
       - "127.0.0.1:${E2E_BACKEND_PORT:-58000}:8000"

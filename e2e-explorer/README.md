@@ -138,7 +138,8 @@ npm run env:down                                          # 破棄（データ�
 | `frontend` | 今の `client/` を Vite の開発サーバーで動かす（`client/Dockerfile.dev`。ルートの開発環境と同じ） | `127.0.0.1:55173` |
 
 - frontend を開発サーバーで動かすのは、React の開発時の警告もコンソールのエラーとして拾うためです
-- compose のプロジェクト名は `naw-e2e-explorer` です。ルートの `docker-compose.yml`（`secuaigent-postgres` など）とは名前・ポート・データが別で、**既存のローカル環境には触れません**
+- compose のプロジェクト名は `secuaigent-e2e-explorer` です。ルートの `docker-compose.yml`（`secuaigent-postgres` など）とは名前・ポート・データが別で、**既存のローカル環境には触れません**
+  - プロジェクト名は #664 で `naw-e2e-explorer` から変えました。旧名の環境が残っていたら、`docker compose -p naw-e2e-explorer down -v --remove-orphans` と `docker image rm naw-e2e-explorer-backend` で消します
 - ユーザー一括登録の SQS リスナーは止めています（LocalStack が要るため）
 - **安全策**: 対象の URL がローカル（`localhost`・`127.0.0.1`・`::1`）以外なら、`--allow-non-local-target` を付けない限り巡回を始めません。dev・本番の環境には向けないでください
 
@@ -215,7 +216,7 @@ shards/<担当範囲>/
 
 ```
 npm run explore:all
-  ├─ 専用環境の起動（docker compose: プロジェクト名 naw-e2e-explorer）
+  ├─ 専用環境の起動（docker compose: プロジェクト名 secuaigent-e2e-explorer）
   │    PostgreSQL → alembic でマイグレーション → server/seed.sql を投入 → backend → frontend
   │    担当範囲ごとのテナント（e2e-<担当範囲>）とユーザーを作る
   ├─ 担当範囲（画面のまとまり × 権限）を、並列数ぶんのワーカーで巡回
@@ -321,7 +322,7 @@ npm run explore:all
 | `tenants.perShard` / `prefix` | 担当範囲ごとにテナントを作るか / テナント ID の接頭辞 | true / `e2e-` |
 | `roles` | 権限（`anonymous: true` または `loginId`・`password`・`sourceTenantId`） | anonymous・admin・user |
 | `groups` | 画面のまとまり（`id`・`description`・`startPath`・`include`・`roles`） | 上の 9 つ |
-| `environment.composeFile` / `projectName` | 専用環境 | `docker/compose.yml` / `naw-e2e-explorer` |
+| `environment.composeFile` / `projectName` | 専用環境 | `docker/compose.yml` / `secuaigent-e2e-explorer` |
 
 表に収まらないものです。
 

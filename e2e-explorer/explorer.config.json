@@ -233,6 +233,6 @@
   ],
   "environment": {
     "composeFile": "docker/compose.yml",
-    "projectName": "naw-e2e-explorer"
+    "projectName": "secuaigent-e2e-explorer"
   }
 }

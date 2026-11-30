@@ -74,7 +74,7 @@ npm run merge -- a/results.json b/results.json      # 別々に流した結果�
 Waha! のエミュレーターのポートは、画面のポートの +1〜+5（既定は 55274〜55278）になります。そのため、**画面のポートは 10 以上離してください**。先頭は `E2E_SPEC_WAHA_PORT` で変えられます。
 
 ```bash
-E2E_SPEC_PROJECT=naw-e2e-spec-b E2E_SPEC_FRONTEND_PORT=55283 E2E_SPEC_BACKEND_PORT=58101 E2E_SPEC_REPORT_DIR=reports/b npm run spec:all
+E2E_SPEC_PROJECT=secuaigent-e2e-spec-b E2E_SPEC_FRONTEND_PORT=55283 E2E_SPEC_BACKEND_PORT=58101 E2E_SPEC_REPORT_DIR=reports/b npm run spec:all
 ```
 
 ### 新しいカテゴリのテストを書く・NG を調べる
@@ -101,7 +101,7 @@ E2E_SPEC_PROJECT=naw-e2e-spec-b E2E_SPEC_FRONTEND_PORT=55283 E2E_SPEC_BACKEND_PO
 | `E2E_SPEC_BASE_URL` / `E2E_SPEC_API_URL` | `http://localhost:<上のポート>` | 画面 / API の URL（ローカル以外は拒否） |
 | `E2E_SPEC_WORKERS` | 2 | テストの並列数 |
 | `E2E_SPEC_REPORT_DIR` | `reports/latest` | 集計・スクリーンショット・trace の出力先 |
-| `E2E_SPEC_PROJECT` | `naw-e2e-spec` | compose のプロジェクト名（ネットワーク・ボリューム・backend のイメージ名が分かれる） |
+| `E2E_SPEC_PROJECT` | `secuaigent-e2e-spec` | compose のプロジェクト名（ネットワーク・ボリューム・backend のイメージ名が分かれる） |
 
 ## 集計の見方
 
@@ -119,9 +119,10 @@ E2E_SPEC_PROJECT=naw-e2e-spec-b E2E_SPEC_FRONTEND_PORT=55283 E2E_SPEC_BACKEND_PO
 
 ## 専用環境
 
-`docker/compose.yml` を、**別のプロジェクト名 `naw-e2e-spec`・別ポート**で起動します。中身は、backend・frontend・PostgreSQL・Redis・LocalStack・LLM のモックです。デモデータ（`server/seed.sql` + `server/seed-demo.sql`）が入ります。
+`docker/compose.yml` を、**別のプロジェクト名 `secuaigent-e2e-spec`・別ポート**で起動します。中身は、backend・frontend・PostgreSQL・Redis・LocalStack・LLM のモックです。デモデータ（`server/seed.sql` + `server/seed-demo.sql`）が入ります。
 
-- 既存の開発用コンテナ（`secuaigent-*`）・`e2e-explorer`（55173/58000）には触れません。ネットワーク・ボリューム・イメージ名（`naw-e2e-spec-backend`）も別です
+- 既存の開発用コンテナ（ルートの `docker-compose.yml` の `secuaigent-postgres` など）・`e2e-explorer`（55173/58000）には触れません。ネットワーク・ボリューム・イメージ名（`secuaigent-e2e-spec-backend`）も別です
+- プロジェクト名は #664 で `naw-e2e-spec` から変えました。旧名の環境が残っていたら、`docker compose -p naw-e2e-spec down -v --remove-orphans` と `docker image rm naw-e2e-spec-backend` で消します（`E2E_SPEC_PROJECT` で付けた別名の環境は、その名前で消します）
 - ホストに公開するのは、画面（`127.0.0.1:55273`）と backend（`127.0.0.1:58100`）だけです
 - `env:up` は、標準の seed に無いシステム管理者（`system-admin`、`docker/spec-seed.sql`）を追加します
 - **安全策**: 実行先の URL がローカル（`localhost`・`127.0.0.1`・`::1`）以外のときは、起動もテストも拒否します（テストはデータを作成・削除するため）
@@ -141,7 +142,7 @@ E2E_SPEC_PROJECT=naw-e2e-spec-b E2E_SPEC_FRONTEND_PORT=55283 E2E_SPEC_BACKEND_PO
 | 一般ユーザー（`user`） | `user01` | `user01@1234` |
 | グループ管理者「営業部」（`groupAdmin`） | `tanaka` | `admin@1234` |
 
-ほかに seed.sql の `first-login-user`（初回ログイン）・`expired-password-user`（パスワード期限切れ）があります（`FIRST_LOGIN_USER`・`EXPIRED_PASSWORD_USER`。**読むだけ**で使う）。
+ほかに seed.sql の `expired-password-user`（パスワード期限切れ）があります（`EXPIRED_PASSWORD_USER`。**読むだけ**で使う）。
 
 ## テストの書き方（他のカテゴリを担当するエージェント向け）
 

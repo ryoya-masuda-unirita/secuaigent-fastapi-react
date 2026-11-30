@@ -23,7 +23,7 @@ export const API_URL = process.env.E2E_SPEC_API_URL ?? `http://localhost:${BACKE
  * compose のプロジェクト名。複数のワークツリー・エージェントが同時に専用環境を起動するときは、
  * 環境ごとに変える（ポートも変える）。ネットワーク・ボリューム・イメージ名がこの名前で分かれる。
  */
-export const COMPOSE_PROJECT_NAME = process.env.E2E_SPEC_PROJECT ?? 'naw-e2e-spec';
+export const COMPOSE_PROJECT_NAME = process.env.E2E_SPEC_PROJECT ?? 'secuaigent-e2e-spec';
 /** backend のイメージ名。プロジェクトごとに分け、別のワークツリーのビルドとタグが衝突しないようにする。 */
 export const BACKEND_IMAGE_NAME = `${COMPOSE_PROJECT_NAME}-backend`;
 export const COMPOSE_FILE = path.join(MODULE_ROOT, 'docker', 'compose.yml');

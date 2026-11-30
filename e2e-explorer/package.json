@@ -1,5 +1,5 @@
 {
-  "name": "naw-e2e-explorer",
+  "name": "secuaigent-e2e-explorer",
   "private": true,
   "version": "0.1.0",
   "description": "画面操作を再帰的にたどってバグの疑いを検出する E2E 探索ハーネス",
