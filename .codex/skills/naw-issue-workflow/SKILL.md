@@ -62,8 +62,8 @@ gh issue view {番号} --json projectItems --jq '.projectItems | length'
 # 0 の場合は Step 2 が失敗しているので、原因を確認してから再実行する
 
 # Step 3: Issue 開始スクリプトで最新化・ブランチ作成・linked branch 反映・In Progress 移動まで自動化
-bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh issue-{番号}           # NAW なし
-bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh issue-{番号}-NAW-XXXX  # NAW あり
+bash scripts/issue/start_issue.sh issue-{番号}           # NAW なし
+bash scripts/issue/start_issue.sh issue-{番号}-NAW-XXXX  # NAW あり
 
 # Step 4: docs ディレクトリと 00_チケット内容.md を作成してコミット
 mkdir -p docs/issue-{番号}           # NAW なし
@@ -117,7 +117,7 @@ feature/issue-X-NAW-XXXX
 - `07_gitコミット.md`
 - `08_動作確認.md`
 
-テンプレートと記載ルールは [references/doc-templates.md](references/doc-templates.md) を読むこと。
+テンプレートと記載ルールは [scripts/issue/doc-templates.md](../../../scripts/issue/doc-templates.md) を読むこと。
 
 ## 承認フロー
 
@@ -174,8 +174,8 @@ code-review 指摘への対応: 🔴 致命的は必ず修正、🟡 注意・�
 Issue 開始時は次を優先して使う。
 
 ```bash
-bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh issue-12
-bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh issue-12-NAW-1234
+bash scripts/issue/start_issue.sh issue-12
+bash scripts/issue/start_issue.sh issue-12-NAW-1234
 ```
 
 このスクリプトは以下を行う。
@@ -188,13 +188,13 @@ bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh issue-12-NAW-1234
 `docs/issue-*` の雛形だけ先に作るときは次を使う。
 
 ```bash
-bash .codex/skills/naw-issue-workflow/scripts/scaffold_issue_docs.sh issue-12
+bash scripts/issue/scaffold_issue_docs.sh issue-12
 ```
 
 NAW チケット付き:
 
 ```bash
-bash .codex/skills/naw-issue-workflow/scripts/scaffold_issue_docs.sh issue-12-NAW-1234
+bash scripts/issue/scaffold_issue_docs.sh issue-12-NAW-1234
 ```
 
 このスクリプトは以下を行う。

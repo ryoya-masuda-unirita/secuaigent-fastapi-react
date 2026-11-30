@@ -70,10 +70,10 @@ gh project item-add 3 --owner ryoya-masuda-unirita \
 gh issue view {番号} --json projectItems --jq '.projectItems | length'
 
 # Step 3: Issue 開始スクリプト
-bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh issue-{番号}
+bash scripts/issue/start_issue.sh issue-{番号}
 
 # Step 4: docs 雛形生成
-bash .codex/skills/naw-issue-workflow/scripts/scaffold_issue_docs.sh issue-{番号}
+bash scripts/issue/scaffold_issue_docs.sh issue-{番号}
 ```
 
 - プロジェクト番号: `3`
@@ -118,7 +118,7 @@ feature/issue-X-NAW-XXXX
 - `07_gitコミット.md`
 - `08_動作確認.md`
 
-テンプレートと記載ルールは [naw-issue-workflow/references/doc-templates.md](../naw-issue-workflow/references/doc-templates.md) を読むこと。frontend 固有の追記として、以下を含める。
+テンプレートと記載ルールは [scripts/issue/doc-templates.md](../../../scripts/issue/doc-templates.md) を読むこと。frontend 固有の追記として、以下を含める。
 
 - `02_基本設計.md` の移植方針には `client/AGENTS.md` の Angular → React 対応表に沿った変換方針を書く
 - `03_詳細設計.md` には参照する Angular テンプレート、移行先の React コンポーネント、必要な CSS / i18n 資産を具体化する
@@ -175,8 +175,8 @@ code-review 指摘への対応: 🔴 致命的は必ず修正、🟡 注意・�
 backend 用と同じスクリプトを流用する。
 
 ```bash
-bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh issue-12
-bash .codex/skills/naw-issue-workflow/scripts/scaffold_issue_docs.sh issue-12
+bash scripts/issue/start_issue.sh issue-12
+bash scripts/issue/scaffold_issue_docs.sh issue-12
 ```
 
 ## PR / Projects 自動反映

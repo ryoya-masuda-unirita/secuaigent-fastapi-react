@@ -31,16 +31,10 @@ Codex は、**PR 作成タスクを受けたら `gh pr create` で終了して�
 
 ## Projects 同期ワークフローの復旧
 
-PR 作成後に `.github/workflows/project-status-sync.yml` が `PROJECT_PAT` 未設定で失敗した場合は、Codex はこの手順で対応する。
+PR 作成後に `.github/workflows/project-status-sync.yml` が失敗した場合は、[scripts/issue/README.md の「PROJECT_PAT」](../../../scripts/issue/README.md) の手順で原因を確認する。
 
-```bash
-gh secret set PROJECT_PAT --body "$(gh auth token)"
-gh run rerun <run-id>
-```
-
-- `secrets.PROJECT_PAT` が未設定だと GitHub Projects v2 の操作権限が不足し、自動ステータス移動が失敗する
-- `gh auth token` で現在の認証トークンを secret として登録すれば解決できる
-- secret は一度登録すれば以降は不要。ただしトークン失効時は再設定する
+- `PROJECT_PAT` が未登録・期限切れ・権限不足なら、権限を絞った fine-grained PAT の作成と登録をユーザーに依頼する（secret の登録・変更は Codex が行わない）
+- 個人の gh トークンを登録する `gh secret set PROJECT_PAT --body "$(gh auth token)"` は、権限が広く期限がないため使わない（理由は README）
 
 ## ベースブランチ
 
@@ -94,9 +88,9 @@ Codex は PR 作成後、ベースブランチ差分に対して自分でコー�
 - まず次を実行してレビュー対象を確定する
 
 ```bash
-bash .codex/skills/naw-pr-workflow/scripts/prepare_code_review.sh issue-45
-bash .codex/skills/naw-pr-workflow/scripts/prepare_code_review.sh issue-45-NAW-1234
-bash .codex/skills/naw-pr-workflow/scripts/prepare_code_review.sh issue-45 feature/issue-44
+bash scripts/issue/prepare_code_review.sh issue-45
+bash scripts/issue/prepare_code_review.sh issue-45-NAW-1234
+bash scripts/issue/prepare_code_review.sh issue-45 feature/issue-44
 ```
 
 - 上記スクリプトの出力から `CODE_REVIEW_MD` と `MERGE_BASE` を取得し、`git diff <MERGE_BASE>` を読んでレビューする
@@ -159,6 +153,24 @@ PR 作成タスクを受けたときの Codex の標準手順:
 6. 必要なら PR 本文を更新
 
 この 1〜6 をまとめて完了させる。レビューだけ別タスク扱いにしない。
+
+## マージ判定と自動マージ
+
+PR を積み上げず、マージしてよい PR は AI が自動でマージする。次の条件を**すべて**満たしたときだけマージする。1つでも満たさなければマージせず、理由を報告する。
+
+1. ベースが `develop` である（スタック PR は、親 PR がマージされ、ベースが `develop` に切り替わってから判定する）
+2. CI の全ジョブが完了して成功している（`gh pr checks <PR番号> --watch`。pending / failure ではマージしない。Project ステータス同期の失敗だけは原因を確認したうえで例外）
+3. PR の差分を自分で読んでレビューした（移植元との一致、テストが修正を検証しているか、スコープ外の変更がないか。code-review.md を鵜呑みにしない）
+4. `code-review.md` に未対応の 🔴 がない
+5. `08_動作確認.md` に未確認事項が残っていない（残っていれば人に確認する）
+
+```bash
+gh pr merge <PR番号> --repo ryoya-masuda-unirita/secuaigent-fastapi-react --merge
+```
+
+- マージ方式は従来どおり merge commit（`--merge`）
+- マージ後、`develop` の CI が通ったことを確認する
+- ブランチ保護（必須チェック）がないため、`--auto` は CI を待たず即マージする。`--auto` は使わず、上の確認を済ませてから `--merge` する
 
 ## 動作確認のスクリーンショット
 

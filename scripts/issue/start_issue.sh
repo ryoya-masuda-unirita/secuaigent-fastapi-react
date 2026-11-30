@@ -5,9 +5,9 @@ set -euo pipefail
 if [[ $# -lt 1 ]]; then
   cat <<'EOF' >&2
 Usage:
-  bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh issue-12
-  bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh issue-12-NAW-1234
-  bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh 12
+  bash scripts/issue/start_issue.sh issue-12
+  bash scripts/issue/start_issue.sh issue-12-NAW-1234
+  bash scripts/issue/start_issue.sh 12
 EOF
   exit 1
 fi

@@ -31,7 +31,7 @@ Codex は現在の作業ターンで「1. 対象Issueの選定」から順に処
 ### 1. 対象Issueの選定
 
 ```bash
-bash .codex/skills/naw-issue-loop/scripts/next_todo_issue.sh
+bash scripts/issue/next_todo_issue.sh
 ```
 
 - 出力が空の場合: 対象なし。「4. 停止判定」へ進み、ループを停止する
@@ -46,9 +46,9 @@ Issue1件分の「着手〜実装〜テスト〜PR作成〜code-review」一式�
 作業時は以下を守る。
 
 - 対象Issue番号を明確に保持する
-- `~/Documents/personal/secuaigent-fastapi-react` の `.codex/skills/naw-issue-workflow/SKILL.md` と `.codex/skills/naw-issue-workflow/references/doc-templates.md` を読んで、そこに書かれた手順（起票済みIssueへの着手〜ドキュメント作成〜実装〜テスト〜PR作成）に従うこと
+- `~/Documents/personal/secuaigent-fastapi-react` の `.codex/skills/naw-issue-workflow/SKILL.md` と `scripts/issue/doc-templates.md` を読んで、そこに書かれた手順（起票済みIssueへの着手〜ドキュメント作成〜実装〜テスト〜PR作成）に従うこと
 - 以下の**このフロー独自の上書きルール**を適用すること（`naw-issue-workflow` のデフォルトと異なる部分なので読み違えないようにする）:
-  1. **着手前に必ず `gh issue view {番号} --json title,body` でIssue本文を確認し、`NAW-XXXX` 形式の元チケット参照があるかを判定すること。** その上で `bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh` を次のいずれかの引数で実行する（このスクリプトが `develop` の最新化・`feature/issue-*` ブランチの作成・checkout・linked branch反映・`In Progress`移動をすべて行う。これを飛ばして直接 `git checkout -b` 等をしないこと）
+  1. **着手前に必ず `gh issue view {番号} --json title,body` でIssue本文を確認し、`NAW-XXXX` 形式の元チケット参照があるかを判定すること。** その上で `bash scripts/issue/start_issue.sh` を次のいずれかの引数で実行する（このスクリプトが `develop` の最新化・`feature/issue-*` ブランチの作成・checkout・linked branch反映・`In Progress`移動をすべて行う。これを飛ばして直接 `git checkout -b` 等をしないこと）
      - NAW番号の記載なし: `issue-{番号}`（→ `feature/issue-{番号}` ブランチ、`docs/issue-{番号}/`）
      - `NAW-XXXX` の記載あり: `issue-{番号}-NAW-XXXX`（→ `feature/issue-{番号}-NAW-XXXX` ブランチ、`docs/issue-{番号}-NAW-XXXX/`）
      - `naw-issue-batch` で自動起票したIssue（#64, #66〜#72等）は元チケット参照がないため、通常は `issue-{番号}` のみになる想定

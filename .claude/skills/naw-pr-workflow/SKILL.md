@@ -17,6 +17,13 @@ description: Use when preparing a pull request for secuaigent-fastapi-react, inc
 - PR 作成後は `.github/workflows/project-status-sync.yml` により対応 Issue が `Review` へ自動反映される前提で確認する
 - `Closes #XX` により、PR マージ時に Issue がクローズされ GitHub Projects の `Done` へ自動反映される前提で確認する
 
+## Projects 同期ワークフローの復旧
+
+PR 作成後に `.github/workflows/project-status-sync.yml` が失敗した場合は、[scripts/issue/README.md の「PROJECT_PAT」](../../../scripts/issue/README.md) の手順で原因を確認する。
+
+- `PROJECT_PAT` が未登録・期限切れ・権限不足なら、権限を絞った fine-grained PAT の作成と登録をユーザーに依頼する（secret の登録・変更は Claude が行わない）
+- 個人の gh トークンを登録する `gh secret set PROJECT_PAT --body "$(gh auth token)"` は、権限が広く期限がないため使わない（理由は README）
+
 ## ベースブランチ
 
 `gh pr create` のベースブランチは、そのブランチを切り出した元ブランチを指定する。
@@ -61,6 +68,13 @@ Closes #XX
 ## `code-review.md`
 
 `/code-review` 実行後、結果を `docs/issue-X/code-review.md`（NAW チケットあり: `docs/issue-X-NAW-XXXX/code-review.md`）にまとめる。各指摘に対して対応した場合はその説明、対応しない場合はその理由を記載する。
+
+レビューの対象（`code-review.md` の場所とベースブランチとの merge-base）は、Codex と同じスクリプトで確かめられる。
+
+```bash
+bash scripts/issue/prepare_code_review.sh issue-45
+bash scripts/issue/prepare_code_review.sh issue-45 feature/issue-44   # スタック PR
+```
 
 ```markdown
 # code-review 結果

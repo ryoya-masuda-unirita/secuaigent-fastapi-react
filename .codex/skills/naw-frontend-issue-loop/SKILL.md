@@ -28,7 +28,7 @@ Codex は現在の作業ターンで「1. 対象 Issue の選定」から順に�
 ### 1. 対象 Issue の選定
 
 ```bash
-bash .codex/skills/naw-frontend-issue-loop/scripts/next_todo_frontend_issue.sh
+bash scripts/issue/next_todo_frontend_issue.sh
 ```
 
 - 出力が空の場合: 対象なし。停止する
@@ -41,10 +41,10 @@ bash .codex/skills/naw-frontend-issue-loop/scripts/next_todo_frontend_issue.sh
 Issue 1件分の「着手〜実装〜テスト〜PR作成〜code-review」を Codex が実行する。
 
 - 対象 Issue 番号を明確に保持する
-- `.codex/skills/naw-frontend-issue-workflow/SKILL.md` と `.codex/skills/naw-issue-workflow/references/doc-templates.md` を読み、手順に従う
+- `.codex/skills/naw-frontend-issue-workflow/SKILL.md` と `scripts/issue/doc-templates.md` を読み、手順に従う
 - 以下のこのフロー独自の上書きルールを適用する
   1. 着手前に必ず `gh issue view {番号} --json title,body,labels` で本文とラベルを確認し、`frontend-port` ラベルが付いていることを確認する
-  2. その上で `bash .codex/skills/naw-issue-workflow/scripts/start_issue.sh issue-{番号}` を実行する
+  2. その上で `bash scripts/issue/start_issue.sh issue-{番号}` を実行する
   3. 第1承認・第2承認は省略し、常に全自動で進めてよい
   4. 自動テストは `npm run test`, `npm run lint`, `npm run type-check` を実行する
   5. 依存する backend API が未実装なら、無理にモックで成立させず BLOCKED として終了する

@@ -138,8 +138,9 @@ gh variable set PROJECT_NAME --body "naw-fastapi"
 # bootstrap で作った state 用バケット名（deploy-infra.yml の terraform init と plan/apply で使う。未登録だとインフラのジョブは失敗する）
 gh variable set TF_STATE_BUCKET --body "$(terraform -chdir=../../bootstrap output -raw state_bucket_name)"
 
-# GitHub Projects 連携用(project-status-sync.yml が使用。デプロイとは別用途。未登録なら要発行)
-gh secret set PROJECT_PAT --body "<repo・project 権限を持つ Personal Access Token>"
+# GitHub Projects 連携用(project-status-sync.yml が使用。デプロイとは別用途)。
+# 作るトークンの権限と登録手順は scripts/issue/README.md の「PROJECT_PAT」を参照（gh auth token は登録しない）
+gh secret set PROJECT_PAT  # プロンプトに fine-grained PAT を貼り付ける
 ```
 
 - 登録済みかどうかは、`gh secret list` / `gh variable list` で確認できる
