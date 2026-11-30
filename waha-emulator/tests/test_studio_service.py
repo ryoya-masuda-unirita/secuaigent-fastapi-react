@@ -479,3 +479,36 @@ def test_service_masks_retrieval_node_password_in_config_properties(
 
     stored = (tmp_path / "rag-check.json").read_text(encoding="utf-8")
     assert '"VDB_PASSWORD": "password"' in stored
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_service_deletes_unloadable_saved_workflow_and_allows_recreate(
+    tmp_path: Path, version: int
+) -> None:
+    """保存先に残った版 3 以外の定義は、一覧に出ないが削除でき、同じ ID・サービス ID で版 3 を作り直せること"""
+    store = GraphStore(tmp_path)
+    old = flow_data("sample-echo")
+    old["version"] = version
+    store.write("sample-echo", old)
+    service, registry = _service(tmp_path)
+    service.load()
+    assert service.list_workflows() == []
+    with pytest.raises(StudioConflictError):
+        service.create(flow_data("sample-echo"))
+
+    service.delete("sample-echo")
+    service.create(flow_data("sample-echo"))
+
+    assert [w["id"] for w in service.list_workflows()] == ["sample-echo"]
+    assert isinstance(_resolved(registry, "sample-echo"), FlowWorkflow)
+
+
+@pytest.mark.parametrize("graph_id", ["none", "Not_Valid!"])
+def test_service_delete_missing_or_invalid_id_is_not_found(
+    tmp_path: Path, graph_id: str
+) -> None:
+    """保存先にない ID・形の不正な ID の削除は、見つからないエラーになること"""
+    service, _ = _service(tmp_path)
+
+    with pytest.raises(StudioNotFoundError):
+        service.delete(graph_id)

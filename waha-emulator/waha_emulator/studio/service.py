@@ -23,9 +23,9 @@ from waha_emulator.studio.db_store import ServiceIdConflictError
 from waha_emulator.studio.engine import FlowWorkflow, RunTrace
 from waha_emulator.studio.flow import FlowDefinition, compile_flow, parse_flow
 from waha_emulator.studio.store import ChangeAction, GraphStore, WorkflowStore
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.studio.validation import GRAPH_ID_PATTERN, GraphError
 from waha_emulator.workflow_config import WorkflowDefinition
-from waha_emulator.workflows.base import Workflow, WorkflowError, WorkflowRequest
+from waha_emulator.workflows.base import Workflow, WorkflowRequest
 from waha_emulator.workflows.registry import WorkflowRegistry
 from waha_emulator.workflows.resolution import (
     ModelSummary,
@@ -397,12 +397,12 @@ def restore_masked_values(data: Any, stored: Mapping[str, Any]) -> Any:
 
 
 async def _run_with_trace(workflow: Workflow, request: WorkflowRequest) -> RunTrace:
-    """ワークフローを動かし、ノードごとの記録を返す（FlowWorkflow 以外は記録なし）。
+    """ワークフローを動かし、ノードごとの記録を返す。
 
     Parameters
     ----------
     workflow : Workflow
-        動かすワークフロー。
+        動かすワークフロー（保存したワークフローの登録。FlowWorkflow のはず）。
     request : WorkflowRequest
         入力。
 
@@ -410,13 +410,17 @@ async def _run_with_trace(workflow: Workflow, request: WorkflowRequest) -> RunTr
     -------
     RunTrace
         出力（失敗したら理由）と記録。
+
+    Raises
+    ------
+    TypeError
+        登録が FlowWorkflow でないとき（保存したワークフローの登録が食い違っている）。
     """
-    if isinstance(workflow, FlowWorkflow):
-        return await workflow.run_traced(request)
-    try:
-        return RunTrace(await workflow.run(request), None, [])
-    except WorkflowError as e:
-        return RunTrace(None, str(e), [])
+    if not isinstance(workflow, FlowWorkflow):
+        raise TypeError(
+            f"保存したワークフローの登録が FlowWorkflow ではありません: {workflow!r}"
+        )
+    return await workflow.run_traced(request)
 
 
 class StudioService:
@@ -702,10 +706,17 @@ class StudioService:
             ワークフローがないとき。
         """
         with self._lock:
-            if graph_id not in self._graphs:
+            if graph_id in self._graphs:
+                self._store.delete(graph_id)
+                self._deactivate(graph_id)
+                return
+            # 読み込めなかった定義（版 3 以外・不正な定義）も、保存先にあれば消す。
+            # 残っていると、同じ ID・サービス ID で作り直せないため
+            if GRAPH_ID_PATTERN.fullmatch(graph_id) is None or not self._store.exists(
+                graph_id
+            ):
                 raise StudioNotFoundError(graph_id)
             self._store.delete(graph_id)
-            self._deactivate(graph_id)
 
     def import_files(self, source: GraphStore) -> int:
         """JSON ファイルのワークフローのうち、保存場所にまだない ID のものを取り込む。

@@ -783,7 +783,10 @@ def parse_flow(data: Any) -> FlowDefinition:
     version = data.get("version")
     # 3.0 や True を、3 として通さない（bool は int の仲間のため、型で確かめる）
     if type(version) is not int or version != FLOW_VERSION:
-        raise GraphError(f"未対応の version です（このデータは {FLOW_VERSION}）")
+        raise GraphError(
+            f"未対応の version です（このデータは {FLOW_VERSION}）。"
+            f"画面で版 {FLOW_VERSION} として作り直してください"
+        )
     flow_id = data.get("id")
     if not isinstance(flow_id, str) or GRAPH_ID_PATTERN.fullmatch(flow_id) is None:
         raise GraphError("id は英小文字・数字・-・_ の 1〜64 文字にしてください")
