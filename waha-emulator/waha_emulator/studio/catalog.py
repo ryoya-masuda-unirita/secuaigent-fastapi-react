@@ -15,7 +15,7 @@ from waha_emulator.studio.properties import (
     GENERATIVE_AI_RESERVED,
     RETRIEVAL_RESERVED,
 )
-from waha_emulator.studio.service import is_secret_name
+from waha_emulator.studio.secrets import is_secret_name
 
 # 画面の「環境変数から選ぶ」に出す名前の末尾。接続の設定に使いそうなものだけに絞る
 # （エミュレーターの内部の設定（WAHA_* の URL など）や、ベースイメージの GPG_KEY まで並べないため）
