@@ -69,9 +69,6 @@
     "ignoreConsole": [
       "^Failed to load resource",
       "^\\[API\\] (Bad Request|Unauthorized|Forbidden|Unprocessable Entity|Too Many Requests):"
-    ],
-    "placeholderMarkers": [
-      "未移植: "
     ]
   },
   "crawl": {

@@ -156,7 +156,7 @@ shards/<担当範囲>/
   artifacts/           スクリーンショット（screenshot-*.png）と trace（trace-*.zip）
 ```
 
-- **担当範囲の表**: 状態・操作の数、共有で飛ばした操作、担当外への遷移、時間、仮画面の数、**終了理由**が載っています
+- **担当範囲の表**: 状態・操作の数、共有で飛ばした操作、担当外への遷移、時間、**終了理由**が載っています
   - 終了理由の `queue-empty` は、たどれる状態をたどり切ったことを表します
   - `max-actions`・`max-minutes` は、上限で止めたことを表します。調べ残しがあります
   - `error` は、途中で止まったことを表します
@@ -275,7 +275,7 @@ npm run explore:all
 
 `explorer.config.json` の `groups`（画面のまとまり）と `roles`（権限）で決まります。`npm run shards` で一覧を見られます。
 
-`client/` の全画面のルート（`client/src/routes/index.tsx`。多くは「未移植」の仮画面）に合わせて、次の 9 つのまとまりに分け、権限と組み合わせた 15 の担当範囲があります。
+`client/` の全画面のルート（`client/src/routes/index.tsx`）に合わせて、次の 9 つのまとまりに分け、権限と組み合わせた 15 の担当範囲があります。
 
 - `auth`: 起点 `/auth/login`、範囲 `^/auth(/login)?$`。権限は未ログイン
 - `account`: 起点 `/auth/password/reset`、範囲 `^/auth/password/reset$`。権限は未ログイン・管理者・一般
@@ -292,16 +292,6 @@ npm run explore:all
 - `admin-tenant`: 起点 `/admin/tenant`、範囲は `/admin/tenant`・`management` 配下。権限は管理者
 
 権限は 3 つです。seed にある `ADMIN`（テナント管理者 `admin`）と `USER`（一般ユーザー `user01`。グループ管理者ではない）、未ログインです。`SYSTEM` 権限のユーザーとグループ管理者は seed にないため、対象外です。ログインする 13 の担当範囲は、`e2e-<担当範囲>` のテナントを持ちます。
-
-#### 未移植の仮画面の扱い
-
-移植が終わっていない画面は、「未移植: 〇〇（#番号）」と出す仮画面（`NotPortedPage`）です。仮画面は製品の画面ではないため、`oracle.placeholderMarkers`（既定 `未移植: `）を含む画面では、次のように扱います。
-
-- 「操作しても何も起きない」「操作できる要素がない」は、疑いにしません
-- 表示崩れ・axe は、画面ごとに同じ枠（サイドバー・ヘッダー）が出るだけなので、場所を `[未移植の仮画面]` に 1 つにまとめて記録します。枠そのものの不具合は見つかります
-- API のエラー・コンソールのエラー・画面の例外は、仮画面でも疑いにします（仮画面の文字そのもののはみ出しだけは見ません）
-- 仮画面に着いた状態の数は、レポートの担当範囲の表の「仮画面」の列に出ます
-- 画面が移植されて仮画面でなくなれば、自動で通常の判定になります
 
 ## 設定（`explorer.config.json`）
 
@@ -321,7 +311,6 @@ npm run explore:all
 | `oracle.axe` / `axeImpacts` | axe を使うか / 記録する重大度 | true / critical・serious |
 | `oracle.viewports` | 表示崩れを見る画面幅 | 1280x800・375x812 |
 | `oracle.expectedHttp` | 想定内とする 4xx（下記） | 下記 |
-| `oracle.placeholderMarkers` | 画面の文字にこれが含まれたら、未移植の仮画面として扱う | `未移植: ` |
 | `oracle.ignoreConsole` | 無視するコンソールのメッセージ（正規表現。下記） | 下記 |
 | `crawl.inputKinds` | 入れる値の種類 | 下記 |
 | `crawl.defaultMaxLength` / `longLength` | maxlength のない欄の「最大」/ 長い文字列の長さ | 255 / 5000 |
