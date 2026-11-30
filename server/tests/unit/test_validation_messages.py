@@ -6,13 +6,14 @@ from typing import Annotated, Any
 
 import pytest
 from fastapi import FastAPI, Query
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from pydantic import AliasChoices, BaseModel, Field, ValidationError, field_validator
 
 import app.schemas
 
-from app.core.errors import register_exception_handlers, validation_error_message
+from app.core.errors import validation_error_message
 from app.core.validation_messages import RequestModel, ValidationMessages
+from tests.helpers import asgi_client, create_exception_test_app
 
 NAME_REQUIRED = "名前は必須です"
 NAME_SIZE = "名前は3文字以内で入力してください"
@@ -258,8 +259,7 @@ def _create_app() -> FastAPI:
     FastAPI
         テスト用アプリ。
     """
-    test_app = FastAPI()
-    register_exception_handlers(test_app)
+    test_app = create_exception_test_app()
 
     @test_app.get("/items")
     async def items(
@@ -311,9 +311,7 @@ def client() -> AsyncClient:
     AsyncClient
         テスト用クライアント。
     """
-    return AsyncClient(
-        transport=ASGITransport(app=_create_app()), base_url="http://test"
-    )
+    return asgi_client(_create_app())
 
 
 class TestValidationMessagesInApi:

@@ -5,35 +5,13 @@
 `docs/issue-460/08_動作確認.md` に記録する。
 """
 
-import importlib.util
-from pathlib import Path
-from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 from app.models.ai_model import AIModelEndpointType
 from app.models.tenant_endpoint import EndpointType
+from tests.helpers import load_migration
 
-_MIGRATION_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "alembic"
-    / "versions"
-    / "issue460_add_bedrock_embedding_endpoint_type.py"
-)
-
-
-def _load_migration() -> ModuleType:
-    """マイグレーションのファイルをモジュールとして読み込む。
-
-    Returns
-    -------
-    ModuleType
-        読み込んだマイグレーションのモジュール。
-    """
-    spec = importlib.util.spec_from_file_location("issue460", _MIGRATION_PATH)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+_MIGRATION_FILE = "issue460_add_bedrock_embedding_endpoint_type.py"
 
 
 def _executed(operation: str) -> list[str]:
@@ -49,7 +27,7 @@ def _executed(operation: str) -> list[str]:
     list[str]
         実行された SQL。
     """
-    module = _load_migration()
+    module = load_migration(_MIGRATION_FILE)
     with patch.object(module, "op", MagicMock()) as mock_op:
         getattr(module, operation)()
     return [call.args[0] for call in mock_op.execute.call_args_list]
@@ -57,7 +35,7 @@ def _executed(operation: str) -> list[str]:
 
 def test_revision_follows_issue442() -> None:
     """リビジョンが issue442 の次につながること"""
-    module = _load_migration()
+    module = load_migration(_MIGRATION_FILE)
 
     assert module.revision == "issue460"
     assert module.down_revision == "issue442"

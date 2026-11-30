@@ -6,12 +6,13 @@ from app.core.llm_client import EmbeddingResult
 from app.core.vector_store import VectorSearchResult
 from app.models.tenant_endpoint import EndpointType, TenantEndpoint
 from app.services.message_service import MessageService
-from tests.unit.test_embedding_selection_bedrock import (
+from tests.unit.rag_helpers import (
     MS,
-    _clients,
-    _rag_patches,
+    build_embedding_endpoint,
+    build_rag_assistant,
+    embedding_clients,
+    rag_patches,
 )
-from tests.unit.test_message_service import _embedding_endpoint, _rag_assistant
 
 
 def _vdb(endpoint: str) -> TenantEndpoint:
@@ -50,13 +51,13 @@ async def _run(vdb: TenantEndpoint) -> tuple[AsyncMock, AsyncMock, str]:
     tuple[AsyncMock, AsyncMock, str]
         pgvector の検索、Azure の検索の代わり、と、作られたコンテキスト。
     """
-    azure, bedrock, find_model = _clients()
+    azure, bedrock, find_model = embedding_clients()
     azure.return_value = EmbeddingResult(embedding=[0.1], tokens=1)
     pg_search = AsyncMock(
         return_value=[VectorSearchResult(content="資料", file_unique_id="f1")]
     )
     with (
-        _rag_patches([_embedding_endpoint()], azure, bedrock, find_model),
+        rag_patches([build_embedding_endpoint()], azure, bedrock, find_model),
         patch(
             f"{MS}.TenantEndpointRepository.find_by_tenant_id_and_type",
             new_callable=AsyncMock,
@@ -66,7 +67,7 @@ async def _run(vdb: TenantEndpoint) -> tuple[AsyncMock, AsyncMock, str]:
     ):
         azure_search = MagicMock()
         context, *_ = await MessageService._build_rag_context(
-            "tenant-1", _rag_assistant(), "質問", MagicMock()
+            "tenant-1", build_rag_assistant(), "質問", MagicMock()
         )
     return pg_search, azure_search, context
 

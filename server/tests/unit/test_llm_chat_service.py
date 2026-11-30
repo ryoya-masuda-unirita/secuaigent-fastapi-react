@@ -1,4 +1,3 @@
-import json
 from decimal import Decimal
 from typing import Any
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
@@ -14,6 +13,7 @@ from app.schemas.llm import LlmChatRequest, LlmChatTurn
 from app.schemas.message import ToolConfig
 from app.services.llm_chat_service import LlmChatService
 from app.models.user import User
+from tests.helpers import sse_events
 from tests.unit.asgi_disconnect import FakeSession, run_until_client_disconnects
 from collections.abc import AsyncIterator
 from collections.abc import Iterator
@@ -89,13 +89,19 @@ def _sse_events(body: str) -> list[dict[str, Any]]:
     """SSE本文の`data:`行をJSONとして読み、イベントの一覧へ変換する。
 
     移植元と同じく、イベント名の行(`event:`)は送られないことも併せて検証する。
+
+    Parameters
+    ----------
+    body : str
+        SSE のレスポンス本文。
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        送られた順のイベント。
     """
     assert "event:" not in body
-    return [
-        json.loads(line[len("data:") :].strip())
-        for line in body.splitlines()
-        if line.startswith("data:")
-    ]
+    return sse_events(body)
 
 
 class TestStreamChat:
