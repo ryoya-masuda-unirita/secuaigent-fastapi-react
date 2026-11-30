@@ -50,7 +50,8 @@ DEFAULT_SPLIT_LENGTH = 1000
 MAX_CHUNKS_PER_FILE = 2000
 MIN_SPLIT_LENGTH = 100
 MAX_SPLIT_LENGTH = 10000
-# 移植元 `MessageService.EMBEDDING_MODEL_NAME`。Azure の埋め込みのモデル名
+# 移植元 `MessageService.EMBEDDING_MODEL_NAME`。Azure の埋め込みのモデル名。ファイルのベクトル化と
+# RAG の質問の埋め込み（`message_service`）の両方で、テナントの接続先のモデル設定を見ずにこの固定名を使う
 AZURE_EMBEDDING_MODEL_NAME = "text-embedding-ada-002"
 _SENTENCE_BOUNDARY = re.compile(r"[。.!?！？]")
 _INTEGER = re.compile(r"[+-]?[0-9]+")

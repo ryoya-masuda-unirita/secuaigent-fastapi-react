@@ -4,6 +4,7 @@
 共通の部分をここに置く。
 """
 
+from app.core.library_stream_router import LIBRARY_USER_INSTRUCTION_PREFIX
 from app.core.llm_client import ChatMessage
 from app.core.llm_client import ToolConfig as CoreToolConfig
 from app.schemas.message import ToolConfig as SchemaToolConfig
@@ -95,4 +96,95 @@ def to_core_tool_configs(
             allowed_tools=tool.allowed_tools,
         )
         for tool in tools
+    ]
+
+
+def apply_additional_prompt(
+    messages: list[ChatMessage], additional_prompt: str | None
+) -> list[ChatMessage]:
+    """末尾から見て最後の"user"ロール発話の前に追加プロンプトを前置する。
+
+    移植元Java版`applyAdditionalPromptToLastUserTurn`に対応する。単純に配列末尾の
+    発話を書き換えるのではなく、末尾から遡って最初に見つかった"user"ロールの発話
+    （大文字小文字を区別しない）に適用する。該当する発話がない場合は何もしない。
+
+    Parameters
+    ----------
+    messages : list[ChatMessage]
+        会話履歴。
+    additional_prompt : str | None
+        前置きするプロンプト。未指定・空白のみなら何もしない。
+
+    Returns
+    -------
+    list[ChatMessage]
+        追加プロンプト適用後の会話履歴。
+    """
+    if not additional_prompt or not additional_prompt.strip():
+        return messages
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].role.lower() == "user":
+            updated = list(messages)
+            updated[index] = ChatMessage(
+                role=messages[index].role,
+                content=f"{additional_prompt}\n\n{messages[index].content}",
+            )
+            return updated
+    return messages
+
+
+def apply_library_instruction_to_last_user_turn(
+    messages: list[ChatMessage],
+) -> list[ChatMessage]:
+    """ライブラリ生成時のみ、末尾から見て最後の"user"ロール発話の先頭に固定の指示を前置する。
+
+    移植元Java版`applyLibraryInstructionToLastUserTurn`に対応する。
+    `apply_additional_prompt`で結合済みの発話にさらに被せる想定のため、必ずその後に呼ぶ。
+    また、添付ファイルの付与でcontentがマルチモーダルのリストになると文字列として
+    結合できなくなるため、添付ファイルの付与より前に呼ぶ。
+
+    Parameters
+    ----------
+    messages : list[ChatMessage]
+        会話履歴。
+
+    Returns
+    -------
+    list[ChatMessage]
+        指示前置後の会話履歴。該当する"user"ロール発話がない場合はそのまま返す。
+    """
+    for index in range(len(messages) - 1, -1, -1):
+        if messages[index].role.lower() == "user":
+            updated = list(messages)
+            updated[index] = ChatMessage(
+                role=messages[index].role,
+                content=f"{LIBRARY_USER_INSTRUCTION_PREFIX}{messages[index].content}",
+            )
+            return updated
+    return messages
+
+
+def downgrade_system_turns_to_user(messages: list[ChatMessage]) -> list[ChatMessage]:
+    """ライブラリ生成時、クライアント由来の"system"ロール発話を"user"へ降格する。
+
+    移植元Java版`CreateMessageContentViewModel.getChatHistoryMessages`のcreateLibrary分岐
+    （ルームのメッセージ送信）、および`buildSpringAiMessages`の`downgradeSystemToUser`
+    （LLMチャットAPI）に対応する。ライブラリ用システムプロンプトより後ろに別のsystem発話が
+    並ぶと出力形式が不安定になるため、クライアント由来のsystem発話はuserへ降格する。
+
+    Parameters
+    ----------
+    messages : list[ChatMessage]
+        会話履歴。
+
+    Returns
+    -------
+    list[ChatMessage]
+        system発話をuserへ降格した会話履歴。
+    """
+    return [
+        ChatMessage(role="user", content=message.content)
+        if message.role.lower() == "system"
+        else message
+        for message in messages
     ]

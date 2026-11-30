@@ -5,6 +5,7 @@ from sqlalchemy import text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.feedback_learning_operation_guard import (
+    LEGACY_UNKNOWN_STATE,
     FeedbackLearningOperationGuard,
 )
 from app.models.file import File
@@ -16,7 +17,8 @@ RUNNING = "RUNNING"
 SUCCEEDED = "SUCCEEDED"
 UNKNOWN = "UNKNOWN"
 CLEANUP_PENDING = "CLEANUP_PENDING"
-LEGACY_UNKNOWN = "LEGACY_UNKNOWN"
+# 値はモデルの既定値と同じ定数を使う（文字列を 2 か所に書かない）
+LEGACY_UNKNOWN = LEGACY_UNKNOWN_STATE
 
 # テーブル名はモデルから取る（モデルを import するため metadata にも登録され、テストの create_all が作る）
 _TABLE = FeedbackLearningOperationGuard.__tablename__

@@ -5,6 +5,10 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from app.core.llm_chat_support import (
+    apply_additional_prompt,
+    downgrade_system_turns_to_user,
+)
 from app.core.llm_client import ChatMessage
 from app.models.ai_model import AIModel, AIModelEndpointType
 from app.models.tenant_endpoint import EndpointType, TenantEndpoint
@@ -937,12 +941,12 @@ class TestStreamChatCreateLibrary:
 
 
 class TestApplyAdditionalPrompt:
-    """LlmChatService._apply_additional_prompt のテスト"""
+    """llm_chat_support.apply_additional_prompt のテスト（LLM チャット API 側）"""
 
     def test_returns_as_is_when_no_additional_prompt(self) -> None:
         """additionalPrompt未指定ならそのまま返すこと"""
         messages = [ChatMessage(role="user", content="こんにちは")]
-        assert LlmChatService._apply_additional_prompt(messages, None) == messages
+        assert apply_additional_prompt(messages, None) == messages
 
     def test_prepends_to_last_user_turn(self) -> None:
         """末尾がuserロールの場合、その発話に前置すること"""
@@ -950,7 +954,7 @@ class TestApplyAdditionalPrompt:
             ChatMessage(role="system", content="system prompt"),
             ChatMessage(role="user", content="質問1"),
         ]
-        result = LlmChatService._apply_additional_prompt(messages, "追加指示")
+        result = apply_additional_prompt(messages, "追加指示")
 
         assert result[0] == messages[0]
         assert result[1] == ChatMessage(role="user", content="追加指示\n\n質問1")
@@ -961,7 +965,7 @@ class TestApplyAdditionalPrompt:
             ChatMessage(role="user", content="質問1"),
             ChatMessage(role="assistant", content="回答1"),
         ]
-        result = LlmChatService._apply_additional_prompt(messages, "追加指示")
+        result = apply_additional_prompt(messages, "追加指示")
 
         assert result[0] == ChatMessage(role="user", content="追加指示\n\n質問1")
         assert result[1] == messages[1]
@@ -969,7 +973,7 @@ class TestApplyAdditionalPrompt:
     def test_returns_as_is_when_no_user_turn_exists(self) -> None:
         """user発話が存在しない場合は何もしないこと"""
         messages = [ChatMessage(role="assistant", content="回答のみ")]
-        assert LlmChatService._apply_additional_prompt(messages, "追加指示") == messages
+        assert apply_additional_prompt(messages, "追加指示") == messages
 
 
 class TestApplyAttachmentFiles:
@@ -1065,7 +1069,7 @@ class TestApplyAttachmentFiles:
             LlmChatTurn(role="system", content="指示", attachments=["a.png"]),
             LlmChatTurn(role="user", content="質問"),
         ]
-        downgraded = LlmChatService._downgrade_system_turns_to_user(
+        downgraded = downgrade_system_turns_to_user(
             [ChatMessage(role=t.role, content=t.content) for t in turns]
         )
         result = LlmChatService._apply_attachment_files(

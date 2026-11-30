@@ -20,7 +20,10 @@ from app.core.config import LlmCreditSettings, get_llm_credit_settings
 from app.core.llm_chat_support import (
     LIBRARY_PROMPT_TYPE,
     LIBRARY_TITLE_MAX_LENGTH,
+    apply_additional_prompt,
+    apply_library_instruction_to_last_user_turn,
     build_llm_response_format,
+    downgrade_system_turns_to_user,
     prepend_json_response_instruction,
     to_core_tool_configs,
 )
@@ -28,7 +31,6 @@ from app.core.credit_quota import enforce_within_quota
 from app.core.database import get_session_maker
 from app.core.library_stream_router import (
     DEFAULT_LIBRARY_TITLE,
-    LIBRARY_USER_INSTRUCTION_PREFIX,
     LibraryStreamRouter,
 )
 from app.core.llm_client import (
@@ -167,7 +169,7 @@ class LlmChatService:
                     status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)
                 ) from e
 
-        chat_messages = LlmChatService._apply_additional_prompt(
+        chat_messages = apply_additional_prompt(
             [
                 ChatMessage(role=turn.role, content=turn.content)
                 for turn in req.messages
@@ -177,10 +179,8 @@ class LlmChatService:
         if req.createLibrary:
             # attachmentFiles適用より前に行う。build_user_content適用後はcontentが
             # マルチモーダルのリストになりうり、その後にf-string結合すると壊れるため。
-            chat_messages = LlmChatService._downgrade_system_turns_to_user(
-                LlmChatService._apply_library_instruction_to_last_user_turn(
-                    chat_messages
-                )
+            chat_messages = downgrade_system_turns_to_user(
+                apply_library_instruction_to_last_user_turn(chat_messages)
             )
         chat_messages = LlmChatService._apply_attachment_files(
             chat_messages, req.messages, req.attachmentFiles
@@ -377,70 +377,6 @@ class LlmChatService:
         return StreamingResponse(event_stream(), media_type="text/event-stream")
 
     @staticmethod
-    def _apply_additional_prompt(
-        messages: list[ChatMessage], additional_prompt: str | None
-    ) -> list[ChatMessage]:
-        """末尾から見て最後の"user"ロール発話の前に追加プロンプトを前置する。
-
-        移植元Java版`applyAdditionalPromptToLastUserTurn`に対応する。単純に配列末尾の
-        発話を書き換えるのではなく、末尾から遡って最初に見つかった"user"ロールの発話
-        （大文字小文字を区別しない）に適用する。該当する発話がない場合は何もしない。
-
-        Parameters
-        ----------
-        messages : list[ChatMessage]
-            会話履歴。
-        additional_prompt : str | None
-            前置きするプロンプト。未指定・空白のみなら何もしない。
-
-        Returns
-        -------
-        list[ChatMessage]
-            追加プロンプト適用後の会話履歴。
-        """
-        if not additional_prompt or not additional_prompt.strip():
-            return messages
-        for index in range(len(messages) - 1, -1, -1):
-            if messages[index].role.lower() == "user":
-                updated = list(messages)
-                updated[index] = ChatMessage(
-                    role=messages[index].role,
-                    content=f"{additional_prompt}\n\n{messages[index].content}",
-                )
-                return updated
-        return messages
-
-    @staticmethod
-    def _apply_library_instruction_to_last_user_turn(
-        messages: list[ChatMessage],
-    ) -> list[ChatMessage]:
-        """ライブラリ生成時のみ、末尾から見て最後の"user"ロール発話の先頭に固定の指示を前置する。
-
-        移植元Java版`applyLibraryInstructionToLastUserTurn`に対応する。
-        `_apply_additional_prompt`で結合済みの発話にさらに被せる想定のため、必ず
-        `_apply_additional_prompt`の後に呼ぶこと。
-
-        Parameters
-        ----------
-        messages : list[ChatMessage]
-            会話履歴。
-
-        Returns
-        -------
-        list[ChatMessage]
-            指示前置後の会話履歴。該当する"user"ロール発話がない場合はそのまま返す。
-        """
-        for index in range(len(messages) - 1, -1, -1):
-            if messages[index].role.lower() == "user":
-                updated = list(messages)
-                updated[index] = ChatMessage(
-                    role=messages[index].role,
-                    content=f"{LIBRARY_USER_INSTRUCTION_PREFIX}{messages[index].content}",
-                )
-                return updated
-        return messages
-
-    @staticmethod
     def _apply_attachment_files(
         messages: list[ChatMessage],
         turns: list[LlmChatTurn],
@@ -502,33 +438,6 @@ class LlmChatService:
                 )
             )
         return updated
-
-    @staticmethod
-    def _downgrade_system_turns_to_user(
-        messages: list[ChatMessage],
-    ) -> list[ChatMessage]:
-        """ライブラリ生成時、クライアント由来の"system"ロール発話を"user"へ降格する。
-
-        移植元Java版`buildSpringAiMessages`の`downgradeSystemToUser`相当。ライブラリ用
-        システムプロンプトより後ろに別のsystem発話が並ぶと出力形式が不安定になるため、
-        `messages`由来のsystem発話はuserへ降格する。
-
-        Parameters
-        ----------
-        messages : list[ChatMessage]
-            会話履歴。
-
-        Returns
-        -------
-        list[ChatMessage]
-            system発話をuserへ降格した会話履歴。
-        """
-        return [
-            ChatMessage(role="user", content=message.content)
-            if message.role.lower() == "system"
-            else message
-            for message in messages
-        ]
 
     @staticmethod
     async def _persist_library(

@@ -21,15 +21,18 @@ from app.core.config import LlmCreditSettings, get_llm_credit_settings
 from app.core.llm_chat_support import (
     LIBRARY_PROMPT_TYPE,
     LIBRARY_TITLE_MAX_LENGTH,
+    apply_additional_prompt,
+    apply_library_instruction_to_last_user_turn,
     build_llm_response_format,
+    downgrade_system_turns_to_user,
     prepend_json_response_instruction,
     to_core_tool_configs,
 )
 from app.core.credit_quota import enforce_within_quota
 from app.core.database import get_session_maker
+from app.core.file_vectorization import AZURE_EMBEDDING_MODEL_NAME
 from app.core.library_stream_router import (
     DEFAULT_LIBRARY_TITLE,
-    LIBRARY_USER_INSTRUCTION_PREFIX,
     LibraryStreamRouter,
 )
 from app.core.llm_client import (
@@ -99,9 +102,6 @@ from app.schemas.message import (
 
 logger = logging.getLogger(__name__)
 
-# 移植元Java版`MessageService.EMBEDDING_MODEL_NAME`に対応する。RAG検索用の埋め込みは
-# テナントエンドポイントのモデル設定を参照せず、この固定デプロイ名を使う。
-EMBEDDING_MODEL_NAME = "text-embedding-ada-002"
 # RAG の質問の埋め込みに使える接続先の種別。Azure OpenAI に加えて、Bedrock（Titan）も使える
 _EMBEDDING_ENDPOINT_TYPES = (
     EndpointType.AZURE_OPENAI_EMBEDDING,
@@ -119,71 +119,6 @@ RAG_CHAT_TOKEN_WEIGHT = 1.0
 _PERSIST_ERROR_MESSAGE = "エラーが発生しました。"
 
 
-def _apply_additional_prompt(
-    messages: list[ChatMessage], additional_prompt: str | None
-) -> list[ChatMessage]:
-    """末尾から見て最後の"user"ロール発話の前に追加プロンプトを前置する。
-
-    移植元Java版`applyAdditionalPromptToLastUserTurn`に対応する。`llm_chat_service.py`の
-    `LlmChatService._apply_additional_prompt`と同一ロジックだが、「serviceが別serviceを
-    呼ばない」規約により複製している。
-
-    Parameters
-    ----------
-    messages : list[ChatMessage]
-        会話履歴。
-    additional_prompt : str | None
-        前置きするプロンプト。未指定・空白のみなら何もしない。
-
-    Returns
-    -------
-    list[ChatMessage]
-        追加プロンプト適用後の会話履歴。
-    """
-    if not additional_prompt or not additional_prompt.strip():
-        return messages
-    for index in range(len(messages) - 1, -1, -1):
-        if messages[index].role.lower() == "user":
-            updated = list(messages)
-            updated[index] = ChatMessage(
-                role=messages[index].role,
-                content=f"{additional_prompt}\n\n{messages[index].content}",
-            )
-            return updated
-    return messages
-
-
-def _apply_library_instruction_to_last_user_turn(
-    messages: list[ChatMessage],
-) -> list[ChatMessage]:
-    """ライブラリ生成時のみ、末尾から見て最後の"user"ロール発話の先頭に固定の指示を前置する。
-
-    移植元Java版`applyLibraryInstructionToLastUserTurn`に対応する。`llm_chat_service.py`の
-    `LlmChatService._apply_library_instruction_to_last_user_turn`と同一ロジックだが、
-    「serviceが別serviceを呼ばない」規約により複製している。`_apply_additional_prompt`で
-    結合済みの発話にさらに被せる想定のため、必ずその後に呼ぶこと。
-
-    Parameters
-    ----------
-    messages : list[ChatMessage]
-        会話履歴。
-
-    Returns
-    -------
-    list[ChatMessage]
-        指示前置後の会話履歴。該当する"user"ロール発話がない場合はそのまま返す。
-    """
-    for index in range(len(messages) - 1, -1, -1):
-        if messages[index].role.lower() == "user":
-            updated = list(messages)
-            updated[index] = ChatMessage(
-                role=messages[index].role,
-                content=f"{LIBRARY_USER_INSTRUCTION_PREFIX}{messages[index].content}",
-            )
-            return updated
-    return messages
-
-
 def _apply_attachment_files(
     messages: list[ChatMessage], files: list[AttachmentFile]
 ) -> list[ChatMessage]:
@@ -197,7 +132,7 @@ def _apply_attachment_files(
     Parameters
     ----------
     messages : list[ChatMessage]
-        会話履歴（`_apply_additional_prompt`適用後を想定）。
+        会話履歴（`apply_additional_prompt`適用後を想定）。
     files : list[AttachmentFile]
         添付ファイル一覧。
 
@@ -214,7 +149,7 @@ def _apply_attachment_files(
             updated = list(messages)
             content = messages[index].content
             # additionalPrompt適用直後はcontentが常にstrであることを前提とする
-            # (このメソッドは_apply_additional_promptの直後にのみ呼ばれる)。
+            # (このメソッドはapply_additional_promptの直後にのみ呼ばれる)。
             assert isinstance(content, str)
             updated[index] = ChatMessage(
                 role=messages[index].role,
@@ -222,31 +157,6 @@ def _apply_attachment_files(
             )
             return updated
     return messages
-
-
-def _downgrade_system_turns_to_user(messages: list[ChatMessage]) -> list[ChatMessage]:
-    """ライブラリ生成時、クライアント由来の"system"ロール発話を"user"へ降格する。
-
-    移植元Java版`CreateMessageContentViewModel.getChatHistoryMessages`のcreateLibrary分岐に
-    対応する。`llm_chat_service.py`の`LlmChatService._downgrade_system_turns_to_user`と
-    同一ロジックだが、「serviceが別serviceを呼ばない」規約により複製している。
-
-    Parameters
-    ----------
-    messages : list[ChatMessage]
-        会話履歴。
-
-    Returns
-    -------
-    list[ChatMessage]
-        system発話をuserへ降格した会話履歴。
-    """
-    return [
-        ChatMessage(role="user", content=message.content)
-        if message.role.lower() == "system"
-        else message
-        for message in messages
-    ]
 
 
 def _serialize_tools(tools: list[ToolConfig] | None) -> str | None:
@@ -938,16 +848,16 @@ class MessageService:
             # ライブラリ用システムプロンプトより後ろに別のsystem発話が並ぶと出力形式が
             # 不安定になるため、クライアント由来のsystem発話はuserへ降格する
             # （移植元`CreateMessageContentViewModel.getChatHistoryMessages`相当）。
-            history_messages = _downgrade_system_turns_to_user(history_messages)
+            history_messages = downgrade_system_turns_to_user(history_messages)
 
-        chat_messages = _apply_additional_prompt(
+        chat_messages = apply_additional_prompt(
             history_messages + [ChatMessage(role="user", content=req.userInput)],
             req.additionalPrompt,
         )
         if req.isCreateLibrary:
             # attachmentFiles適用より前に行う。build_user_content適用後はcontentが
             # マルチモーダルのリストになりうり、その後にf-string結合すると壊れるため。
-            chat_messages = _apply_library_instruction_to_last_user_turn(chat_messages)
+            chat_messages = apply_library_instruction_to_last_user_turn(chat_messages)
         chat_messages = _apply_attachment_files(chat_messages, req.attachmentFiles)
 
         rag_context = ""
@@ -1361,7 +1271,7 @@ class MessageService:
                 embedding_result = await AzureLlmEmbeddingClient.create_embedding(
                     embedding_endpoint.endpoint,
                     embedding_endpoint.api_key,
-                    EMBEDDING_MODEL_NAME,
+                    AZURE_EMBEDDING_MODEL_NAME,
                     user_input,
                     None,
                 )
@@ -1430,7 +1340,7 @@ class MessageService:
         else:
             embedding_model = await AIModelRepository.find_by_endpoint_type_and_name(
                 AIModelEndpointType.AZURE_OPENAI_EMBEDDING,
-                EMBEDDING_MODEL_NAME,
+                AZURE_EMBEDDING_MODEL_NAME,
                 session,
             )
         embedding_token_weight = (
