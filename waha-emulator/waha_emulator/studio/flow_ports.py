@@ -63,6 +63,12 @@ def validate_data_edges(
         target_type = INPUT_PORTS[nodes[target]].get(input_port)
         if source_type is None or target_type is None or source_type != target_type:
             raise GraphError("接続する入出力の種類が一致しません")
+        if (
+            nodes[target] == "llm"
+            and input_port == "question"
+            and (nodes[source] != "start" or output != "question")
+        ):
+            raise GraphError("元の質問には開始ノードの質問だけを接続できます")
         if (target, input_port) in occupied:
             raise GraphError("同じ入口には複数の線を接続できません")
         occupied.add((target, input_port))

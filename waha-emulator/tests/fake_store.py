@@ -1,6 +1,7 @@
 """単体テスト用の、メモリ上のワークフローの保存場所（DB の代わり。#652）。"""
 
 import copy
+import json
 from typing import Any
 
 from waha_emulator.studio.db_store import ChangeAction, ServiceIdConflictError
@@ -50,6 +51,29 @@ class MemoryStore:
             （ワークフローの ID、定義の複製）。
         """
         return [(key, copy.deepcopy(self.data[key])) for key in sorted(self.data)]
+
+    def load_one(self, graph_id: str) -> Any | None:
+        """保存中の定義の複製を返す。"""
+        return copy.deepcopy(self.data.get(graph_id))
+
+    def migrate_if_unchanged(
+        self, graph_id: str, expected: dict[str, Any], migrated: dict[str, Any]
+    ) -> bool:
+        """同じ内容が残っているときだけ移行する。"""
+        if (
+            expected.get("id") != graph_id
+            or migrated.get("id") != graph_id
+            or expected.get("name") != migrated.get("name")
+            or expected.get("serviceIds") != migrated.get("serviceIds")
+        ):
+            raise ValueError("移行時に id・名前・サービス ID は変更できません")
+        if graph_id not in self.data or json.dumps(
+            self.data[graph_id], sort_keys=True
+        ) != json.dumps(expected, sort_keys=True):
+            return False
+        self.data[graph_id] = copy.deepcopy(migrated)
+        self.history.append((graph_id, ChangeAction.UPDATE))
+        return True
 
     def write(self, graph_id: str, data: dict[str, Any]) -> None:
         """ワークフローを保存する（なければ作成・あれば更新）。

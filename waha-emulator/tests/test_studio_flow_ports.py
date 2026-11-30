@@ -41,6 +41,7 @@ def test_allows_compatible_inputs_from_executed_ancestors() -> None:
         [
             wire("start", "question", "answer", "text"),
             wire("start", "history", "answer", "history"),
+            wire("start", "question", "answer", "question"),
             wire("route", "true", "search", "text"),
             wire("search", "documents", "answer", "documents"),
         ],
@@ -57,6 +58,7 @@ def test_allows_compatible_inputs_from_executed_ancestors() -> None:
         ],
         [wire("route", "false", "search", "text")],
         [wire("search", "text", "other", "text")],
+        [wire("search", "text", "answer", "question")],
         [
             wire("search", "documents", "answer", "documents"),
             wire("start", "attachment", "answer", "attachment"),
