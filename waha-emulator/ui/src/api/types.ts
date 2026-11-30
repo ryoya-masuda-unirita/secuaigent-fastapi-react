@@ -80,6 +80,8 @@ export interface WorkflowSummary {
   serviceIds: string[];
   /** 古いエミュレーターは返さない（そのときはチャットとみなす）。 */
   kind?: WorkflowKind;
+  /** 旧定義の移行に注意が必要なとき、サーバーから返される説明。 */
+  migrationWarning?: string | null;
 }
 
 export interface PropertyCandidate {
