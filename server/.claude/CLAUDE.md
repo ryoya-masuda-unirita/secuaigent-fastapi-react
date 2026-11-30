@@ -1,4 +1,6 @@
-# backend — Claude 向けプロジェクト設定
+# server — Claude 向けプロジェクト設定
+
+このファイルが `server/` の規約の正。Codex 用の `server/AGENTS.md` は、このファイルを読ませたうえで Codex 固有の差分だけを書く。規約を直すときはこのファイルを直し、`server/AGENTS.md` には同じ内容を写さない（#671）。
 
 ## 移植元リポジトリ
 
@@ -17,9 +19,11 @@ Spring Boot 実装: `~/Documents/unirita-develop-pj/secuaigent-ref/server`
 | フレームワーク | FastAPI |
 | 言語 | Python 3.12+ |
 | ORM | SQLModel（SQLAlchemy async ベース） |
-| DB | PostgreSQL（RLS によるテナント分離） |
+| DB | PostgreSQL（テナント分離はアプリ側で行う。RLS は使わない） |
+| マイグレーション | Alembic（`alembic/versions/`） |
 | バリデーション | Pydantic v2（SQLModel に統合） |
-| テスト | pytest + pytest-asyncio |
+| パッケージ管理 | uv（`pyproject.toml`・`uv.lock`。コマンドは `uv run ...` で実行する） |
+| テスト | pytest + pytest-asyncio（テスト用 DB はインメモリ SQLite） |
 
 ---
 
@@ -32,10 +36,10 @@ Spring Boot 実装: `~/Documents/unirita-develop-pj/secuaigent-ref/server`
 | `@Repository` / JPA Repository | `repositories/xxx_repository.py` |
 | `@Entity` | SQLModel（`models/xxx.py`） |
 | `@RequestBody` / `@RequestParam` | Pydantic モデル / Query params |
-| `@Transactional` | SQLAlchemy `AsyncSession`（`async with session.begin()`） |
-| `Page<T>` | `PagedResponse[T]`（共通スキーマ） |
-| Spring Security / JWT | FastAPI Security / `Depends` |
-| `TenantContext`（RLS） | FastAPI `Depends` でセッション開始時に注入 |
+| `@Transactional` | SQLAlchemy `AsyncSession`（`Depends(get_session)` で受け取り、service・repository で `await session.commit()`） |
+| `Page<T>` | 一覧ごとの `Paged...Response`（`schemas/`。後述「ページネーションレスポンスの形式」） |
+| Spring Security / JWT | FastAPI Security / `Depends`（`core/security.py`） |
+| `TenantContext`（RLS） | `Depends(get_verified_tenant_id)` で受け取ったテナント ID を、repository のクエリの条件に渡す（後述「テナント分離」） |
 | `Specification` パターン | SQLAlchemy `where()` の動的組み立て |
 | `application.yml` | `.env` + `pydantic-settings` |
 
@@ -125,28 +129,29 @@ routers/auth.py    ↔  services/auth_service.py
 ### ディレクトリ構造
 
 ```
-app/
-├── routers/
-│   ├── assistant.py
-│   ├── room.py
-│   ├── user.py
-│   └── ...
-├── services/
-│   ├── assistant_service.py
-│   └── ...
-├── repositories/
-│   ├── assistant_repository.py
-│   └── ...
-├── models/
-│   ├── assistant.py
-│   └── ...
-├── schemas/          # リクエスト・レスポンス専用スキーマ
-│   └── ...
-└── core/
-    ├── config.py     # pydantic-settings による設定
-    ├── database.py   # SQLAlchemy async エンジン・セッション
-    ├── security.py   # JWT 検証
-    └── tenant.py     # RLS テナント注入
+server/
+├── app/
+│   ├── main.py           # FastAPI アプリ・ルーター登録・CORS・例外ハンドラー
+│   ├── routers/          # リソースごとに複数形（assistants.py・rooms.py・users.py・health.py など）
+│   ├── services/         # xxx_service.py（assistant_service.py など）
+│   ├── repositories/     # xxx_repository.py
+│   ├── models/           # SQLModel テーブル定義（assistant.py など）
+│   ├── schemas/          # リクエスト・レスポンス専用スキーマ（ページ応答もここ）
+│   └── core/
+│       ├── config.py     # pydantic-settings による設定
+│       ├── database.py   # SQLAlchemy async エンジン・セッション（get_session）
+│       ├── security.py   # JWT 検証・権限チェック・テナント ID の検証（get_verified_tenant_id）
+│       ├── errors.py     # エラー応答の形式（後述）
+│       ├── sort.py       # 一覧の sort 指定の解釈（Spring Data の Pageable の sort 相当）
+│       └── ...           # 外部連携（llm_client・vector_store・tika_client など）とサービス間で共通の処理
+├── alembic/              # マイグレーション（env.py は app/models のモデルをすべて読み込む）
+├── docker/               # Dockerfile から使うスクリプト（install-tika.sh）
+├── tests/
+│   ├── unit/
+│   └── integration/
+├── seed.sql              # 動作確認用のシードデータ
+├── Dockerfile            # 本番用（ECS）
+└── Dockerfile.dev        # 開発用（ルートの docker-compose.yml が使う）
 ```
 
 ### SQLModel のパターン
@@ -211,40 +216,39 @@ await session.execute(delete(Model).where(...))
 
 参考実装: `app/repositories/group_prompt_template_repository.py` の `find_groups_grouped_by_template_ids`（IN句での一括取得）・`replace_groups_for_template`（一括DELETE）。
 
-### RLS（テナント分離）のパターン
+### テナント分離
 
-PostgreSQL の RLS をそのまま使用する。FastAPI の `Depends` でセッション開始時にテナント ID を設定する。
+移植元は PostgreSQL の RLS（`TenantContext`）でテナントを分けているが、こちらは **RLS を使わず、アプリ側でテナントを絞る**（RLS のポリシー・`SET app.tenant_id` はない）。
+
+- ルーターは `Depends(get_verified_tenant_id)`（`core/security.py`）でテナント ID を受け取る。`X-Tenant-ID` ヘッダー（必須）と JWT のテナントが違えば 403 にする
+- repository のクエリには、テナント ID の条件（`Model.tenant_id == tenant_id`）を入れる。RLS がないため、条件を書き忘れると別テナントの行が見える
+- テーブルは `tenant_id` 列を持つ。複合の外部キー（`(index_id, tenant_id)` → `indexes(id, tenant_id)` など）で、別テナントの行を参照できないようにしている表もある
 
 ```python
-# core/tenant.py
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import text
-
-async def get_session_with_tenant(
-    tenant_id: str,  # JWT から取得
+@router.get("")
+async def list_assistants(
+    x_tenant_id: str = Depends(get_verified_tenant_id),
     session: AsyncSession = Depends(get_session),
-):
-    await session.execute(
-        text("SET app.tenant_id = :tid"), {"tid": tenant_id}
-    )
-    return session
+) -> PagedAssistantResponse:
+    ...
+
+# repository
+stmt = select(Assistant).where(Assistant.tenant_id == tenant_id)
 ```
 
 ### ページネーションレスポンスの形式
 
-Spring Boot の `Page<T>` と同形式で返すこと（フロントエンドとの互換性のため）。
+Spring Boot の `Page<T>` と同じ名前の項目で返す（フロントエンドとの互換性のため）。共通の Generic なスキーマはなく、一覧ごとに `schemas/` にページ応答のクラスを作る（例: `schemas/assistant.py` の `PagedAssistantResponse`）。
+
+- 項目は最低限 `content`・`totalElements`・`number`（0 始まりのページ番号）・`size`。移植元の応答が `totalPages`・`numberOfElements` なども返す一覧では、それも同じ名前で返す（例: `schemas/user.py` の `PagedUserResponse`）
+- クエリパラメータは `page: int = Query(0, ge=0)`・`size`・`sort`。`sort` は `core/sort.py`（`sort_query`・`parse_sort`）で移植元の `Pageable` と同じ規則で解釈する
+- 新しい一覧を移植するときは、移植元の応答の項目を確かめて、それに合わせる
 
 ```python
-# schemas/pagination.py
-from typing import Generic, TypeVar
-from pydantic import BaseModel
-
-T = TypeVar("T")
-
-class PagedResponse(BaseModel, Generic[T]):
-    content: list[T]
+class PagedAssistantResponse(BaseModel):
+    content: list[AssistantGetResponse]
     totalElements: int
-    number: int   # 0-indexed
+    number: int  # 0 始まり
     size: int
 ```
 
@@ -278,18 +282,21 @@ git checkout -b feature/issue-X
 
 ## 開発コマンド
 
+`server/` で実行する。初回は `uv sync` と `cp .env.example .env`（`.env` は git に入れない。テストも `.env` の設定を読む）。CI（`.github/workflows/backend-tests.yml`）も同じコマンドを使う。
+
 ```bash
-# 開発サーバー起動
-uvicorn app.main:app --reload --port 8001
+# 開発サーバー起動（ルートの compose の backend も 8001 を使うので、同時には動かさない）
+uv run uvicorn app.main:app --reload --port 8001
 
-# テスト
-pytest
+# テスト（unit・integration とも DB の起動は要らない）
+uv run pytest
 
-# 型チェック
-mypy app/
+# 型チェック（pyproject の files で app と tests が対象）
+uv run mypy app tests
 
-# Lint
-ruff check app/
+# Lint・フォーマット
+uv run ruff check .
+uv run ruff format --check .
 ```
 
 ### Gitフックの初期設定（初回のみ）
@@ -301,7 +308,7 @@ cd server && uv sync
 uv run pre-commit install
 ```
 
-設定すると、`git commit`のたびに`.pre-commit-config.yaml`で定義したRuffのフォーマット・自動修正（`server/`配下のみ対象）が実行される。修正が入った場合はそのコミットが失敗するので、変更内容を確認して`git add`し直し、再度`git commit`する（`pre-commit`フレームワークの標準動作）。開発中（保存のたび等）には走らないため、実装途中の未使用importがあっても妨げられない。
+設定すると、`git commit`のたびにリポジトリのルートの`.pre-commit-config.yaml`で定義したフックが実行される。Ruffのフォーマット・自動修正は`server/`・`secuaigent-server-local/`・`waha-emulator/`・`generative-ai-adapter/`配下、`terraform fmt`は`secuaigent-infra/`配下が対象（mypy・pytestは走らないので、上の開発コマンドで別に確かめる）。修正が入った場合はそのコミットが失敗するので、変更内容を確認して`git add`し直し、再度`git commit`する（`pre-commit`フレームワークの標準動作）。開発中（保存のたび等）には走らないため、実装途中の未使用importがあっても妨げられない。
 
 なお、以前使用していた`.githooks/pre-push`（`git config core.hooksPath .githooks`）は、amend後の内容が実際にはpushされないという致命的な欠陥が判明したため廃止した。過去にこの設定を行った環境では、以下で設定を解除すること。
 
@@ -335,8 +342,10 @@ DB名:       postgres
 
 ```bash
 cd server
-alembic upgrade head
+uv run alembic upgrade head
 ```
+
+マイグレーションのファイルは `alembic/versions/` に手で書く（既存のファイルも手書き）。`alembic/env.py` は `app/models` のモデルをすべて読み込むので、`uv run alembic check`（DB は起動しておく。適用はしない）で、モデルと DB の食い違いを確かめられる。モデルに表・列・索引を足したら、マイグレーションを書いて適用したあとに `alembic check` で差分が出ないことを確かめる。`alembic revision --autogenerate` の結果を使う場合も、中身を読んで直してからコミットする。
 
 ### シードデータ
 
@@ -406,21 +415,30 @@ from httpx import AsyncClient
 
 ```
 tests/
-├── unit/          # DB 不要。1 つの関数・メソッドを単独で検証するテスト
-└── integration/   # DB 接続が必要なテスト
-    └── conftest.py  # alembic upgrade head + TRUNCATE + engine/session fixture
+├── conftest.py      # unit・integration で共通の fixture（fakeredis）
+├── helpers.py       # 共通の部品（マイグレーションの読み込み・実行、SSE の解析、ASGI のクライアントなど）
+├── unit/            # DB を使わないテスト
+│   └── conftest.py  # DB なしのテナント・ユーザー
+└── integration/     # DB を使うテスト（ルーターのテストもここ）
+    ├── conftest.py  # インメモリ SQLite の engine（Base.metadata.create_all）・session・client・認証ヘッダーなど
+    └── factories.py # DB に入れるテナント・ユーザー・プランなどを作る関数
 ```
 
-- **unit**: 外部依存なし。Router テスト（`ASGITransport` 経由）、Service テスト（Repository をモック）など
-- **integration**: 実際の DB に接続して制約・CASCADE・データ整合性を確認するテスト
+同じ fixture・部品をテストファイルごとに書き写さず、上の共通の場所に置く（#669）。
+
+- テスト用の DB は **インメモリ SQLite**（`sqlite+aiosqlite:///:memory:`）。PostgreSQL もマイグレーション（`alembic upgrade head`）も使わず、モデルから `create_all` で表を作る。テストの後は表の中身を消す。外部キーは接続ごとに `PRAGMA foreign_keys=ON` で有効にする
+- Redis は fakeredis に差し替える
+- PostgreSQL にしかない挙動（`postgresql_where` の部分索引、型のキャストなど）は SQLite では確かめられない。必要なら SQL の組み立て（コンパイル結果）を確かめるテストにする
 
 ### テストの種類
 
 | 種別 | ディレクトリ | 方針 |
 |---|---|---|
-| Router テスト | `unit/` | `AsyncClient` + `ASGITransport` でエンドポイントを叩く（DB 不要） |
-| Service テスト | `unit/` | Repository をモックして純粋なロジックをテスト |
-| Model/Repository テスト | `integration/` | テスト用 DB に実際に接続してテスト |
+| Router テスト | `integration/` | `AsyncClient` + `ASGITransport` でエンドポイントを叩く。SQLite に行を入れて、応答と DB の状態を確かめる |
+| Repository・Model テスト | `integration/` | SQLite に接続して、クエリ・制約・CASCADE を確かめる |
+| マイグレーションのテスト | `integration/`・`unit/` | 移行前の表を SQLite に作り、マイグレーションの `upgrade()`・`downgrade()` を実行して確かめる |
+| Service テスト | `unit/` | Repository・外部 API をモックして、ロジックだけを確かめる |
+| core・schemas のテスト | `unit/` | 関数・Pydantic モデルを直接呼ぶ。DB を使わずにアプリを叩くもの（CORS・エラー応答など）もここ |
 
 ### 命名規則
 

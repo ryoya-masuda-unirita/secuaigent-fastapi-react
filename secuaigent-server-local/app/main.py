@@ -145,7 +145,7 @@ def create_app(
             if engine is not None:
                 await engine.dispose()
 
-    app = FastAPI(title="naw-server-local", lifespan=lifespan)
+    app = FastAPI(title="secuaigent-server-local", lifespan=lifespan)
     register_exception_handlers(app)
 
     for router in (hello.router, messages.router, libraries.router, indexes.router):

@@ -3,8 +3,8 @@
 services:
   server-local:
     build: .
-    image: naw-server-local:latest
-    container_name: naw-server-local
+    image: secuaigent-server-local:latest
+    container_name: secuaigent-server-local
     # ホストの ./data を書き込めるよう、ホストのユーザーと UID/GID を揃える
     user: "${SERVER_LOCAL_UID:-1000}:${SERVER_LOCAL_GID:-1000}"
     ports:

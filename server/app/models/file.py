@@ -87,4 +87,7 @@ class File(SQLModel, table=True):
             ["rooms.id", "rooms.tenant_id"],
             ondelete="CASCADE",
         ),
+        # マイグレーション 021 と同じ名前・列（autogenerate が削除の差分を出さないように揃える）
+        sa.Index("idx_files_tenant_id", "tenant_id"),
+        sa.Index("idx_files_index_id", "index_id"),
     )

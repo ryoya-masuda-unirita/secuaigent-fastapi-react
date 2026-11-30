@@ -19,6 +19,8 @@ class UserImportJob(SQLModel, table=True):
     """ユーザーインポートジョブのテーブル定義。"""
 
     __tablename__ = "user_import_jobs"
+    # マイグレーション 018 と同じ名前・列（autogenerate が削除の差分を出さないように揃える）
+    __table_args__ = (sa.Index("idx_user_import_jobs_tenant_id", "tenant_id"),)
 
     id: str = Field(
         max_length=32, primary_key=True, default_factory=lambda: uuid.uuid4().hex

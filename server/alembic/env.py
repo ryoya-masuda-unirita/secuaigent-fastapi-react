@@ -1,4 +1,6 @@
 import asyncio
+import importlib
+import pkgutil
 from logging.config import fileConfig
 
 from sqlalchemy import pool
@@ -7,7 +9,13 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 from sqlmodel import SQLModel
 
-from app.models import tenant, user  # noqa: F401 — モデルをインポートしてメタデータを登録する
+import app.models
+
+# autogenerate はメタデータにある表だけを DB と比べ、ない表を drop する差分にする。
+# 一部のモデルだけを import すると他の表がすべて drop 扱いになるため、app/models の
+# モジュールを残らず import してメタデータに登録する（モデルを足しても書き足し漏れがない）
+for _module in pkgutil.iter_modules(app.models.__path__):
+    importlib.import_module(f"app.models.{_module.name}")
 
 config = context.config
 

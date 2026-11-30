@@ -1,5 +1,5 @@
 [project]
-name = "naw-server-local"
+name = "secuaigent-server-local"
 version = "0.1.0"
 description = "secuaigent-server-local（Spring Boot）の FastAPI 移植版。SECURE アシスタント用のローカルサーバー"
 requires-python = ">=3.12"
