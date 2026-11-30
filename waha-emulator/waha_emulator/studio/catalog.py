@@ -286,11 +286,17 @@ def _vector_db_vendors() -> list[dict[str, Any]]:
             "PostgreSQL(PGVector)",
             "PostgreSQL（pgvector）",
             [
-                _field("VDB_URL", "ホスト:ポート", placeholder="db:5432"),
-                _field("VDB_USER_NAME", "ユーザー名"),
-                _field("VDB_PASSWORD", "パスワード"),
-                _field("VDB_DATABASE_NAME", "データベース名"),
-                _field("VDB_TABLE_NAME", "テーブル名", default="vectors"),
+                _field("VDB_URL", "ホスト:ポート", default="secuaigent-onprem-db:5432"),
+                _field("VDB_USER_NAME", "ユーザー名", default="secuaigent_onprem"),
+                _field(
+                    "VDB_PASSWORD",
+                    "パスワード",
+                    default="${SECUAIGENT_ONPREM_DB_PASSWORD}",
+                ),
+                _field(
+                    "VDB_DATABASE_NAME", "データベース名", default="secuaigent_onprem"
+                ),
+                _field("VDB_TABLE_NAME", "テーブル名", default="docs"),
             ],
             vendor_id=_table_id(VDB_VENDOR_NAMES, "PostgreSQL(PGVector)"),
         ),

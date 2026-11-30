@@ -12,6 +12,7 @@ import {
   workflowKind,
   addConnected,
   addNode,
+  defaultConfig,
   applyVendor,
   canAddNode,
   envReferenceName,
@@ -42,6 +43,21 @@ const edge = (source: string, target: string, sourceHandle?: string): Edge => ({
   source,
   target,
   sourceHandle: sourceHandle ?? null,
+});
+
+describe('検索ノードの初期設定', () => {
+  it('オンプレの DB と Bedrock を使い、秘密は環境変数から参照する', () => {
+    expect(defaultConfig('retrieval').properties).toMatchObject({
+      VENDOR: 'Bedrock',
+      MODEL_NAME: 'amazon.titan-embed-text-v1',
+      API_KEY: '${BEDROCK_API_KEY}',
+      VDB_URL: 'secuaigent-onprem-db:5432',
+      VDB_USER_NAME: 'secuaigent_onprem',
+      VDB_PASSWORD: '${SECUAIGENT_ONPREM_DB_PASSWORD}',
+      VDB_DATABASE_NAME: 'secuaigent_onprem',
+      VDB_TABLE_NAME: 'docs',
+    });
+  });
 });
 
 function node(id: string, type: NodeType): FlowNode {

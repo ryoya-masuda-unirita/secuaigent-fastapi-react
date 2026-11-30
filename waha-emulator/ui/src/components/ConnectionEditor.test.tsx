@@ -94,6 +94,8 @@ describe('ConnectionEditor', () => {
 
     expect(screen.getByLabelText('API_KEYの値')).toHaveAttribute('type', 'password');
     expect(onChange).toHaveBeenLastCalledWith({ ...BEDROCK, API_KEY: 'sk-1' });
+    expect(screen.getByRole('alert')).toHaveTextContent('API_KEY は DB に平文で保存できません');
+    expect(screen.getByRole('alert')).toHaveTextContent('「環境変数」に切り替えて');
   });
 
   it('保存済みで伏せた API キーは「設定済み」と出し、変更で入れ直せる', async () => {

@@ -418,6 +418,10 @@ def _check_structure(
     _check_acyclic(ids, outgoing)
     reachable = _reachable(starts[0].id, outgoing)
     for node in nodes:
+        # 検索ノードは接続先を設定するために、線を引く前の状態でも保存できる。
+        # 線がある未到達ノードは従来どおり不正とする。
+        if node.type == "retrieval" and not incoming[node.id] and not outgoing[node.id]:
+            continue
         if node.id not in reachable:
             raise GraphError(
                 f"つなぎ方が不正です: ノード「{node.id}」に、開始から到達できません"
@@ -710,7 +714,13 @@ def compile_flow(
     """
     name = SAMPLE_SUFFIX if suffix is None else suffix
     plans: dict[str, Any] = {}
+    connected = {
+        node_id for edge in flow.edges for node_id in (edge.source, edge.target)
+    }
     for node in flow.nodes:
+        # 仮置きした検索は実行されないため、接続や環境変数の検証は線をつないでから行う。
+        if node.type == "retrieval" and node.id not in connected:
+            continue
         spec = NODES[node.type]
         if spec.compile is None:
             continue

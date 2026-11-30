@@ -316,6 +316,23 @@ async def test_run_traced_records_inputs_and_outputs_of_every_node() -> None:
     assert json.loads(end["outputs"][0]["value"])["answer"] == "最終"
 
 
+async def test_unconnected_retrieval_is_saved_but_not_executed() -> None:
+    """仮置きした検索は保存でき、実行経路には影響しない。"""
+    data = flow_data()
+    retrieval = next(
+        node for node in flow_data(retrieval=True)["nodes"] if node["id"] == "ret"
+    )
+    retrieval["config"]["properties"]["VDB_PASSWORD"] = "${NOT_CONFIGURED}"
+    data["nodes"].append(retrieval)
+    provider = SequenceProvider(answers=["下書き", "最終"])
+
+    trace = await _workflow(data, provider).run_traced(_request())
+
+    assert trace.error is None
+    assert [step.node.id for step in trace.steps] == ["start", "draft", "polish", "end"]
+    assert json.loads(trace.output or "")["answer"] == "最終"
+
+
 async def test_run_traced_returns_error_and_steps_until_failure() -> None:
     """失敗したときは、例外にせず、理由と失敗したノードまでの記録を返すこと"""
     provider = ScriptedProvider(reasoning=[], error=RuntimeError("boom"))

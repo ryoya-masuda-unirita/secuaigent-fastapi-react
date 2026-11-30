@@ -101,6 +101,11 @@ export function useEditor() {
       const text = errorText(error);
       const ids = nodeIdsInMessage(nodesRef.current, text);
       setErrorNodeIds(new Set(ids));
+      if (ids.length > 0 && text.includes('は平文です')) {
+        setNodes((previous) =>
+          previous.map((node) => ({ ...node, selected: node.id === ids[0] })),
+        );
+      }
       notify('error', text, ids.length > 0 ? ids : undefined);
     },
     [notify],

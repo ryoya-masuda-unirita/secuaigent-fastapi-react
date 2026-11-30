@@ -293,6 +293,17 @@ async def test_property_catalog_lists_vendors(admin: httpx.AsyncClient) -> None:
         "PostgreSQL(PGVector)": "1",
         "Azure AI Search": "0",
     }
+    pgvector = next(
+        v for v in vendors["vectorDb"] if v["name"] == "PostgreSQL(PGVector)"
+    )
+    fields = {field["name"]: field["default"] for field in pgvector["fields"]}
+    assert fields == {
+        "VDB_URL": "secuaigent-onprem-db:5432",
+        "VDB_USER_NAME": "secuaigent_onprem",
+        "VDB_PASSWORD": "${SECUAIGENT_ONPREM_DB_PASSWORD}",
+        "VDB_DATABASE_NAME": "secuaigent_onprem",
+        "VDB_TABLE_NAME": "docs",
+    }
     bedrock = {f["name"]: f for f in generative["Bedrock"]["fields"]}
     assert bedrock["API_KEY"]["default"] == "${BEDROCK_API_KEY}"
     assert bedrock["API_KEY"]["secret"] is True

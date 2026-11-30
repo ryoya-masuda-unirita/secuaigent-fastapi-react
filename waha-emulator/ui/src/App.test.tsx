@@ -158,6 +158,21 @@ describe('App', () => {
     );
   });
 
+  it('平文の秘密で保存に失敗すると対象ノードを開く', async () => {
+    mocked.validateWorkflow.mockRejectedValue(
+      new api.ApiError(400, 'ノード「answer」の API_KEY は平文です。環境変数を使ってください'),
+    );
+    render(<App />);
+    await openFirst();
+    await userEvent.type(screen.getByLabelText('ワークフロー名'), 'x');
+    await userEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    expect(await screen.findByRole('complementary', { name: 'プロパティ' })).toHaveTextContent(
+      '生成AIノード',
+    );
+    expect(mocked.updateWorkflow).not.toHaveBeenCalled();
+  });
+
   it('サービス ID の重複（409）の理由を出す', async () => {
     mocked.updateWorkflow.mockRejectedValue(new api.ApiError(409, 'サービス ID は使われています'));
     render(<App />);

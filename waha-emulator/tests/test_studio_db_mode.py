@@ -78,6 +78,25 @@ def test_db_store_accepts_env_reference_secret() -> None:
     assert store.history == [("polish", ChangeAction.CREATE)]
 
 
+def test_isolated_retrieval_survives_reload_and_validates_when_connected() -> None:
+    """仮置きの検索を保持し、接続時には環境変数を検証する。"""
+    service, store = _db_service()
+    data = flow_data("draft")
+    retrieval = next(n for n in flow_data(retrieval=True)["nodes"] if n["id"] == "ret")
+    retrieval["config"]["properties"]["VDB_PASSWORD"] = "${NOT_CONFIGURED}"
+    data["nodes"].append(retrieval)
+
+    service.create(data)
+    reloaded, _ = _db_service(store)
+    reloaded.load()
+    assert any(node["id"] == "ret" for node in reloaded.get("draft")["nodes"])
+
+    data["edges"][0] = {"source": "start", "target": "ret"}
+    data["edges"].insert(1, {"source": "ret", "target": "draft"})
+    with pytest.raises(GraphError, match="NOT_CONFIGURED"):
+        reloaded.update("draft", data)
+
+
 def test_db_store_records_update_and_delete_history() -> None:
     """更新・削除のたびに、変更履歴が残ること"""
     service, store = _db_service()
