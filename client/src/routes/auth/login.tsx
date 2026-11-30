@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MdLogin } from 'react-icons/md';
+import { MatIcon } from '@/components/shared/icons/mat-icon';
 import { useAuthStore } from '@/store/auth-store';
 import { AuthLayout } from '@/components/layouts/auth-layout';
 import { FormInput } from '@/components/shared/form-input';
@@ -126,7 +126,7 @@ export function LoginPage() {
           disabled={isLoading}
           loading={isLoading}
         >
-          <MdLogin className="size-5 shrink-0" />
+          <MatIcon name="login" />
           {t('AUTH.LOGIN.SUBMIT')}
         </Button>
       </form>

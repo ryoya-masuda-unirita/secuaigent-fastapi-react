@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { MdLockReset } from 'react-icons/md';
+import { MatIcon } from '@/components/shared/icons/mat-icon';
 import { useAuthStore } from '@/store/auth-store';
 import { AuthLayout } from '@/components/layouts/auth-layout';
 import { FormInput } from '@/components/shared/form-input';
@@ -200,7 +200,7 @@ export function PwResetPage() {
           disabled={mutation.isPending}
           loading={mutation.isPending}
         >
-          <MdLockReset className="size-5 shrink-0" />
+          <MatIcon name="lock_reset" />
           {t('AUTH.PW_RESET.SUBMIT')}
         </Button>
       </form>
