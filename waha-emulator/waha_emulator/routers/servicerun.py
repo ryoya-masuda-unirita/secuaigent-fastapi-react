@@ -16,7 +16,16 @@ from waha_emulator.config import Settings
 from waha_emulator.errors import EmulatorError
 from waha_emulator.jobs import start_job
 from waha_emulator.sessions import INPUT_SLOTS, SessionStore, SlotFile
-from waha_emulator.workflows.registry import WorkflowRegistry
+from waha_emulator.workflows.registry import (
+    LEARNING_PARAMS,
+    SYNC_PARAMS,
+    WorkflowRegistry,
+)
+from waha_emulator.workflows.resolution import (
+    ExecutionKind,
+    ExecutionLog,
+    ResolutionSource,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +88,26 @@ def _registry(request: Request) -> WorkflowRegistry:
     """
     registry: WorkflowRegistry = request.app.state.workflow_registry
     return registry
+
+
+def _execution_kind(params: dict[str, str]) -> ExecutionKind:
+    """execute のパラメータから、チャット・学習・同期のどれかを見分ける。
+
+    Parameters
+    ----------
+    params : dict[str, str]
+        execute のクエリパラメータ（sessionid を除く）。
+
+    Returns
+    -------
+    ExecutionKind
+        用途（削除はパラメータがないため、チャットと見分けられない）。
+    """
+    if LEARNING_PARAMS & params.keys():
+        return ExecutionKind.LEARNING
+    if SYNC_PARAMS & params.keys():
+        return ExecutionKind.SYNC
+    return ExecutionKind.CHAT
 
 
 @router.get("/startsession")
@@ -280,15 +309,28 @@ async def _execute(
     if session.job_running:
         raise EmulatorError(HTTPStatus.CONFLICT, "ジョブを実行中です")
     params = {k: v for k, v in request.query_params.items() if k != SESSION_ID_PARAM}
-    workflow = _registry(request).resolve(service_id, params)
+    workflow, resolution = _registry(request).resolve_with_resolution(
+        service_id, params
+    )
     settings = _settings(request)
     logger.info(
-        "Execute: sessionId=%s, serviceId=%s, workflow=%s, params=%s",
+        "Execute: sessionId=%s, serviceId=%s, source=%s, workflow=%s, params=%s",
         session_id,
         service_id,
+        resolution.source.value,
         type(workflow).__name__,
         params,
     )
+    if resolution.source == ResolutionSource.DEFAULT:
+        # サービス ID が一致しないとエラーにならず既定で動くため、間違いに気づけるようにする
+        logger.warning(
+            "Service ID not registered; running the default workflow: "
+            "serviceId=%s, default=%s",
+            service_id,
+            resolution.info.origin if resolution.info else "",
+        )
+    execution_log: ExecutionLog = request.app.state.execution_log
+    execution_log.record(resolution, _execution_kind(params))
     job = start_job(
         session,
         workflow,

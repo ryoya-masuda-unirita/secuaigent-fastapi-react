@@ -100,7 +100,10 @@ describe('NewWorkflowForm', () => {
   it('選んだひな形を通知し、サービス ID の入れ先を説明する', async () => {
     const onCreate = setupForm();
 
-    expect(screen.getByText(/アシスタントの「サービスID」に同じ値/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/ワークスペース管理 → アシスタント」で、接続サーバー「セキュア」/),
+    ).toBeInTheDocument();
+    expect(screen.getByText('assistants_endpoints.model')).toBeInTheDocument();
     await fill('wf-rag', 'RAG', 'svc');
     await userEvent.click(screen.getByRole('radio', { name: /RAG チャット/ }));
     await userEvent.click(screen.getByRole('button', { name: '作成' }));

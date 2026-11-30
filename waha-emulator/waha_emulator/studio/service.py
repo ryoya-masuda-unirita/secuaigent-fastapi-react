@@ -31,6 +31,11 @@ from waha_emulator.studio.validation import GraphError
 from waha_emulator.workflow_config import WorkflowDefinition
 from waha_emulator.workflows.base import Workflow, WorkflowError, WorkflowRequest
 from waha_emulator.workflows.registry import WorkflowRegistry
+from waha_emulator.workflows.resolution import (
+    ModelSummary,
+    WorkflowInfo,
+    summarize_definition,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +58,8 @@ Definition = GraphDefinition | FlowDefinition
 # 版 1 は、アダプターを動かす定義 1 つ。版 3 は、生成AI・検索ノードの ID → 定義
 Plan = WorkflowDefinition | Mapping[str, WorkflowDefinition]
 WorkflowFactory = Callable[[Definition, Plan], Workflow]
+# 管理用 API・画面に出す、エディターの保存先の名前（保存先が分からないとき）
+EDITOR_ORIGIN = "エディター"
 
 
 class StudioNotFoundError(LookupError):
@@ -332,6 +339,8 @@ class StudioService:
         registry: WorkflowRegistry,
         workflow_factory: WorkflowFactory,
         environ: Mapping[str, str] | None = None,
+        *,
+        origin: str = EDITOR_ORIGIN,
     ) -> None:
         """保存場所・レジストリ・ワークフローを作る関数を受け取る。
 
@@ -345,8 +354,11 @@ class StudioService:
             定義からワークフローを作る関数。
         environ : Mapping[str, str] | None
             環境変数（`${名前}` の展開に使う）。None なら os.environ。
+        origin : str
+            保存先の名前（サービス ID の解決結果に、定義のある場所として出す）。
         """
         self._store = store
+        self._origin = origin
         self._registry = registry
         self._factory = workflow_factory
         self._environ = os.environ if environ is None else environ
@@ -380,7 +392,7 @@ class StudioService:
                     if _is_retired(data):
                         self._skipped[graph_id] = (_raw_name(data, graph_id), str(e))
                     continue
-                self._activate(graph, workflow, data)
+                self._activate(graph, workflow, data, definition)
 
     def list_workflows(self) -> list[dict[str, Any]]:
         """ワークフローの一覧を返す。
@@ -543,7 +555,7 @@ class StudioService:
             # 失敗しうる処理（ワークフローの組み立て・保存）を、登録を変える前に済ませる
             workflow = self._factory(graph, definition)
             self._write(graph.id, checked)
-            self._activate(graph, workflow, checked)
+            self._activate(graph, workflow, checked, definition)
             return mask_secrets(checked)
 
     def update(self, graph_id: str, data: Any) -> dict[str, Any]:
@@ -584,7 +596,7 @@ class StudioService:
             workflow = self._factory(graph, definition)
             self._write(graph_id, restored)
             self._deactivate(graph_id)
-            self._activate(graph, workflow, restored)
+            self._activate(graph, workflow, restored, definition)
             return mask_secrets(restored)
 
     def delete(self, graph_id: str) -> None:
@@ -778,8 +790,34 @@ class StudioService:
                     f"サービス ID {sorted(duplicated)} は、ワークフロー「{other.id}」が使っています"
                 )
 
+    def _workflow_info(self, graph: Definition, plan: Plan) -> WorkflowInfo:
+        """サービス ID の解決結果に出す、ワークフローの説明を作る。
+
+        Parameters
+        ----------
+        graph : Definition
+            ワークフローの定義。
+        plan : Plan
+            アダプターを動かす定義（版 1 は 1 つ、版 3 は生成AI・検索ノードごと）。
+
+        Returns
+        -------
+        WorkflowInfo
+            保存先・ワークフローの ID と名前・ノードごとのモデル。
+        """
+        models: list[ModelSummary] = []
+        if isinstance(graph, FlowDefinition) and isinstance(plan, Mapping):
+            # ノードの並び（画面で置いた順）で出す
+            for node in graph.nodes:
+                node_plan = plan.get(node.id)
+                if node_plan is not None:
+                    models.extend(summarize_definition(node_plan, node.name))
+        elif isinstance(plan, WorkflowDefinition):
+            models.extend(summarize_definition(plan))
+        return WorkflowInfo(self._origin, tuple(models), graph.id, graph.name)
+
     def _activate(
-        self, graph: Definition, workflow: Workflow, data: dict[str, Any]
+        self, graph: Definition, workflow: Workflow, data: dict[str, Any], plan: Plan
     ) -> None:
         """ワークフローを覚え、サービス ID に登録する（失敗しない処理だけ）。
 
@@ -791,7 +829,10 @@ class StudioService:
             組み立て済みのワークフロー。
         data : dict[str, Any]
             保存した定義（JSON の値）。
+        plan : Plan
+            アダプターを動かす定義（モデルの説明に使う）。
         """
+        info = self._workflow_info(graph, plan)
         for service_id in graph.service_ids:
             if self._registry.has_registered(service_id):
                 logger.warning(
@@ -799,7 +840,7 @@ class StudioService:
                     graph.id,
                     service_id,
                 )
-            self._registry.set_dynamic(service_id, workflow)
+            self._registry.set_dynamic(service_id, workflow, info)
         self._graphs[graph.id] = graph
         self._raw[graph.id] = data
 

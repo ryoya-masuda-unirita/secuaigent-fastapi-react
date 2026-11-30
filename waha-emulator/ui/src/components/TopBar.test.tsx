@@ -12,6 +12,7 @@ function setup(overrides: Partial<Parameters<typeof TopBar>[0]> = {}) {
     onSave: vi.fn(),
     onToggleRun: vi.fn(),
     onToggleTheme: vi.fn(),
+    onInspectServiceId: vi.fn(),
   };
   render(
     <TopBar
@@ -94,5 +95,15 @@ describe('TopBar', () => {
 
     expect(screen.queryByLabelText('ワークフロー名')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '保存' })).not.toBeInTheDocument();
+  });
+
+  it('サービス ID のチップと「サービス ID を調べる」で、調べるダイアログを開く', async () => {
+    const { onInspectServiceId } = setup();
+
+    await userEvent.click(screen.getByRole('button', { name: 'assistant-1' }));
+    await userEvent.click(screen.getByRole('button', { name: /サービス ID を調べる/ }));
+
+    expect(onInspectServiceId).toHaveBeenNthCalledWith(1, 'assistant-1');
+    expect(onInspectServiceId).toHaveBeenNthCalledWith(2);
   });
 });
