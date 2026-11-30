@@ -1,59 +1,40 @@
 from datetime import datetime, timedelta, timezone
 
 import pytest
-from httpx import AsyncClient, ASGITransport
+from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import uuid4
 
 from app.core.login_key import generate_login_key, hash_login_key
 from app.core.security import create_access_token, hash_password
-from app.main import app
 from app.models.group import Group, GroupUser
 from app.models.plan import Plan
 from app.models.subscription import Subscription, SubscriptionStatus
 from app.models.tenant import Tenant
-from app.models.token_usage import TokenUsage
 from app.models.user import User, UserRole
 from app.models.password_history import PasswordHistory
 from app.repositories.user_repository import UserRepository
 from app.schemas.user import LEGACY_LOGIN_KEY_REMOVED_MESSAGE
-from uuid import UUID
+from tests.integration.factories import (
+    build_token_usage,
+    build_user,
+    create_active_subscription,
+    create_plan,
+    create_tenant,
+)
 
 
 @pytest.fixture
 async def tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    t = Tenant(
-        id="tenant-users-test",
-        name="Users Test Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
+    return await create_tenant(session, "tenant-users-test", name="Users Test Tenant")
 
 
 @pytest.fixture
 async def admin_user(session: AsyncSession, tenant: Tenant) -> User:
     """テスト用管理者ユーザー"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="admin-test",
-        name="Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
-    )
+    u = build_user(tenant.id, "admin-test", "Admin", UserRole.ADMIN)
     session.add(u)
     await session.flush()
     pw = PasswordHistory(
@@ -70,14 +51,7 @@ async def admin_user(session: AsyncSession, tenant: Tenant) -> User:
 @pytest.fixture
 async def normal_user(session: AsyncSession, tenant: Tenant) -> User:
     """テスト用一般ユーザー"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="user-test",
-        name="User",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
+    u = build_user(tenant.id, "user-test", "User")
     session.add(u)
     await session.flush()
     pw = PasswordHistory(
@@ -116,84 +90,9 @@ def user_headers(user_token: str, tenant: Tenant) -> dict[str, str]:
 
 
 @pytest.fixture
-def client(override_get_session: None, override_get_redis_client: None) -> AsyncClient:
-    """テスト用の HTTP クライアント"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
-
-
-@pytest.fixture
 async def credit_plan(session: AsyncSession) -> Plan:
     """テスト用プラン（NAW-1172: includeUsage検証用）"""
-    plan = Plan(
-        id="plan-users-usage-test",
-        name="Standard",
-        max_users=10,
-        max_credits_per_month=1000,
-    )
-    session.add(plan)
-    await session.commit()
-    await session.refresh(plan)
-    return plan
-
-
-async def _create_active_subscription(
-    session: AsyncSession, tenant_id: str, plan_id: str
-) -> None:
-    """本日（UTC）を契約開始日とする有効なサブスクリプションを作成する。
-
-    請求期間解決ロジックはUTCの日付で判定するため、契約開始日もUTCの日付で作る
-    （ローカル日付で作るとUTCと日付が異なる時間帯に有効な契約として扱われない）。
-    """
-    session.add(
-        Subscription(
-            tenant_id=tenant_id,
-            plan_id=plan_id,
-            status=SubscriptionStatus.ACTIVE,
-            start_date=datetime.now(timezone.utc).date(),
-            end_date=None,
-        )
-    )
-    await session.commit()
-
-
-def _token_usage(
-    tenant_id: str,
-    user_id: UUID,
-    input_credits: int = 0,
-    output_credits: int = 0,
-    embedding_credits: int = 0,
-) -> TokenUsage:
-    """テスト用のトークン使用量を作る。
-
-    Parameters
-    ----------
-    tenant_id : str
-        テナントID。
-    user_id : UUID
-        使用したユーザーのID。
-    input_credits : int
-        入力のクレジット。
-    output_credits : int
-        出力のクレジット。
-    embedding_credits : int
-        埋め込みのクレジット。
-
-    Returns
-    -------
-    TokenUsage
-        テスト用のトークン使用量。
-    """
-    return TokenUsage(
-        tenant_id=tenant_id,
-        user_id=user_id,
-        model="gpt-4",
-        input_tokens=100,
-        output_tokens=100,
-        input_credits=input_credits,
-        output_credits=output_credits,
-        embedding_credits=embedding_credits,
-        created_at=datetime.now(timezone.utc),
-    )
+    return await create_plan(session, "plan-users-usage-test")
 
 
 class TestGetUsersWithUsage:
@@ -220,9 +119,9 @@ class TestGetUsersWithUsage:
         normal_user: User,
     ) -> None:
         """includeUsage=trueの場合、請求期間内のtotalCreditsが返ること"""
-        await _create_active_subscription(session, tenant.id, credit_plan.id)
+        await create_active_subscription(session, tenant.id, credit_plan.id)
         session.add(
-            _token_usage(
+            build_token_usage(
                 tenant.id,
                 admin_user.id,
                 input_credits=10,
@@ -285,9 +184,9 @@ class TestGetUsersWithUsage:
         normal_user: User,
     ) -> None:
         """includeUsage=trueかつsort=totalCreditsで利用クレジット降順に並ぶこと"""
-        await _create_active_subscription(session, tenant.id, credit_plan.id)
-        session.add(_token_usage(tenant.id, admin_user.id, input_credits=5))
-        session.add(_token_usage(tenant.id, normal_user.id, input_credits=50))
+        await create_active_subscription(session, tenant.id, credit_plan.id)
+        session.add(build_token_usage(tenant.id, admin_user.id, input_credits=5))
+        session.add(build_token_usage(tenant.id, normal_user.id, input_credits=50))
         await session.commit()
 
         async with client as c:
@@ -410,22 +309,8 @@ class TestGetUsersSearchAndSort:
         tenant: Tenant,
     ) -> None:
         """検索文字列中の%がワイルドカードとして機能しないこと"""
-        literal_user = User(
-            id=uuid4(),
-            tenant_id=tenant.id,
-            login_id="literal-user",
-            name="ab%c",
-            role=UserRole.USER,
-            is_required_password_reset=False,
-        )
-        plain_user = User(
-            id=uuid4(),
-            tenant_id=tenant.id,
-            login_id="plain-user",
-            name="abc",
-            role=UserRole.USER,
-            is_required_password_reset=False,
-        )
+        literal_user = build_user(tenant.id, "literal-user", "ab%c")
+        plain_user = build_user(tenant.id, "plain-user", "abc")
         session.add_all([literal_user, plain_user])
         await session.commit()
 
@@ -447,22 +332,8 @@ class TestGetUsersSearchAndSort:
         tenant: Tenant,
     ) -> None:
         """移植元フロントエンドが実際に送信するキャメルケースのsort値でソートできること"""
-        user_a = User(
-            id=uuid4(),
-            tenant_id=tenant.id,
-            login_id="user-a",
-            name="Alpha",
-            role=UserRole.USER,
-            is_required_password_reset=False,
-        )
-        user_z = User(
-            id=uuid4(),
-            tenant_id=tenant.id,
-            login_id="user-z",
-            name="Zulu",
-            role=UserRole.USER,
-            is_required_password_reset=False,
-        )
+        user_a = build_user(tenant.id, "user-a", "Alpha")
+        user_z = build_user(tenant.id, "user-z", "Zulu")
         session.add_all([user_z, user_a])
         await session.commit()
 
@@ -530,16 +401,7 @@ class TestGetUsersSearchAndSort:
     ) -> None:
         """権限順の昇順は管理者が先頭、降順は一般ユーザーが先頭になり並びが反転すること"""
         for i in range(3):
-            session.add(
-                User(
-                    id=uuid4(),
-                    tenant_id=tenant.id,
-                    login_id=f"role-sort-{i}",
-                    name=f"RoleSort{i}",
-                    role=UserRole.USER,
-                    is_required_password_reset=False,
-                )
-            )
+            session.add(build_user(tenant.id, f"role-sort-{i}", f"RoleSort{i}"))
         await session.commit()
 
         async with client as c:
@@ -570,14 +432,7 @@ class TestGetUsersSearchAndSort:
         """ソート方向を大文字(DESC)で指定しても降順になること"""
         session.add_all(
             [
-                User(
-                    id=uuid4(),
-                    tenant_id=tenant.id,
-                    login_id=f"case-{name.lower()}",
-                    name=name,
-                    role=UserRole.USER,
-                    is_required_password_reset=False,
-                )
+                build_user(tenant.id, f"case-{name.lower()}", name)
                 for name in ["Alpha", "Zulu"]
             ]
         )
@@ -726,7 +581,7 @@ class TestGetUsersExcludeGroup:
         normal_user: User,
     ) -> None:
         """利用量の付与・利用クレジット順の並べ替えと併用しても所属ユーザーが除外されること"""
-        await _create_active_subscription(session, tenant.id, credit_plan.id)
+        await create_active_subscription(session, tenant.id, credit_plan.id)
         excluded_group = await _create_group(
             session, tenant.id, "Excluded", [normal_user]
         )
@@ -842,16 +697,7 @@ class TestGetUsersLoginIds:
         normal_user: User,
     ) -> None:
         """loginIdsに完全一致するユーザーだけが返り、含むだけのログインIDは返らないこと"""
-        session.add(
-            User(
-                id=uuid4(),
-                tenant_id=tenant.id,
-                login_id=f"{normal_user.login_id}x",
-                name="含むだけの人",
-                role=UserRole.USER,
-                is_required_password_reset=False,
-            )
-        )
+        session.add(build_user(tenant.id, f"{normal_user.login_id}x", "含むだけの人"))
         await session.commit()
 
         async with client as c:
@@ -898,16 +744,7 @@ class TestGetUsersLoginIds:
         other_tenant = Tenant(id="tenant-users-other-lid", name="Other", owner="admin")
         session.add(other_tenant)
         await session.commit()
-        session.add(
-            User(
-                id=uuid4(),
-                tenant_id=other_tenant.id,
-                login_id="other-tenant-user",
-                name="他テナントの人",
-                role=UserRole.USER,
-                is_required_password_reset=False,
-            )
-        )
+        session.add(build_user(other_tenant.id, "other-tenant-user", "他テナントの人"))
         await session.commit()
 
         async with client as c:
@@ -972,7 +809,7 @@ class TestGetUsersLoginIds:
         normal_user: User,
     ) -> None:
         """利用量の付与・利用クレジット順の並べ替えと併用しても絞り込みが効くこと"""
-        await _create_active_subscription(session, tenant.id, credit_plan.id)
+        await create_active_subscription(session, tenant.id, credit_plan.id)
 
         async with client as c:
             response = await c.get(
@@ -1503,16 +1340,7 @@ class TestGetUsersRoleFilterAndMultiSort:
         tenant: Tenant,
     ) -> None:
         """空白のみの権限指定は絞り込みなしとして扱われること（移植元と同じ）"""
-        session.add(
-            User(
-                id=uuid4(),
-                tenant_id=tenant.id,
-                login_id="blank-role-user",
-                name="BlankRoleUser",
-                role=UserRole.USER,
-                is_required_password_reset=False,
-            )
-        )
+        session.add(build_user(tenant.id, "blank-role-user", "BlankRoleUser"))
         await session.commit()
 
         async with client as c:

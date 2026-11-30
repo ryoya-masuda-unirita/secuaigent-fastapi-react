@@ -12,7 +12,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.file_storage import FileStorage, LocalFileStorage, get_file_storage
-from app.core.security import create_access_token
 from app.main import app
 from app.models.assistant import Assistant, AssistantType
 from app.models.file import File, FileStatus
@@ -21,60 +20,13 @@ from app.models.index import Index, IndexGroup, IndexType
 from app.models.local_feedback_learning_file import LocalFeedbackLearningFile
 from app.models.message import Message, MessageFeedback, MessageRating
 from app.models.room import Room, RoomRating
-from app.models.tenant import Tenant
 from app.models.user import User, UserRole
+from tests.integration.factories import auth_headers, build_tenant, build_user
 
 BASE_URL = "/api/admin/feedback-learning-files"
 TENANT_ID = "tenant-fblf"
 OTHER_TENANT_ID = "tenant-fblf-other"
 LOCAL_CREATED_AT = "2026-11-01T12:00:00Z"
-
-
-def _tenant(tenant_id: str) -> Tenant:
-    """テスト用のテナントを作る。
-
-    Parameters
-    ----------
-    tenant_id : str
-        テナントID（名前にも同じ値を使う）。
-
-    Returns
-    -------
-    Tenant
-        未保存のテナント。
-    """
-    return Tenant(
-        id=tenant_id,
-        name=tenant_id,
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
-
-
-def _headers(login_id: str, tenant_id: str = TENANT_ID) -> dict[str, str]:
-    """認証済みリクエスト用のヘッダーを作る。
-
-    Parameters
-    ----------
-    login_id : str
-        ログインID。
-    tenant_id : str
-        テナントID。
-
-    Returns
-    -------
-    dict[str, str]
-        Authorization と X-Tenant-ID を含むヘッダー。
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
 
 
 class Fixture:
@@ -300,41 +252,13 @@ class Fixture:
 @pytest.fixture
 async def data(session: AsyncSession) -> Fixture:
     """テナント・ユーザー・グループを用意する。"""
-    session.add_all([_tenant(TENANT_ID), _tenant(OTHER_TENANT_ID)])
+    session.add_all([build_tenant(TENANT_ID), build_tenant(OTHER_TENANT_ID)])
     await session.commit()
     users = {
-        "admin": User(
-            id=uuid4(),
-            tenant_id=TENANT_ID,
-            login_id="fblf-admin",
-            name="admin",
-            role=UserRole.ADMIN,
-            is_required_password_reset=False,
-        ),
-        "group_admin": User(
-            id=uuid4(),
-            tenant_id=TENANT_ID,
-            login_id="fblf-group-admin",
-            name="group admin",
-            role=UserRole.USER,
-            is_required_password_reset=False,
-        ),
-        "general": User(
-            id=uuid4(),
-            tenant_id=TENANT_ID,
-            login_id="fblf-general",
-            name="general",
-            role=UserRole.USER,
-            is_required_password_reset=False,
-        ),
-        "other": User(
-            id=uuid4(),
-            tenant_id=OTHER_TENANT_ID,
-            login_id="fblf-other",
-            name="other",
-            role=UserRole.ADMIN,
-            is_required_password_reset=False,
-        ),
+        "admin": build_user(TENANT_ID, "fblf-admin", "admin", UserRole.ADMIN),
+        "group_admin": build_user(TENANT_ID, "fblf-group-admin", "group admin"),
+        "general": build_user(TENANT_ID, "fblf-general", "general"),
+        "other": build_user(OTHER_TENANT_ID, "fblf-other", "other", UserRole.ADMIN),
     }
     session.add_all(list(users.values()))
     await session.commit()
@@ -374,9 +298,9 @@ def storage(tmp_path: Path) -> Iterator[None]:
     del app.dependency_overrides[get_file_storage]
 
 
-ADMIN = _headers("fblf-admin")
-GROUP_ADMIN = _headers("fblf-group-admin")
-GENERAL = _headers("fblf-general")
+ADMIN = auth_headers("fblf-admin", TENANT_ID)
+GROUP_ADMIN = auth_headers("fblf-group-admin", TENANT_ID)
+GENERAL = auth_headers("fblf-general", TENANT_ID)
 
 
 def _local_body(**subject: str) -> dict[str, Any]:

@@ -2,14 +2,14 @@ import time
 
 import pytest
 from fastapi import FastAPI, HTTPException
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from pydantic import BaseModel, field_validator
 
 from app.core.errors import (
     DEFAULT_VALIDATION_MESSAGE,
-    register_exception_handlers,
     validation_error_message,
 )
+from tests.helpers import asgi_client, create_exception_test_app
 
 ERROR_BODY_KEYS = {"timestamp", "message"}
 
@@ -48,8 +48,7 @@ def _create_app() -> FastAPI:
     FastAPI
         各種エラーを返すエンドポイントを持つアプリ。
     """
-    test_app = FastAPI()
-    register_exception_handlers(test_app)
+    test_app = create_exception_test_app()
 
     @test_app.get("/conflict")
     async def conflict() -> None:
@@ -106,9 +105,7 @@ def _create_app() -> FastAPI:
 @pytest.fixture
 def client() -> AsyncClient:
     """検証用アプリに接続する非同期 HTTP クライアントを用意する。"""
-    return AsyncClient(
-        transport=ASGITransport(app=_create_app()), base_url="http://test"
-    )
+    return asgi_client(_create_app())
 
 
 class TestHttpExceptionHandler:

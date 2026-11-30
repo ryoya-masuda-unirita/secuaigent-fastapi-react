@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import File, FilePart, FileStatus
 from tests.conftest import FakeWahaClient
-from tests.test_indexes_router import BASE, TENANT, get_file
+from tests.helpers import BASE, TENANT, get_file
 
 OPERATION_ID = "0123456789abcdef0123456789abcdef"
 LEARNING_FILES = f"{BASE}/feedback-learning-files"

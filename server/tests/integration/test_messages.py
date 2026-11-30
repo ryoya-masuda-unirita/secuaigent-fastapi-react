@@ -3,14 +3,13 @@ import inspect
 import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 from unittest.mock import patch
-from uuid import uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlmodel import col
@@ -18,8 +17,6 @@ from sqlalchemy.orm import sessionmaker
 
 from app.core.credit_quota import CREDIT_QUOTA_EXCEEDED_MESSAGE
 from app.core.llm_client import AzureLlmChatClient, ChatMessage, ChatStreamChunk
-from app.core.security import create_access_token
-from app.main import app
 from app.models.ai_model import AIModel, AIModelEndpointType
 from app.models.assistant import (
     Assistant,
@@ -36,125 +33,41 @@ from app.models.message import (
     MessageFile,
     MessageRating,
 )
-from app.models.plan import Plan
 from app.models.room import Room
 from app.models.share import Share, ShareRoom
-from app.models.subscription import Subscription, SubscriptionStatus
 from app.models.tenant import Tenant
 from app.models.tenant_endpoint import EndpointType, TenantEndpoint
 from app.models.token_usage import TokenUsage
-from app.models.user import User, UserRole
+from app.models.user import User
 from app.repositories.assistant_endpoint_repository import AssistantEndpointRepository
-
-# 上限到達テストで使うプランの月間クレジット上限
-QUOTA_PLAN_CREDITS = 100
-
-
-def _tenant(tenant_id: str) -> Tenant:
-    """テスト用のテナントを作る
-
-    Parameters
-    ----------
-    tenant_id : str
-        テナントID（名前にも同じ値を使う）
-
-    Returns
-    -------
-    Tenant
-        パスワードポリシーを設定した未保存のテナント
-    """
-    return Tenant(
-        id=tenant_id,
-        name=tenant_id,
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
-
-
-async def _exceed_credit_quota(session: AsyncSession, tenant_id: str) -> None:
-    """テナントの当月クレジット利用量を上限に到達させる。
-
-    `enforce_within_quota`が429を返す状態を、モックせずDBのデータで作る。
-
-    Parameters
-    ----------
-    session : AsyncSession
-        非同期DBセッション。
-    tenant_id : str
-        上限に到達させるテナントID。
-    """
-    plan = Plan(
-        id=f"plan-quota-{tenant_id}",
-        name="Standard",
-        max_users=10,
-        max_credits_per_month=QUOTA_PLAN_CREDITS,
-    )
-    session.add(plan)
-    await session.flush()
-    session.add(
-        Subscription(
-            tenant_id=tenant_id,
-            plan_id=plan.id,
-            status=SubscriptionStatus.ACTIVE,
-            start_date=datetime.now(timezone.utc).date(),
-            end_date=None,
-        )
-    )
-    session.add(
-        TokenUsage(
-            tenant_id=tenant_id,
-            model="gpt-4",
-            input_tokens=100,
-            output_tokens=100,
-            input_credits=QUOTA_PLAN_CREDITS,
-            created_at=datetime.now(timezone.utc),
-        )
-    )
-    await session.commit()
+from tests.integration.factories import (
+    auth_headers,
+    build_user,
+    create_tenant,
+    create_user,
+    exceed_credit_quota,
+)
+from tests.helpers import sse_events
 
 
 @pytest.fixture
 async def messages_tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    tenant = _tenant("tenant-messages-test")
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
+    return await create_tenant(session, "tenant-messages-test")
 
 
 @pytest.fixture
 async def other_tenant(session: AsyncSession) -> Tenant:
     """別テナント（テナント分離の確認用）"""
-    tenant = _tenant("tenant-messages-other")
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
+    return await create_tenant(session, "tenant-messages-other")
 
 
 @pytest.fixture
 async def message_owner_user(session: AsyncSession, messages_tenant: Tenant) -> User:
     """メッセージを所有するユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=messages_tenant.id,
-        login_id="message-owner",
-        name="Message Owner",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, messages_tenant.id, "message-owner", "Message Owner"
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
@@ -162,18 +75,7 @@ async def other_user_same_tenant(
     session: AsyncSession, messages_tenant: Tenant
 ) -> User:
     """同じテナントの別ユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=messages_tenant.id,
-        login_id="message-other",
-        name="Other User",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
+    return await create_user(session, messages_tenant.id, "message-other", "Other User")
 
 
 async def _add_group(
@@ -496,29 +398,10 @@ async def other_users_message_content(
     return content
 
 
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """認証済みリクエスト用のヘッダーを作る
-
-    Parameters
-    ----------
-    login_id : str
-        アクセストークンの対象ユーザーのログインID
-    tenant_id : str
-        テナントID（トークンと X-Tenant-ID ヘッダーに使う）
-
-    Returns
-    -------
-    dict[str, str]
-        Authorization と X-Tenant-ID を含むヘッダー
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
-
-
 @pytest.fixture
 def owner_headers(message_owner_user: User, messages_tenant: Tenant) -> dict[str, str]:
     """メッセージ所有者の認証ヘッダー"""
-    return _headers(message_owner_user.login_id, messages_tenant.id)
+    return auth_headers(message_owner_user.login_id, messages_tenant.id)
 
 
 @pytest.fixture
@@ -526,13 +409,7 @@ def other_user_headers(
     other_user_same_tenant: User, messages_tenant: Tenant
 ) -> dict[str, str]:
     """別ユーザーの認証ヘッダー"""
-    return _headers(other_user_same_tenant.login_id, messages_tenant.id)
-
-
-@pytest.fixture
-def client(override_get_session: None) -> AsyncClient:
-    """テスト用の非同期 HTTP クライアント"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    return auth_headers(other_user_same_tenant.login_id, messages_tenant.id)
 
 
 def _content_form(
@@ -621,32 +498,6 @@ def _patched_llm(
         yield
 
 
-def _sse_events(body: str) -> list[dict[str, Any]]:
-    """SSE本文を、`type`を持つイベントの一覧へ変換する。
-
-    secuaigent/clientの`parseSseDataLine`/`parseStreamEvent`と同じく`data:`行だけを
-    JSONとして読み、種別`type`で判定する。frontendは`error`を処理せず捨てるが、
-    サーバーが送る内容を検証するため、ここでは`type`を持つイベントをすべて返す。
-
-    Parameters
-    ----------
-    body : str
-        SSEレスポンスの本文。
-
-    Returns
-    -------
-    list[dict[str, Any]]
-        `type`を持つイベント(JSON)の一覧。
-    """
-    events: list[dict[str, Any]] = []
-    for line in body.splitlines():
-        if line.startswith("data:"):
-            event = json.loads(line[len("data:") :].strip())
-            if "type" in event:
-                events.append(event)
-    return events
-
-
 def _last_visible_message_id(
     records: list[dict[str, Any]], contents: list[dict[str, Any]]
 ) -> str | None:
@@ -732,7 +583,7 @@ class TestMessageRouter:
             message_assistant: Assistant,
         ) -> None:
             """当月のクレジット上限に達したテナントではルームもメッセージも作らず429になること"""
-            await _exceed_credit_quota(session, messages_tenant.id)
+            await exceed_credit_quota(session, messages_tenant.id)
             async with client as c:
                 response = await c.post(
                     "/api/messages",
@@ -1324,7 +1175,7 @@ class TestMessageRouter:
                     )
 
             assert response.status_code == 200
-            events = _sse_events(response.text)
+            events = sse_events(response.text, typed_only=True)
             assert [event["type"] for event in events] == [
                 "text_delta",
                 "message_stop",
@@ -1416,7 +1267,7 @@ class TestMessageRouter:
                     )
 
             assert response.status_code == 200
-            final_event = _sse_events(response.text)[-1]
+            final_event = sse_events(response.text, typed_only=True)[-1]
             assert final_event["type"] == "message_content"
             assert final_event["data"]["question"] == "質問です"
             assert final_event["data"]["answer"] == "新しい回答"
@@ -1528,7 +1379,7 @@ class TestMessageRouter:
                     )
 
             assert response.status_code == 200
-            final_event = _sse_events(response.text)[-1]
+            final_event = sse_events(response.text, typed_only=True)[-1]
             assert final_event["type"] == "message_content"
             assert [f["name"] for f in final_event["data"]["attachmentFiles"]] == [
                 "photo.png"
@@ -1687,7 +1538,10 @@ class TestMessageRouter:
                     )
 
             assert response.status_code == 200
-            assert _sse_events(response.text)[-1]["type"] == "message_content"
+            assert (
+                sse_events(response.text, typed_only=True)[-1]["type"]
+                == "message_content"
+            )
             assert [
                 (content["question"], content["answer"])
                 for content in contents_response.json()
@@ -1738,7 +1592,10 @@ class TestMessageRouter:
                     )
 
             assert response.status_code == 200
-            assert _sse_events(response.text)[-1]["type"] == "message_content"
+            assert (
+                sse_events(response.text, typed_only=True)[-1]["type"]
+                == "message_content"
+            )
             last_turn = sent_messages[0][-1]
             assert last_turn.role == "user"
             encoded_image = base64.b64encode(b"image-data").decode("ascii")
@@ -1884,7 +1741,7 @@ class TestMessageRouter:
             assert create_original.status_code == 200
             assert create_edited.status_code == 200
             assert resend.status_code == 200
-            events = _sse_events(resend.text)
+            events = sse_events(resend.text, typed_only=True)
             assert [event["type"] for event in events] == [
                 "text_delta",
                 "message_stop",
@@ -2043,13 +1900,8 @@ class TestMessageRouter:
             owner_headers: dict[str, str],
         ) -> None:
             """別テナントのルームIDを指定した操作が404になること"""
-            other_tenant_user = User(
-                id=uuid4(),
-                tenant_id=other_tenant.id,
-                login_id="other-tenant-owner",
-                name="Other Tenant Owner",
-                role=UserRole.USER,
-                is_required_password_reset=False,
+            other_tenant_user = build_user(
+                other_tenant.id, "other-tenant-owner", "Other Tenant Owner"
             )
             session.add(other_tenant_user)
             await session.commit()
@@ -2276,7 +2128,7 @@ class TestCreateMessageContentWithBedrock:
                 )
 
         assert response.status_code == 200
-        events = _sse_events(response.text)
+        events = sse_events(response.text, typed_only=True)
         assert [event["type"] for event in events] == [
             "text_delta",
             "message_stop",

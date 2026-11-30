@@ -1,13 +1,10 @@
 import pytest
 from uuid import uuid4
 
-import fakeredis.aioredis
 
 from app.core.security import hash_password
 from app.models.tenant import Tenant
 from app.models.user import User, UserRole
-from collections.abc import AsyncIterator
-from fakeredis.aioredis import FakeRedis
 from typing import Any
 
 
@@ -51,12 +48,3 @@ def test_user_with_password(test_tenant: Tenant, test_user: User) -> dict[str, A
         "plain_password": plain_password,
         "hashed_password": hashed_password,
     }
-
-
-@pytest.fixture
-async def fake_redis() -> AsyncIterator[FakeRedis]:
-    """fakeredis によるインメモリ Redis（テスト用）"""
-    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-    yield redis
-    await redis.flushall()
-    await redis.aclose()

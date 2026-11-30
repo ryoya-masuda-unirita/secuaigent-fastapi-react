@@ -4,7 +4,7 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.conftest import FakeWahaClient
-from tests.test_indexes_router import BASE, TENANT, get_file, insert_file
+from tests.helpers import BASE, TENANT, get_file, insert_file
 
 
 class TestEmptyStatusParam:

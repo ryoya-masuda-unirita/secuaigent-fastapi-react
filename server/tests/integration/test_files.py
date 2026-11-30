@@ -1,83 +1,18 @@
 from datetime import datetime, timezone
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 
-from app.core.file_storage import FileStorage, LocalFileStorage, get_file_storage
-from app.core.security import create_access_token
-from app.main import app
 from app.models.file import File, FileStatus
 from app.models.index import Index, IndexType
 from app.models.plan import Plan
-from app.models.subscription import Subscription, SubscriptionStatus
 from app.models.tenant import Tenant
-from app.models.token_usage import TokenUsage
-from app.models.user import User, UserRole
+from app.models.user import User
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
-from collections.abc import Iterator
 from typing import Any
-
-
-@pytest.fixture
-async def files_tenant(session: AsyncSession) -> Tenant:
-    """テスト用テナント"""
-    t = Tenant(
-        id="tenant-files-test",
-        name="Files Test Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
-
-
-@pytest.fixture
-async def files_admin_user(session: AsyncSession, files_tenant: Tenant) -> User:
-    """テナント管理者"""
-    u = User(
-        id=uuid4(),
-        tenant_id=files_tenant.id,
-        login_id="files-admin",
-        name="Files Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
-
-
-@pytest.fixture
-def files_admin_headers(files_admin_user: User, files_tenant: Tenant) -> dict[str, str]:
-    """ファイル管理者の認証ヘッダー"""
-    token = create_access_token(files_admin_user.login_id, files_tenant.id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": files_tenant.id}
-
-
-@pytest.fixture
-async def files_index(session: AsyncSession, files_tenant: Tenant) -> Index:
-    """アップロード可能なSAAS_GLOBALインデックス"""
-    index = Index(
-        tenant_id=files_tenant.id,
-        type=IndexType.SAAS_GLOBAL,
-        name="Files Test Index",
-    )
-    session.add(index)
-    await session.commit()
-    await session.refresh(index)
-    return index
+from tests.integration.factories import create_plan, create_user, exceed_credit_quota
 
 
 @pytest.fixture
@@ -98,68 +33,9 @@ async def files_local_index(session: AsyncSession, files_tenant: Tenant) -> Inde
 
 
 @pytest.fixture
-def file_storage_root(tmp_path: Path) -> Path:
-    """テスト用ファイルストレージのルートディレクトリ"""
-    return tmp_path / "file-storage"
-
-
-@pytest.fixture
-def override_file_storage(file_storage_root: Path) -> Iterator[None]:
-    """ファイルストレージをテスト用一時ディレクトリに差し替える（実ストレージへは接続しない）"""
-
-    def _get_storage() -> FileStorage:
-        """テスト用ストレージを返す依存関数"""
-        return LocalFileStorage(root=file_storage_root)
-
-    app.dependency_overrides[get_file_storage] = _get_storage
-    yield
-    del app.dependency_overrides[get_file_storage]
-
-
-@pytest.fixture
 async def files_plan(session: AsyncSession) -> Plan:
     """ファイルテスト用のプラン"""
-    plan = Plan(
-        id="plan-files-test",
-        name="Standard",
-        max_users=10,
-        max_credits_per_month=100,
-    )
-    session.add(plan)
-    await session.commit()
-    await session.refresh(plan)
-    return plan
-
-
-async def _create_active_subscription(
-    session: AsyncSession, tenant_id: str, plan_id: str
-) -> None:
-    """本日（UTC）を契約開始日とする有効なサブスクリプションを作成する。"""
-    subscription = Subscription(
-        tenant_id=tenant_id,
-        plan_id=plan_id,
-        status=SubscriptionStatus.ACTIVE,
-        start_date=datetime.now(timezone.utc).date(),
-        end_date=None,
-    )
-    session.add(subscription)
-    await session.commit()
-
-
-async def _exceed_quota(session: AsyncSession, tenant_id: str, plan: Plan) -> None:
-    """当月クレジット上限を超過させる（`enforce_within_quota`が429を返す状態を作る）。"""
-    await _create_active_subscription(session, tenant_id, plan.id)
-    session.add(
-        TokenUsage(
-            tenant_id=tenant_id,
-            model="gpt-4",
-            input_tokens=100,
-            output_tokens=100,
-            input_credits=plan.max_credits_per_month,
-            created_at=datetime.now(timezone.utc),
-        )
-    )
-    await session.commit()
+    return await create_plan(session, "plan-files-test", 100)
 
 
 def _upload_payload(
@@ -304,7 +180,7 @@ class TestFilesRouter:
             override_file_storage: None,
         ) -> None:
             """当月クレジット上限超過時は429になること"""
-            await _exceed_quota(session, files_tenant.id, files_plan)
+            await exceed_credit_quota(session, files_tenant.id, files_plan)
             files, data = _upload_payload()
             async with client as ac:
                 response = await ac.post(
@@ -814,7 +690,7 @@ class TestFilesRouter:
                 )
                 file_id = upload_response.json()["id"]
 
-                await _exceed_quota(session, files_tenant.id, files_plan)
+                await exceed_credit_quota(session, files_tenant.id, files_plan)
 
                 new_files = {"file": ("new.txt", b"new content", "text/plain")}
                 new_data = {"name": "new.txt", "displayName": "new"}
@@ -1197,18 +1073,9 @@ async def _create_user(
     session: AsyncSession, tenant_id: str, user_id: UUID, name: str
 ) -> User:
     """並べ替え検証用に、IDを固定したユーザーを作成する。"""
-    user = User(
-        id=user_id,
-        tenant_id=tenant_id,
-        login_id=f"sort-user-{user_id}",
-        name=name,
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, tenant_id, f"sort-user-{user_id}", name, user_id=user_id
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 async def _create_file(

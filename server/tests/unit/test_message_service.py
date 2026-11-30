@@ -1,4 +1,3 @@
-import json
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -9,8 +8,6 @@ from app.core.llm_client import ChatMessage, EmbeddingResult
 from app.core.vector_store import VectorSearchResult
 from app.models.ai_model import AIModel, AIModelEndpointType
 from app.models.assistant import Assistant, AssistantEndpoint, AssistantType
-from app.models.file import File, FileStatus
-from app.models.index import Index, IndexType
 from app.models.tenant_endpoint import EndpointType, TenantEndpoint
 from app.models.token_usage import TokenUsage
 from app.schemas.attachment import AttachmentFile
@@ -26,6 +23,14 @@ from tests.unit.asgi_disconnect import FakeSession, run_until_client_disconnects
 from collections.abc import AsyncIterator
 from collections.abc import Iterator
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.helpers import sse_events
+from tests.unit.rag_helpers import (
+    build_embedding_endpoint,
+    build_file,
+    build_index,
+    build_rag_assistant,
+    build_vdb_endpoint,
+)
 
 
 def _ai_model(name: str = "gpt-4o", token_weight: str = "1.0") -> AIModel:
@@ -75,86 +80,6 @@ def _assistant(assistant_type: AssistantType = AssistantType.SAAS_CHAT) -> Assis
 def _message(assistant_id: str | None = "assistant-1") -> MagicMock:
     """テスト用のメッセージを模したモックを作る。"""
     return MagicMock(id="msg-1", room_id="room-1", assistant_id=assistant_id)
-
-
-def _rag_assistant(index_id: str | None = "index-1") -> Assistant:
-    """テスト用のRAGアシスタントを作る。"""
-    return Assistant(
-        id="assistant-1",
-        tenant_id="tenant-1",
-        type=AssistantType.SAAS_RAG,
-        name="RAG Assistant",
-        include_history=False,
-        index_id=index_id,
-    )
-
-
-def _index(index_id: str = "index-1") -> Index:
-    """テスト用のインデックスを作る。"""
-    return Index(id=index_id, tenant_id="tenant-1", type=IndexType.LOCAL, name="Index")
-
-
-def _embedding_endpoint(endpoint_id: str = "embed-endpoint-1") -> TenantEndpoint:
-    """テスト用の埋め込み用エンドポイントを作る。"""
-    return TenantEndpoint(
-        id=endpoint_id,
-        tenant_id="tenant-1",
-        type=EndpointType.AZURE_OPENAI_EMBEDDING,
-        endpoint_name="azure-embedding",
-        endpoint="https://example-embedding.openai.azure.com",
-        api_key="embedding-api-key",
-    )
-
-
-def _vdb_endpoint(tenant_id: str = "tenant-1") -> TenantEndpoint:
-    """テスト用のベクトルDBエンドポイントを作る。"""
-    return TenantEndpoint(
-        id="vdb-endpoint-1",
-        tenant_id=tenant_id,
-        type=EndpointType.VDB,
-        endpoint_name="azure-search",
-        endpoint="https://example-search.search.windows.net",
-        api_key="vdb-api-key",
-    )
-
-
-def _file(file_id: str, reference: str | None) -> File:
-    """テスト用のファイルを作る。"""
-    return File(
-        id=file_id,
-        tenant_id="tenant-1",
-        name=f"{file_id}.txt",
-        reference=reference,
-        status=FileStatus.ENABLE,
-        user_id="11111111-1111-1111-1111-111111111111",
-        index_id="index-1",
-    )
-
-
-def _sse_events(body: str) -> list[dict]:
-    """SSE本文を、`type`を持つイベントの一覧へ変換する。
-
-    secuaigent/clientの`parseSseDataLine`/`parseStreamEvent`と同じく`data:`行だけを
-    JSONとして読み、種別`type`で判定する。frontendは`error`を処理せず捨てるが、
-    サーバーが送る内容を検証するため、ここでは`type`を持つイベントをすべて返す。
-
-    Parameters
-    ----------
-    body : str
-        SSEレスポンスの本文。
-
-    Returns
-    -------
-    list[dict]
-        `type`を持つイベント(JSON)の一覧。
-    """
-    events = []
-    for line in body.splitlines():
-        if line.startswith("data:"):
-            event = json.loads(line[len("data:") :].strip())
-            if "type" in event:
-                events.append(event)
-    return events
 
 
 def _request(**overrides: Any) -> MessageContentCreateRequest:
@@ -571,7 +496,7 @@ class TestStreamMessageContent:
 
         # 移植元と同じく、イベント名の行は付けずdata行のJSONのtypeで種別を表すこと
         assert "event:" not in body
-        events = _sse_events(body)
+        events = sse_events(body, typed_only=True)
         assert [event["type"] for event in events] == [
             "text_delta",
             "text_delta",
@@ -965,7 +890,7 @@ class TestStreamMessageContent:
         body = b"".join(chunks).decode()
 
         # 移植元と同じく、errorイベントの後にERRORステータスのmessage_contentが届くこと
-        events = _sse_events(body)
+        events = sse_events(body, typed_only=True)
         assert [event["type"] for event in events] == ["error", "message_content"]
         assert "azure error" in events[0]["message"]
         assert events[1]["data"]["status"] == "ERROR"
@@ -1261,7 +1186,7 @@ class TestStreamMessageContentRegenerate:
         chunks = await _consume(response)
         body = b"".join(chunks).decode()
 
-        final_event = _sse_events(body)[-1]
+        final_event = sse_events(body, typed_only=True)[-1]
         assert final_event["type"] == "message_content"
         assert final_event["data"]["question"] == "元の質問"
         assert final_event["data"]["answer"] == "新しい回答"
@@ -1347,7 +1272,7 @@ class TestStreamMessageContentRegenerate:
         )
         body = b"".join(await _consume(response)).decode()
 
-        events = _sse_events(body)
+        events = sse_events(body, typed_only=True)
         assert [event["type"] for event in events] == [
             "text_delta",
             "message_stop",
@@ -1545,7 +1470,7 @@ class TestStreamMessageContentCreateLibrary:
         chunks = await _consume(response)
         body = b"".join(chunks).decode()
 
-        events = _sse_events(body)
+        events = sse_events(body, typed_only=True)
         texts_by_type: dict[str, str] = {}
         for event in events:
             if "text" in event:
@@ -1786,7 +1711,7 @@ class TestStreamMessageContentRag:
                 new_callable=AsyncMock,
             ) as mock_find_model,
         ):
-            mock_find_assistant.return_value = _rag_assistant(index_id=None)
+            mock_find_assistant.return_value = build_rag_assistant(index_id=None)
             mock_find_endpoint.return_value = (
                 _assistant_endpoint(),
                 _tenant_endpoint(),
@@ -1839,7 +1764,7 @@ class TestStreamMessageContentRag:
                 new_callable=AsyncMock,
             ) as mock_find_index,
         ):
-            mock_find_assistant.return_value = _rag_assistant()
+            mock_find_assistant.return_value = build_rag_assistant()
             mock_find_endpoint.return_value = (
                 _assistant_endpoint(),
                 _tenant_endpoint(),
@@ -1898,13 +1823,13 @@ class TestStreamMessageContentRag:
                 new_callable=AsyncMock,
             ) as mock_find_index_endpoints,
         ):
-            mock_find_assistant.return_value = _rag_assistant()
+            mock_find_assistant.return_value = build_rag_assistant()
             mock_find_endpoint.return_value = (
                 _assistant_endpoint(),
                 _tenant_endpoint(),
             )
             mock_find_model.return_value = _ai_model()
-            mock_find_index.return_value = _index()
+            mock_find_index.return_value = build_index()
             mock_find_index_endpoints.return_value = {"index-1": []}
 
             with pytest.raises(HTTPException) as exc_info:
@@ -1963,15 +1888,15 @@ class TestStreamMessageContentRag:
                 new_callable=AsyncMock,
             ) as mock_find_vdb_endpoints,
         ):
-            mock_find_assistant.return_value = _rag_assistant()
+            mock_find_assistant.return_value = build_rag_assistant()
             mock_find_endpoint.return_value = (
                 _assistant_endpoint(),
                 _tenant_endpoint(),
             )
             mock_find_model.return_value = _ai_model()
-            mock_find_index.return_value = _index()
+            mock_find_index.return_value = build_index()
             mock_find_index_endpoints.return_value = {
-                "index-1": [_embedding_endpoint()]
+                "index-1": [build_embedding_endpoint()]
             }
             mock_find_vdb_endpoints.return_value = []
 
@@ -2035,17 +1960,17 @@ class TestStreamMessageContentRag:
                 new_callable=AsyncMock,
             ) as mock_create_embedding,
         ):
-            mock_find_assistant.return_value = _rag_assistant()
+            mock_find_assistant.return_value = build_rag_assistant()
             mock_find_endpoint.return_value = (
                 _assistant_endpoint(),
                 _tenant_endpoint(),
             )
             mock_find_model.return_value = _ai_model()
-            mock_find_index.return_value = _index()
+            mock_find_index.return_value = build_index()
             mock_find_index_endpoints.return_value = {
-                "index-1": [_embedding_endpoint()]
+                "index-1": [build_embedding_endpoint()]
             }
-            mock_find_vdb_endpoints.return_value = [_vdb_endpoint()]
+            mock_find_vdb_endpoints.return_value = [build_vdb_endpoint()]
             mock_create_embedding.side_effect = RuntimeError("azure auth error")
 
             with pytest.raises(HTTPException) as exc_info:
@@ -2134,7 +2059,7 @@ class TestStreamMessageContentRag:
         from app.models.message import MessageContent, MessageContentStatus
 
         mock_find_message.return_value = _message()
-        mock_find_assistant.return_value = _rag_assistant()
+        mock_find_assistant.return_value = build_rag_assistant()
         mock_find_endpoint.return_value = (_assistant_endpoint(), _tenant_endpoint())
 
         def _find_model_side_effect(
@@ -2146,9 +2071,11 @@ class TestStreamMessageContentRag:
             return _ai_model(name="text-embedding-ada-002", token_weight="2.0")
 
         mock_find_model.side_effect = _find_model_side_effect
-        mock_find_index.return_value = _index()
-        mock_find_index_endpoints.return_value = {"index-1": [_embedding_endpoint()]}
-        mock_find_vdb_endpoints.return_value = [_vdb_endpoint()]
+        mock_find_index.return_value = build_index()
+        mock_find_index_endpoints.return_value = {
+            "index-1": [build_embedding_endpoint()]
+        }
+        mock_find_vdb_endpoints.return_value = [build_vdb_endpoint()]
         mock_create_embedding.return_value = EmbeddingResult(
             embedding=[0.1, 0.2], tokens=7
         )
@@ -2157,8 +2084,8 @@ class TestStreamMessageContentRag:
             VectorSearchResult(content="資料2", file_unique_id="f002"),
         ]
         mock_find_files.return_value = [
-            _file("f001", reference="ref1.pdf"),
-            _file("f002", reference="ref2.pdf"),
+            build_file("f001", reference="ref1.pdf"),
+            build_file("f002", reference="ref2.pdf"),
         ]
         mock_stream_chat.return_value = _AsyncChunkIterator(
             [
@@ -2297,12 +2224,14 @@ class TestStreamMessageContentRag:
             return _ai_model(name="text-embedding-ada-002", token_weight="2.0")
 
         mock_find_message.return_value = _message()
-        mock_find_assistant.return_value = _rag_assistant()
+        mock_find_assistant.return_value = build_rag_assistant()
         mock_find_endpoint.return_value = (_assistant_endpoint(), _tenant_endpoint())
         mock_find_model.side_effect = _find_model_side_effect
-        mock_find_index.return_value = _index()
-        mock_find_index_endpoints.return_value = {"index-1": [_embedding_endpoint()]}
-        mock_find_vdb_endpoints.return_value = [_vdb_endpoint()]
+        mock_find_index.return_value = build_index()
+        mock_find_index_endpoints.return_value = {
+            "index-1": [build_embedding_endpoint()]
+        }
+        mock_find_vdb_endpoints.return_value = [build_vdb_endpoint()]
         mock_create_embedding.return_value = EmbeddingResult(
             embedding=[0.1, 0.2], tokens=7
         )
@@ -2422,19 +2351,21 @@ class TestStreamMessageContentRag:
             return _ai_model(name="text-embedding-ada-002", token_weight="2.0")
 
         mock_find_message.return_value = _message()
-        mock_find_assistant.return_value = _rag_assistant()
+        mock_find_assistant.return_value = build_rag_assistant()
         mock_find_endpoint.return_value = (_assistant_endpoint(), _tenant_endpoint())
         mock_find_model.side_effect = _find_model_side_effect
-        mock_find_index.return_value = _index()
-        mock_find_index_endpoints.return_value = {"index-1": [_embedding_endpoint()]}
-        mock_find_vdb_endpoints.return_value = [_vdb_endpoint()]
+        mock_find_index.return_value = build_index()
+        mock_find_index_endpoints.return_value = {
+            "index-1": [build_embedding_endpoint()]
+        }
+        mock_find_vdb_endpoints.return_value = [build_vdb_endpoint()]
         mock_create_embedding.return_value = EmbeddingResult(
             embedding=[0.1, 0.2], tokens=7
         )
         mock_similarity_search.return_value = [
             VectorSearchResult(content="資料1", file_unique_id="f001"),
         ]
-        mock_find_files.return_value = [_file("f001", reference="ref1.pdf")]
+        mock_find_files.return_value = [build_file("f001", reference="ref1.pdf")]
         mock_stream_chat.return_value = _AsyncChunkIterator(
             [ChatStreamChunk(text_delta="回答")]
         )
@@ -2546,12 +2477,14 @@ class TestStreamMessageContentRag:
         from app.models.message import MessageContent, MessageContentStatus
 
         mock_find_message.return_value = _message()
-        mock_find_assistant.return_value = _rag_assistant()
+        mock_find_assistant.return_value = build_rag_assistant()
         mock_find_endpoint.return_value = (_assistant_endpoint(), _tenant_endpoint())
         mock_find_model.return_value = _ai_model()
-        mock_find_index.return_value = _index()
-        mock_find_index_endpoints.return_value = {"index-1": [_embedding_endpoint()]}
-        mock_find_vdb_endpoints.return_value = [_vdb_endpoint()]
+        mock_find_index.return_value = build_index()
+        mock_find_index_endpoints.return_value = {
+            "index-1": [build_embedding_endpoint()]
+        }
+        mock_find_vdb_endpoints.return_value = [build_vdb_endpoint()]
         mock_create_embedding.return_value = EmbeddingResult(
             embedding=[0.1, 0.2], tokens=3
         )
@@ -2560,7 +2493,7 @@ class TestStreamMessageContentRag:
             VectorSearchResult(content="資料2(未解決)", file_unique_id="f999"),
         ]
         # f999はテナント内に存在しないため、find_by_ids_and_tenant_idの戻り値に含めない。
-        mock_find_files.return_value = [_file("f001", reference="ref1.pdf")]
+        mock_find_files.return_value = [build_file("f001", reference="ref1.pdf")]
         mock_stream_chat.return_value = _AsyncChunkIterator(
             [ChatStreamChunk(input_tokens=1, output_tokens=1)]
         )
@@ -2668,12 +2601,14 @@ class TestStreamMessageContentRag:
         from app.models.message import MessageContent, MessageContentStatus
 
         mock_find_message.return_value = _message()
-        mock_find_assistant.return_value = _rag_assistant()
+        mock_find_assistant.return_value = build_rag_assistant()
         mock_find_endpoint.return_value = (_assistant_endpoint(), _tenant_endpoint())
         mock_find_model.return_value = _ai_model()
-        mock_find_index.return_value = _index()
-        mock_find_index_endpoints.return_value = {"index-1": [_embedding_endpoint()]}
-        mock_find_vdb_endpoints.return_value = [_vdb_endpoint()]
+        mock_find_index.return_value = build_index()
+        mock_find_index_endpoints.return_value = {
+            "index-1": [build_embedding_endpoint()]
+        }
+        mock_find_vdb_endpoints.return_value = [build_vdb_endpoint()]
         mock_create_embedding.return_value = EmbeddingResult(
             embedding=[0.1, 0.2], tokens=2
         )
@@ -3106,7 +3041,7 @@ class TestStreamMessageContentWithAttachmentFiles:
         mock_save_attachment_files.assert_awaited_once()
         mock_new_session.rollback.assert_awaited_once()
         # 添付ファイル保存失敗後もRoom更新・message_contentイベント送出まで到達すること
-        final_event = _sse_events(body)[-1]
+        final_event = sse_events(body, typed_only=True)[-1]
         assert final_event["type"] == "message_content"
         assert final_event["data"]["attachmentFiles"] == []
 
@@ -3190,7 +3125,9 @@ class TestStreamMessageContentPersistFailure:
             _request(),
             session=None,  # type: ignore[arg-type]
         )
-        events = _sse_events(b"".join(await _consume(response)).decode())
+        events = sse_events(
+            b"".join(await _consume(response)).decode(), typed_only=True
+        )
 
         assert [event["type"] for event in events] == [
             "text_delta",
@@ -3213,7 +3150,9 @@ class TestStreamMessageContentPersistFailure:
             _request(),
             session=None,  # type: ignore[arg-type]
         )
-        events = _sse_events(b"".join(await _consume(response)).decode())
+        events = sse_events(
+            b"".join(await _consume(response)).decode(), typed_only=True
+        )
 
         assert [event["type"] for event in events] == [
             "text_delta",
@@ -3243,7 +3182,9 @@ class TestStreamMessageContentPersistFailure:
             _request(isCreateLibrary=True),
             session=None,  # type: ignore[arg-type]
         )
-        events = _sse_events(b"".join(await _consume(response)).decode())
+        events = sse_events(
+            b"".join(await _consume(response)).decode(), typed_only=True
+        )
 
         stream_mocks["persist_library"].assert_awaited_once()
         assert "message_content" not in [event["type"] for event in events]
@@ -3285,7 +3226,9 @@ class TestStreamMessageContentPersistFailure:
             _request(),
             session=None,  # type: ignore[arg-type]
         )
-        events = _sse_events(b"".join(await _consume(response)).decode())
+        events = sse_events(
+            b"".join(await _consume(response)).decode(), typed_only=True
+        )
 
         assert [event["type"] for event in events] == ["error", "error"]
         assert events[-1]["message"] == "エラーが発生しました。"
@@ -3507,7 +3450,7 @@ class TestStreamMessageContentProviderDispatch:
         )
         body = b"".join(await _consume(response)).decode()
 
-        assert [event["type"] for event in _sse_events(body)] == [
+        assert [event["type"] for event in sse_events(body, typed_only=True)] == [
             "text_delta",
             "message_stop",
             "message_content",

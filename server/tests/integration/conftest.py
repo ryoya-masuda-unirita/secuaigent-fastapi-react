@@ -1,10 +1,9 @@
 from datetime import datetime, timedelta
 from uuid import uuid4
 
-import fakeredis.aioredis
 import jwt
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
 from sqlalchemy.orm import sessionmaker
@@ -22,7 +21,16 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from collections.abc import AsyncIterator
 from fakeredis.aioredis import FakeRedis
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
+
+import sqlalchemy as sa
+
+from app.core.file_storage import FileStorage, LocalFileStorage, get_file_storage
+from app.models.index import Index, IndexType
+from app.models.user import UserRole
+from tests.helpers import asgi_client
+from tests.integration.factories import auth_headers, create_tenant, create_user
 
 DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 
@@ -113,15 +121,6 @@ def override_get_session(session: AsyncSession) -> Iterator[None]:
 
 
 @pytest.fixture
-async def fake_redis() -> AsyncIterator[FakeRedis]:
-    """fakeredis によるインメモリ Redis（テスト用）"""
-    redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-    yield redis
-    await redis.flushall()
-    await redis.aclose()
-
-
-@pytest.fixture
 def override_get_redis_client(fake_redis: FakeRedis) -> Iterator[None]:
     """get_redis_client の依存性をオーバーライド"""
     app.dependency_overrides[get_redis_client] = lambda: fake_redis
@@ -132,7 +131,7 @@ def override_get_redis_client(fake_redis: FakeRedis) -> Iterator[None]:
 @pytest.fixture
 def client(override_get_session: None, override_get_redis_client: None) -> AsyncClient:
     """ASGITransport を利用したテストクライアント"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    return asgi_client(app)
 
 
 @pytest.fixture
@@ -270,3 +269,229 @@ def invalid_jwt_token(test_tenant: Tenant) -> str:
         "iat": 0,
     }
     return jwt.encode(payload, "wrong-secret-key", algorithm=ALGORITHM)
+
+
+# 以下は、複数のテストファイルで同じ値だった fixture。管理者・一般ユーザー・ヘッダーは、
+# テストファイルの `tenant` fixture を使う（pytest はテストから見て一番近い定義を使う）。
+# 値の違うファイルは、同じ名前の fixture をそのファイルで定義して上書きする。
+
+
+@pytest.fixture
+async def admin_user(session: AsyncSession, tenant: Tenant) -> User:
+    """テスト用テナント管理者。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+    tenant : Tenant
+        テストファイルの `tenant` fixture のテナント。
+
+    Returns
+    -------
+    User
+        ログインID `admin-test` の管理者。
+    """
+    return await create_user(session, tenant.id, "admin-test", "Admin", UserRole.ADMIN)
+
+
+@pytest.fixture
+async def member_user(session: AsyncSession, tenant: Tenant) -> User:
+    """テスト用一般ユーザー。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+    tenant : Tenant
+        テストファイルの `tenant` fixture のテナント。
+
+    Returns
+    -------
+    User
+        ログインID `member-test` の一般ユーザー。
+    """
+    return await create_user(session, tenant.id, "member-test", "Member")
+
+
+@pytest.fixture
+def admin_headers(admin_user: User, tenant: Tenant) -> dict[str, str]:
+    """テナント管理者のリクエストヘッダー。
+
+    Parameters
+    ----------
+    admin_user : User
+        テナント管理者。
+    tenant : Tenant
+        テストファイルの `tenant` fixture のテナント。
+
+    Returns
+    -------
+    dict[str, str]
+        `Authorization` と `X-Tenant-ID` を持つヘッダー。
+    """
+    return auth_headers(admin_user.login_id, tenant.id)
+
+
+@pytest.fixture
+def member_headers(member_user: User, tenant: Tenant) -> dict[str, str]:
+    """一般ユーザーのリクエストヘッダー。
+
+    Parameters
+    ----------
+    member_user : User
+        一般ユーザー。
+    tenant : Tenant
+        テストファイルの `tenant` fixture のテナント。
+
+    Returns
+    -------
+    dict[str, str]
+        `Authorization` と `X-Tenant-ID` を持つヘッダー。
+    """
+    return auth_headers(member_user.login_id, tenant.id)
+
+
+# ファイル API のテスト（test_files.py・test_file_vectorization_api.py）で使う fixture
+
+
+@pytest.fixture
+async def files_tenant(session: AsyncSession) -> Tenant:
+    """ファイル API のテスト用テナント。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+
+    Returns
+    -------
+    Tenant
+        コミット済みのテナント。
+    """
+    return await create_tenant(session, "tenant-files-test", name="Files Test Tenant")
+
+
+@pytest.fixture
+async def files_admin_user(session: AsyncSession, files_tenant: Tenant) -> User:
+    """ファイル API のテスト用テナント管理者。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+    files_tenant : Tenant
+        ファイル API のテスト用テナント。
+
+    Returns
+    -------
+    User
+        コミット済みの管理者。
+    """
+    return await create_user(
+        session, files_tenant.id, "files-admin", "Files Admin", UserRole.ADMIN
+    )
+
+
+@pytest.fixture
+def files_admin_headers(files_admin_user: User, files_tenant: Tenant) -> dict[str, str]:
+    """ファイル管理者の認証ヘッダー。
+
+    Parameters
+    ----------
+    files_admin_user : User
+        ファイル API のテスト用テナント管理者。
+    files_tenant : Tenant
+        ファイル API のテスト用テナント。
+
+    Returns
+    -------
+    dict[str, str]
+        `Authorization` と `X-Tenant-ID` を持つヘッダー。
+    """
+    return auth_headers(files_admin_user.login_id, files_tenant.id)
+
+
+@pytest.fixture
+async def files_index(session: AsyncSession, files_tenant: Tenant) -> Index:
+    """アップロード可能なSAAS_GLOBALインデックス。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+    files_tenant : Tenant
+        ファイル API のテスト用テナント。
+
+    Returns
+    -------
+    Index
+        コミット済みのインデックス。
+    """
+    index = Index(
+        tenant_id=files_tenant.id,
+        type=IndexType.SAAS_GLOBAL,
+        name="Files Test Index",
+    )
+    session.add(index)
+    await session.commit()
+    await session.refresh(index)
+    return index
+
+
+@pytest.fixture
+def file_storage_root(tmp_path: Path) -> Path:
+    """テスト用ファイルストレージのルートディレクトリ。
+
+    Parameters
+    ----------
+    tmp_path : Path
+        pytest が用意する一時ディレクトリ。
+
+    Returns
+    -------
+    Path
+        一時ディレクトリの下のパス（まだ作らない）。
+    """
+    return tmp_path / "file-storage"
+
+
+@pytest.fixture
+def override_file_storage(file_storage_root: Path) -> Iterator[None]:
+    """ファイルストレージをテスト用一時ディレクトリに差し替える（実ストレージへは接続しない）。
+
+    Parameters
+    ----------
+    file_storage_root : Path
+        テスト用ファイルストレージのルートディレクトリ。
+    """
+
+    def _get_storage() -> FileStorage:
+        """テスト用ストレージを返す依存関数。
+
+        Returns
+        -------
+        FileStorage
+            テスト用一時ディレクトリを使うストレージ。
+        """
+        return LocalFileStorage(root=file_storage_root)
+
+    app.dependency_overrides[get_file_storage] = _get_storage
+    yield
+    # override_get_session の後片付けが先に clear() することがあるため、無くてもよい形で外す
+    app.dependency_overrides.pop(get_file_storage, None)
+
+
+@pytest.fixture
+def sqlite_connection() -> Iterator[sa.Connection]:
+    """マイグレーションのテスト用に、トランザクションを開いた同期のインメモリ SQLite 接続。
+
+    Yields
+    ------
+    Iterator[sa.Connection]
+        テストの間だけ開いておく接続。
+    """
+    engine = sa.create_engine("sqlite://")
+    with engine.begin() as conn:
+        yield conn
+    engine.dispose()

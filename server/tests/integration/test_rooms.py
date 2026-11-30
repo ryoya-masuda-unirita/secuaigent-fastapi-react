@@ -1,159 +1,59 @@
-from datetime import datetime, timedelta, timezone
-from uuid import uuid4
+from datetime import datetime, timedelta
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import func, select
 
 from app.core.credit_quota import CREDIT_QUOTA_EXCEEDED_MESSAGE
-from app.core.security import create_access_token
-from app.main import app
 from app.models.assistant import Assistant, AssistantType, GroupAssistant
 from app.models.group import Group, GroupUser
-from app.models.plan import Plan
 from app.models.room import Room, RoomPin, RoomRating
 from app.models.share import Share, ShareRoom
-from app.models.subscription import Subscription, SubscriptionStatus
 from app.models.tenant import Tenant
-from app.models.token_usage import TokenUsage
 from app.models.user import User, UserRole
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
-
-# 上限到達テストで使うプランの月間クレジット上限
-QUOTA_PLAN_CREDITS = 100
-
-
-async def _exceed_credit_quota(session: AsyncSession, tenant_id: str) -> None:
-    """テナントの当月クレジット利用量を上限に到達させる。
-
-    `enforce_within_quota`が429を返す状態を、モックせずDBのデータで作る。
-
-    Parameters
-    ----------
-    session : AsyncSession
-        非同期DBセッション。
-    tenant_id : str
-        上限に到達させるテナントID。
-    """
-    plan = Plan(
-        id=f"plan-quota-{tenant_id}",
-        name="Standard",
-        max_users=10,
-        max_credits_per_month=QUOTA_PLAN_CREDITS,
-    )
-    session.add(plan)
-    await session.flush()
-    session.add(
-        Subscription(
-            tenant_id=tenant_id,
-            plan_id=plan.id,
-            status=SubscriptionStatus.ACTIVE,
-            start_date=datetime.now(timezone.utc).date(),
-            end_date=None,
-        )
-    )
-    session.add(
-        TokenUsage(
-            tenant_id=tenant_id,
-            model="gpt-4",
-            input_tokens=100,
-            output_tokens=100,
-            input_credits=QUOTA_PLAN_CREDITS,
-            created_at=datetime.now(timezone.utc),
-        )
-    )
-    await session.commit()
+from tests.integration.factories import (
+    auth_headers,
+    build_tenant,
+    create_tenant,
+    create_user,
+    exceed_credit_quota,
+)
 
 
 @pytest.fixture
 async def rooms_tenant(session: AsyncSession) -> Tenant:
     """ルームのテスト用テナントを用意する。"""
-    tenant = Tenant(
-        id="tenant-rooms-test",
-        name="Rooms Test Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
+    return await create_tenant(session, "tenant-rooms-test", name="Rooms Test Tenant")
 
 
 @pytest.fixture
 async def room_owner_user(session: AsyncSession, rooms_tenant: Tenant) -> User:
     """ルームの所有者となる一般ユーザーを用意する。"""
-    user = User(
-        id=uuid4(),
-        tenant_id=rooms_tenant.id,
-        login_id="room-owner",
-        name="Room Owner",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
+    return await create_user(session, rooms_tenant.id, "room-owner", "Room Owner")
 
 
 @pytest.fixture
 async def another_user_same_tenant(session: AsyncSession, rooms_tenant: Tenant) -> User:
     """同じテナントに属する別の一般ユーザーを用意する。"""
-    user = User(
-        id=uuid4(),
-        tenant_id=rooms_tenant.id,
-        login_id="room-other",
-        name="Other User",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
+    return await create_user(session, rooms_tenant.id, "room-other", "Other User")
 
 
 @pytest.fixture
 async def admin_user(session: AsyncSession, rooms_tenant: Tenant) -> User:
     """テナント管理者ユーザーを用意する。"""
-    user = User(
-        id=uuid4(),
-        tenant_id=rooms_tenant.id,
-        login_id="room-admin",
-        name="Room Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
+    return await create_user(
+        session, rooms_tenant.id, "room-admin", "Room Admin", UserRole.ADMIN
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
 async def group_admin_user(session: AsyncSession, rooms_tenant: Tenant) -> User:
     """グループ管理者となる一般ユーザーを用意する。"""
-    user = User(
-        id=uuid4(),
-        tenant_id=rooms_tenant.id,
-        login_id="room-group-admin",
-        name="Room Group Admin",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, rooms_tenant.id, "room-group-admin", "Room Group Admin"
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
@@ -191,19 +91,7 @@ async def secondary_room_assistant(
 @pytest.fixture
 async def other_tenant_assistant(session: AsyncSession) -> Assistant:
     """別テナントに属するアシスタントを用意する。"""
-    tenant = Tenant(
-        id="tenant-rooms-other",
-        name="Other Rooms Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
+    tenant = build_tenant("tenant-rooms-other", name="Other Rooms Tenant")
     session.add(tenant)
     await session.commit()
 
@@ -324,29 +212,10 @@ async def shared_room_share(
     return share
 
 
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """認証済みリクエスト用のヘッダーを組み立てる。
-
-    Parameters
-    ----------
-    login_id : str
-        アクセストークンの対象ユーザーのログインID。
-    tenant_id : str
-        テナントID。`X-Tenant-ID` ヘッダーにも設定する。
-
-    Returns
-    -------
-    dict[str, str]
-        `Authorization` と `X-Tenant-ID` を持つヘッダー。
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
-
-
 @pytest.fixture
 def room_owner_headers(room_owner_user: User, rooms_tenant: Tenant) -> dict[str, str]:
     """ルーム所有者の認証ヘッダーを用意する。"""
-    return _headers(room_owner_user.login_id, rooms_tenant.id)
+    return auth_headers(room_owner_user.login_id, rooms_tenant.id)
 
 
 @pytest.fixture
@@ -354,25 +223,19 @@ def other_user_headers(
     another_user_same_tenant: User, rooms_tenant: Tenant
 ) -> dict[str, str]:
     """同じテナントの別ユーザーの認証ヘッダーを用意する。"""
-    return _headers(another_user_same_tenant.login_id, rooms_tenant.id)
+    return auth_headers(another_user_same_tenant.login_id, rooms_tenant.id)
 
 
 @pytest.fixture
 def admin_headers(admin_user: User, rooms_tenant: Tenant) -> dict[str, str]:
     """テナント管理者の認証ヘッダーを用意する。"""
-    return _headers(admin_user.login_id, rooms_tenant.id)
+    return auth_headers(admin_user.login_id, rooms_tenant.id)
 
 
 @pytest.fixture
 def group_admin_headers(group_admin_user: User, rooms_tenant: Tenant) -> dict[str, str]:
     """グループ管理者の認証ヘッダーを用意する。"""
-    return _headers(group_admin_user.login_id, rooms_tenant.id)
-
-
-@pytest.fixture
-def client(override_get_session: None) -> AsyncClient:
-    """テスト用アプリに接続する `AsyncClient` を用意する。"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    return auth_headers(group_admin_user.login_id, rooms_tenant.id)
 
 
 class TestGetRooms:
@@ -807,7 +670,7 @@ class TestAdminRoomHistories:
         self, client: AsyncClient, rooms_tenant: Tenant, room_owner_user: User
     ) -> None:
         """JWTと異なるX-Tenant-IDは403になること"""
-        headers = _headers(room_owner_user.login_id, rooms_tenant.id)
+        headers = auth_headers(room_owner_user.login_id, rooms_tenant.id)
         headers["X-Tenant-ID"] = "another-tenant"
 
         async with client as c:
@@ -952,7 +815,7 @@ class TestCreateRoom:
         room_assistant: Assistant,
     ) -> None:
         """当月のクレジット上限に達したテナントではルームを作らず429になること"""
-        await _exceed_credit_quota(session, rooms_tenant.id)
+        await exceed_credit_quota(session, rooms_tenant.id)
         async with client as c:
             response = await c.post(
                 "/api/rooms",

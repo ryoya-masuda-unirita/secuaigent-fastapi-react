@@ -1,6 +1,5 @@
 import json
 from unittest.mock import AsyncMock, patch
-from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -12,28 +11,15 @@ from app.models.user import User, UserRole
 from app.models.user_import_job import UserImportJob, UserImportJobStatus
 from app.services.user_import_listener import RetryableImportError, UserImportListener
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.integration.factories import build_user, create_tenant
 
 
 @pytest.fixture
 async def listener_tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    tenant = Tenant(
-        id="tenant-listener-test",
-        name="Listener Test Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
+    return await create_tenant(
+        session, "tenant-listener-test", name="Listener Test Tenant"
     )
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
 
 
 @pytest.fixture
@@ -255,14 +241,7 @@ class TestUserImportListener:
         """CSVのgroupIdsで既存のグループ所属がCSV指定の内容に置き換わること"""
         old_group = Group(tenant_id=listener_tenant.id, name="Old Group")
         new_group = Group(tenant_id=listener_tenant.id, name="New Group")
-        user = User(
-            id=uuid4(),
-            tenant_id=listener_tenant.id,
-            login_id="group-import",
-            name="Group Import",
-            role=UserRole.USER,
-            is_required_password_reset=False,
-        )
+        user = build_user(listener_tenant.id, "group-import", "Group Import")
         session.add_all([old_group, new_group, user])
         await session.commit()
         session.add(
@@ -307,14 +286,7 @@ class TestUserImportListener:
         """既存ユーザーの更新時は名前・ロールのみ更新されパスワード履歴は増えないこと"""
         from app.core.security import hash_password
 
-        user = User(
-            id=uuid4(),
-            tenant_id=listener_tenant.id,
-            login_id="existing-import",
-            name="Before",
-            role=UserRole.USER,
-            is_required_password_reset=False,
-        )
+        user = build_user(listener_tenant.id, "existing-import", "Before")
         session.add(user)
         await session.flush()
         session.add(
