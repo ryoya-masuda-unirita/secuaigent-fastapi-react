@@ -1,6 +1,6 @@
 """実際の PostgreSQL（pgvector + PGroonga + Apache AGE）に接続する確認。
 
-通常のテストでは動かさない（`NAW_RETRIEVAL_REAL_DB=host:port` を設定したときだけ）。接続先は
+通常のテストでは動かさない（`SECUAIGENT_RETRIEVAL_REAL_DB=host:port` を設定したときだけ）。接続先は
 `onprem/secuaigent-onprem-db` の Docker と同じ構成で、DB・ユーザー `secuaigent_onprem`、パスワード
 `secuaigent_onprem_password`。結果は docs/issue-299/08_動作確認.md に貼る。
 """
@@ -24,7 +24,9 @@ from generative_ai_core.vector.target import (
     ensure_age_session,
 )
 
-HOST = os.environ.get("NAW_RETRIEVAL_REAL_DB", "")
+HOST = os.environ.get(
+    "SECUAIGENT_RETRIEVAL_REAL_DB", os.environ.get("NAW_RETRIEVAL_REAL_DB", "")
+)
 TABLE = "i299_real_vectors"
 GRAPH = "i299_real_graph"
 IDS = ["a0000000-0000-0000-0000-000000000001", "a0000000-0000-0000-0000-000000000002"]
@@ -44,7 +46,7 @@ DOCS = [
 ]
 
 pytestmark = pytest.mark.skipif(
-    not HOST, reason="NAW_RETRIEVAL_REAL_DB を設定したときだけ実行する"
+    not HOST, reason="SECUAIGENT_RETRIEVAL_REAL_DB を設定したときだけ実行する"
 )
 
 
