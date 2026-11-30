@@ -1,12 +1,10 @@
 from datetime import datetime, timezone
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
 
-from app.core.security import create_access_token
-from app.main import app
 from app.models.ai_model import AIModel, AIModelEndpointType
 from app.models.assistant import (
     Assistant,
@@ -21,101 +19,37 @@ from app.models.assistant_category import AssistantCategory
 from app.models.group import Group, GroupUser
 from app.models.tenant import Tenant
 from app.models.tenant_endpoint import EndpointType, TenantEndpoint
-from app.models.user import User, UserRole
+from app.models.user import User
 from app.repositories.group_assistant_repository import GroupAssistantRepository
 from app.services.assistant_service import AssistantService
 from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Any
+from tests.integration.factories import (
+    auth_headers,
+    build_tenant,
+    create_tenant,
+    create_user,
+)
 
 
 @pytest.fixture
 async def tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    t = Tenant(
-        id="tenant-assistants-test",
-        name="Assistants Test Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
+    return await create_tenant(
+        session, "tenant-assistants-test", name="Assistants Test Tenant"
     )
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
-
-
-@pytest.fixture
-async def member_user(session: AsyncSession, tenant: Tenant) -> User:
-    """テスト用一般ユーザー（グループ所属想定）"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="member-test",
-        name="Member",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
 
 
 @pytest.fixture
 async def unaffiliated_user(session: AsyncSession, tenant: Tenant) -> User:
     """テスト用一般ユーザー（どのグループにも未所属）"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="unaffiliated-test",
-        name="Unaffiliated",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
-
-
-@pytest.fixture
-async def admin_user(session: AsyncSession, tenant: Tenant) -> User:
-    """テスト用テナント管理者"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="admin-test",
-        name="Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
+    return await create_user(session, tenant.id, "unaffiliated-test", "Unaffiliated")
 
 
 @pytest.fixture
 async def group_admin_user(session: AsyncSession, tenant: Tenant) -> User:
     """テスト用グループ管理者（テナント管理者ロールではない）"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="group-admin-test",
-        name="GroupAdmin",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
+    return await create_user(session, tenant.id, "group-admin-test", "GroupAdmin")
 
 
 @pytest.fixture
@@ -247,53 +181,16 @@ async def assistant_with_endpoint(
     return assistant
 
 
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """認証済みリクエスト用のヘッダーを作る
-
-    Parameters
-    ----------
-    login_id : str
-        アクセストークンの対象ユーザーのログインID
-    tenant_id : str
-        テナントID（トークンと X-Tenant-ID ヘッダーに使う）
-
-    Returns
-    -------
-    dict[str, str]
-        Authorization と X-Tenant-ID を含むヘッダー
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
-
-
-@pytest.fixture
-def member_headers(member_user: User, tenant: Tenant) -> dict[str, str]:
-    """一般メンバーの認証ヘッダー"""
-    return _headers(member_user.login_id, tenant.id)
-
-
 @pytest.fixture
 def unaffiliated_headers(unaffiliated_user: User, tenant: Tenant) -> dict[str, str]:
     """グループに所属しないユーザーの認証ヘッダー"""
-    return _headers(unaffiliated_user.login_id, tenant.id)
-
-
-@pytest.fixture
-def admin_headers(admin_user: User, tenant: Tenant) -> dict[str, str]:
-    """テナント管理者の認証ヘッダー"""
-    return _headers(admin_user.login_id, tenant.id)
+    return auth_headers(unaffiliated_user.login_id, tenant.id)
 
 
 @pytest.fixture
 def group_admin_headers(group_admin_user: User, tenant: Tenant) -> dict[str, str]:
     """グループ管理者の認証ヘッダー"""
-    return _headers(group_admin_user.login_id, tenant.id)
-
-
-@pytest.fixture
-def client(override_get_session: None) -> AsyncClient:
-    """テスト用の非同期 HTTP クライアント"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    return auth_headers(group_admin_user.login_id, tenant.id)
 
 
 class TestGetAssistants:
@@ -520,19 +417,7 @@ class TestGetAssistantsEndpoints:
     ) -> None:
         """assistants_endpointsのtenant_idとtenant_endpointsのtenant_idが食い違う場合、
         他テナントのエンドポイントが結果に含まれないこと（テナント分離の防御的チェック）"""
-        other_tenant = Tenant(
-            id="tenant-assistants-other",
-            name="Other Tenant",
-            owner="admin",
-            pw_policy_min_length=8,
-            pw_policy_use_uppercase=True,
-            pw_policy_use_lowercase=True,
-            pw_policy_use_digits=True,
-            pw_policy_use_symbols=True,
-            pw_policy_valid_symbols="!@#$",
-            pw_validity_period_days=90,
-            pw_histories_limit=3,
-        )
+        other_tenant = build_tenant("tenant-assistants-other", name="Other Tenant")
         session.add(other_tenant)
         await session.commit()
 

@@ -1,8 +1,5 @@
-from uuid import uuid4
-
 import pytest
 
-from app.core.security import create_access_token
 from app.models.assistant import Assistant, AssistantEndpoint, AssistantType
 from datetime import datetime, timedelta, timezone
 
@@ -25,192 +22,80 @@ from app.models.user import User, UserRole
 from typing import Any
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
-
-
-def _tenant(tenant_id: str) -> Tenant:
-    """テスト用のテナントを作る
-
-    Parameters
-    ----------
-    tenant_id : str
-        テナントID（名前にも同じ値を使う）
-
-    Returns
-    -------
-    Tenant
-        パスワードポリシーを設定した未保存のテナント
-    """
-    return Tenant(
-        id=tenant_id,
-        name=tenant_id,
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
-
-
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """認証済みリクエスト用のヘッダーを作る
-
-    Parameters
-    ----------
-    login_id : str
-        アクセストークンの対象ユーザーのログインID
-    tenant_id : str
-        テナントID（トークンと X-Tenant-ID ヘッダーに使う）
-
-    Returns
-    -------
-    dict[str, str]
-        Authorization と X-Tenant-ID を含むヘッダー
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
+from tests.integration.factories import (
+    auth_headers,
+    build_user,
+    create_tenant,
+    create_user,
+)
 
 
 @pytest.fixture
 async def feedback_tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    tenant = _tenant("tenant-feedback-test")
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
+    return await create_tenant(session, "tenant-feedback-test")
 
 
 @pytest.fixture
 async def other_tenant(session: AsyncSession) -> Tenant:
     """別テナント（テナント分離の確認用）"""
-    tenant = _tenant("tenant-feedback-other")
-    session.add(tenant)
-    await session.commit()
-    await session.refresh(tenant)
-    return tenant
+    return await create_tenant(session, "tenant-feedback-other")
 
 
 @pytest.fixture
 async def tenant_admin_user(session: AsyncSession, feedback_tenant: Tenant) -> User:
     """テナント管理者ユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=feedback_tenant.id,
-        login_id="feedback-admin",
-        name="Feedback Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
+    return await create_user(
+        session, feedback_tenant.id, "feedback-admin", "Feedback Admin", UserRole.ADMIN
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
 async def group_admin_user(session: AsyncSession, feedback_tenant: Tenant) -> User:
     """グループ管理者ユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=feedback_tenant.id,
-        login_id="feedback-group-admin",
-        name="Feedback Group Admin",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, feedback_tenant.id, "feedback-group-admin", "Feedback Group Admin"
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
 async def general_user(session: AsyncSession, feedback_tenant: Tenant) -> User:
     """一般ユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=feedback_tenant.id,
-        login_id="feedback-general",
-        name="Feedback General",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, feedback_tenant.id, "feedback-general", "Feedback General"
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
 async def responded_user(session: AsyncSession, feedback_tenant: Tenant) -> User:
     """フィードバックに回答済みのユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=feedback_tenant.id,
-        login_id="feedback-responded",
-        name="Responded User",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, feedback_tenant.id, "feedback-responded", "Responded User"
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
 async def heavy_response_user(session: AsyncSession, feedback_tenant: Tenant) -> User:
     """回答数が多いユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=feedback_tenant.id,
-        login_id="feedback-heavy",
-        name="Heavy Response User",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, feedback_tenant.id, "feedback-heavy", "Heavy Response User"
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
 async def unresponded_user(session: AsyncSession, feedback_tenant: Tenant) -> User:
     """フィードバックに未回答のユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=feedback_tenant.id,
-        login_id="feedback-unresponded",
-        name="Unresponded User",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, feedback_tenant.id, "feedback-unresponded", "Unresponded User"
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
 async def other_tenant_user(session: AsyncSession, other_tenant: Tenant) -> User:
     """別テナントのユーザー"""
-    user = User(
-        id=uuid4(),
-        tenant_id=other_tenant.id,
-        login_id="feedback-other-tenant",
-        name="Other Tenant User",
-        role=UserRole.USER,
-        is_required_password_reset=False,
+    return await create_user(
+        session, other_tenant.id, "feedback-other-tenant", "Other Tenant User"
     )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
 
 
 @pytest.fixture
@@ -506,7 +391,7 @@ async def feedback_dataset(
 @pytest.fixture
 def admin_headers(tenant_admin_user: User, feedback_tenant: Tenant) -> dict[str, str]:
     """テナント管理者の認証ヘッダー"""
-    return _headers(tenant_admin_user.login_id, feedback_tenant.id)
+    return auth_headers(tenant_admin_user.login_id, feedback_tenant.id)
 
 
 @pytest.fixture
@@ -514,13 +399,13 @@ def group_admin_headers(
     group_admin_user: User, feedback_tenant: Tenant
 ) -> dict[str, str]:
     """グループ管理者の認証ヘッダー"""
-    return _headers(group_admin_user.login_id, feedback_tenant.id)
+    return auth_headers(group_admin_user.login_id, feedback_tenant.id)
 
 
 @pytest.fixture
 def general_user_headers(general_user: User, feedback_tenant: Tenant) -> dict[str, str]:
     """一般ユーザーの認証ヘッダー"""
-    return _headers(general_user.login_id, feedback_tenant.id)
+    return auth_headers(general_user.login_id, feedback_tenant.id)
 
 
 class TestFeedbackRouter:
@@ -603,13 +488,8 @@ class TestFeedbackRouter:
             feedback_assistant: Assistant,
         ) -> None:
             """回答精度の評価が複数あるユーザーでも、満足度の件数は星ごとにルーム数どおりになること（NAW-1461）"""
-            user = User(
-                id=uuid4(),
-                tenant_id=feedback_tenant.id,
-                login_id="feedback-rating-count",
-                name="Rating Count User",
-                role=UserRole.USER,
-                is_required_password_reset=False,
+            user = build_user(
+                feedback_tenant.id, "feedback-rating-count", "Rating Count User"
             )
             session.add(user)
             await session.commit()

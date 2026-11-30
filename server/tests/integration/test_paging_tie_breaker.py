@@ -22,12 +22,13 @@ from app.models.message import Message, MessageFeedback, MessageRating
 from app.models.room import Room, RoomRating
 from app.models.tenant import Tenant
 from app.models.token_usage import TokenUsage
-from app.models.user import User, UserRole
+from app.models.user import User
 from app.repositories.library_repository import LibraryRepository
 from app.repositories.library_tag_repository import LibraryTagRepository
 from app.repositories.message_feedback_repository import MessageFeedbackRepository
 from app.repositories.room_repository import RoomRepository
 from app.repositories.token_usage_repository import TokenUsageRepository
+from tests.integration.factories import create_tenant, create_user
 
 # 同じ値の行の数と、ページサイズ。ページ境界が、同じ値の行の途中に来るようにする（5 件を 2 件ずつ）
 TIE_COUNT = 5
@@ -120,76 +121,6 @@ def _assert_each_row_once_in_id_order(seen: list[str], expected: list[str]) -> N
     assert seen == expected
 
 
-async def _tenant(session: AsyncSession, tenant_id: str) -> Tenant:
-    """テスト用のテナントを作る。
-
-    Parameters
-    ----------
-    session : AsyncSession
-        テスト用の DB セッション。
-    tenant_id : str
-        テナント ID。
-
-    Returns
-    -------
-    Tenant
-        保存したテナント。
-    """
-    tenant = Tenant(
-        id=tenant_id,
-        name=tenant_id,
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
-    session.add(tenant)
-    await session.commit()
-    return tenant
-
-
-async def _user(
-    session: AsyncSession,
-    tenant: Tenant,
-    login_id: str,
-    user_id: uuid.UUID | None = None,
-) -> User:
-    """テスト用のユーザーを作る。
-
-    Parameters
-    ----------
-    session : AsyncSession
-        テスト用の DB セッション。
-    tenant : Tenant
-        所属テナント。
-    login_id : str
-        ログイン ID（名前にも使う）。
-    user_id : uuid.UUID | None, optional
-        ユーザー ID。省略時は、ランダム。
-
-    Returns
-    -------
-    User
-        保存したユーザー。
-    """
-    user = User(
-        id=user_id or uuid.uuid4(),
-        tenant_id=tenant.id,
-        login_id=login_id,
-        name=login_id,
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(user)
-    await session.commit()
-    return user
-
-
 async def _assistant(session: AsyncSession, tenant: Tenant) -> Assistant:
     """テスト用のアシスタントを作る。
 
@@ -267,8 +198,8 @@ async def test_library_list_has_no_duplicates_or_gaps_across_pages(
     session: AsyncSession, indexes: list[int], desc: bool
 ) -> None:
     """ライブラリ一覧で、同じタイトルの行が、ページをめくっても重複・漏れなく、ID の昇順に並ぶこと"""
-    tenant = await _tenant(session, "tenant-tie-library")
-    owner = await _user(session, tenant, "tie-library-owner")
+    tenant = await create_tenant(session, "tenant-tie-library")
+    owner = await create_user(session, tenant.id, "tie-library-owner")
     assistant = await _assistant(session, tenant)
     room = await _room(session, tenant, owner, assistant)
     for i in indexes:
@@ -312,7 +243,7 @@ async def test_token_usage_list_has_no_duplicates_or_gaps_across_pages(
     session: AsyncSession, indexes: list[int], desc: bool
 ) -> None:
     """利用履歴で、同じ作成日時の行が、ページをめくっても重複・漏れなく、ID の昇順に並ぶこと"""
-    tenant = await _tenant(session, "tenant-tie-token-usage")
+    tenant = await create_tenant(session, "tenant-tie-token-usage")
     for i in indexes:
         session.add(
             TokenUsage(
@@ -348,8 +279,8 @@ async def test_feedback_message_list_has_no_duplicates_or_gaps_across_pages(
     session: AsyncSession, indexes: list[int], desc: bool
 ) -> None:
     """フィードバック（メッセージ）で、同じ更新日時の行が、ページをめくっても重複・漏れなく、ID の昇順に並ぶこと"""
-    tenant = await _tenant(session, "tenant-tie-feedback-message")
-    user = await _user(session, tenant, "tie-feedback-message-user")
+    tenant = await create_tenant(session, "tenant-tie-feedback-message")
+    user = await create_user(session, tenant.id, "tie-feedback-message-user")
     assistant = await _assistant(session, tenant)
     room = await _room(session, tenant, user, assistant)
     for i in indexes:
@@ -384,9 +315,9 @@ async def test_feedback_user_list_has_no_duplicates_or_gaps_across_pages(
     session: AsyncSession, indexes: list[int], desc: bool
 ) -> None:
     """フィードバック（ユーザー）で、同じ件数の行が、ページをめくっても重複・漏れなく、ユーザー ID の昇順に並ぶこと"""
-    tenant = await _tenant(session, "tenant-tie-feedback-user")
+    tenant = await create_tenant(session, "tenant-tie-feedback-user")
     for i in indexes:
-        await _user(session, tenant, f"tie-user-{i}", user_id=_uuid_id(i))
+        await create_user(session, tenant.id, f"tie-user-{i}", user_id=_uuid_id(i))
 
     async def fetch(page: int) -> list[str]:
         rows, _ = await MessageFeedbackRepository.find_feedback_users(
@@ -411,8 +342,8 @@ async def test_feedback_room_list_has_no_duplicates_or_gaps_across_pages(
     session: AsyncSession, indexes: list[int], desc: bool
 ) -> None:
     """フィードバック（ルーム）で、同じ名前の行が、ページをめくっても重複・漏れなく、ID の昇順に並ぶこと"""
-    tenant = await _tenant(session, "tenant-tie-feedback-room")
-    user = await _user(session, tenant, "tie-feedback-room-user")
+    tenant = await create_tenant(session, "tenant-tie-feedback-room")
+    user = await create_user(session, tenant.id, "tie-feedback-room-user")
     assistant = await _assistant(session, tenant)
     for i in indexes:
         await _room(
@@ -441,8 +372,8 @@ async def test_admin_history_list_has_no_duplicates_or_gaps_across_pages(
     session: AsyncSession, indexes: list[int], desc: bool
 ) -> None:
     """チャット履歴（管理者）で、同じ名前の行が、ページをめくっても重複・漏れなく、ID の昇順に並ぶこと"""
-    tenant = await _tenant(session, "tenant-tie-admin-history")
-    user = await _user(session, tenant, "tie-admin-history-user")
+    tenant = await create_tenant(session, "tenant-tie-admin-history")
+    user = await create_user(session, tenant.id, "tie-admin-history-user")
     assistant = await _assistant(session, tenant)
     for i in indexes:
         await _room(
@@ -480,8 +411,8 @@ async def test_viewable_room_list_has_no_duplicates_or_gaps_across_pages(
     session: AsyncSession, indexes: list[int]
 ) -> None:
     """自分が見られるルームの一覧で、同じ更新日時の行が、ページをめくっても重複・漏れなく、ID の昇順に並ぶこと"""
-    tenant = await _tenant(session, "tenant-tie-viewable-room")
-    user = await _user(session, tenant, "tie-viewable-room-user")
+    tenant = await create_tenant(session, "tenant-tie-viewable-room")
+    user = await create_user(session, tenant.id, "tie-viewable-room-user")
     assistant = await _assistant(session, tenant)
     for i in indexes:
         await _room(
@@ -512,7 +443,7 @@ async def test_library_tag_list_has_no_duplicates_or_gaps_across_pages(
     タグの名前は、テナント内で一意（一意制約）なので、同じ名前の行は作れない。この確認は、
     一意キーを足しても、並びが変わらないことを確かめる（直す前から通る）。
     """
-    tenant = await _tenant(session, "tenant-tie-library-tag")
+    tenant = await create_tenant(session, "tenant-tie-library-tag")
     for i in indexes:
         session.add(
             LibraryTag(id=_str_id("lt", i), tenant_id=tenant.id, name=f"tag-{i}")

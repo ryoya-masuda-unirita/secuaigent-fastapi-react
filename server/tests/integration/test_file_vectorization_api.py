@@ -24,14 +24,6 @@ from app.models.tenant_endpoint import EndpointType, TenantEndpoint
 from app.models.token_usage import TokenUsage
 
 # 他の結合テストのフィクスチャを、引数の名前で使い回す（ファイル先頭の noqa は、そのため）
-from tests.integration.test_files import (
-    file_storage_root,
-    files_admin_headers,
-    files_admin_user,
-    files_index,
-    files_tenant,
-    override_file_storage,
-)
 
 PGVECTOR_URL = "postgresql://secuaigent_vector@vector-db:5432/secuaigent_vector"
 FV = "app.core.file_vectorization"

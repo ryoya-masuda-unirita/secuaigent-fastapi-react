@@ -1,173 +1,72 @@
 from datetime import date, datetime, timezone
 from unittest.mock import patch
-from uuid import uuid4
 
 import pytest
 
 from app.core.azure_cost_client import AzureCostQueryResult
 from app.core.security import create_access_token
 from app.models.plan import Plan
-from app.models.subscription import Subscription, SubscriptionStatus
 from app.models.tenant import Tenant
 from app.models.tenant_resource import TenantResource, TenantResourceType
-from app.models.token_usage import TokenUsage
 from app.models.user import User, UserRole
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
-from uuid import UUID
-
-
-def _tenant(tenant_id: str, max_usage_based_credits_per_month: int = 500) -> Tenant:
-    """テスト用の `Tenant` を組み立てる。
-
-    Parameters
-    ----------
-    tenant_id : str
-        テナントID（名前にも使う）。
-    max_usage_based_credits_per_month : int
-        月あたりの従量課金クレジット上限。
-
-    Returns
-    -------
-    Tenant
-        パスワードポリシーを設定した未保存のテナント。
-    """
-    return Tenant(
-        id=tenant_id,
-        name=tenant_id,
-        owner="admin",
-        max_usage_based_credits_per_month=max_usage_based_credits_per_month,
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
-
-
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """認証済みリクエスト用のヘッダーを組み立てる。
-
-    Parameters
-    ----------
-    login_id : str
-        アクセストークンの対象ユーザーのログインID。
-    tenant_id : str
-        テナントID。`X-Tenant-ID` ヘッダーにも設定する。
-
-    Returns
-    -------
-    dict[str, str]
-        `Authorization` と `X-Tenant-ID` を持つヘッダー。
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
+from tests.integration.factories import (
+    auth_headers,
+    build_token_usage,
+    create_active_subscription,
+    create_plan,
+    create_tenant,
+    create_user,
+)
 
 
 @pytest.fixture
 async def tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    t = _tenant("tenants-test-tenant")
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
+    return await create_tenant(
+        session, "tenants-test-tenant", max_usage_based_credits_per_month=500
+    )
 
 
 @pytest.fixture
 async def other_tenant(session: AsyncSession) -> Tenant:
     """テスト用の別テナント"""
-    t = _tenant("tenants-test-other-tenant")
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
+    return await create_tenant(
+        session, "tenants-test-other-tenant", max_usage_based_credits_per_month=500
+    )
 
 
 @pytest.fixture
 async def admin_user(session: AsyncSession, tenant: Tenant) -> User:
     """テスト用テナント管理者"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="tenants-admin-test",
-        name="Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
+    return await create_user(
+        session, tenant.id, "tenants-admin-test", "Admin", UserRole.ADMIN
     )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
 
 
 @pytest.fixture
 async def normal_user(session: AsyncSession, tenant: Tenant) -> User:
     """テスト用一般ユーザー"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="tenants-user-test",
-        name="User",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
+    return await create_user(session, tenant.id, "tenants-user-test", "User")
 
 
 @pytest.fixture
 async def other_tenant_admin_user(session: AsyncSession, other_tenant: Tenant) -> User:
     """別テナントの管理者ユーザー"""
-    u = User(
-        id=uuid4(),
-        tenant_id=other_tenant.id,
-        login_id="tenants-other-admin-test",
-        name="Other Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
+    return await create_user(
+        session,
+        other_tenant.id,
+        "tenants-other-admin-test",
+        "Other Admin",
+        UserRole.ADMIN,
     )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
 
 
 @pytest.fixture
 async def plan(session: AsyncSession) -> Plan:
     """テナントに紐づけるプランを用意する。"""
-    plan = Plan(
-        id="tenants-test-plan",
-        name="Standard",
-        max_users=10,
-        max_credits_per_month=1000,
-    )
-    session.add(plan)
-    await session.commit()
-    await session.refresh(plan)
-    return plan
-
-
-async def _create_active_subscription(
-    session: AsyncSession, tenant_id: str, plan_id: str
-) -> Subscription:
-    """本日（UTC）を契約開始日とする有効なサブスクリプションを作成する（常にテスト実行時点で有効になる）。"""
-    subscription = Subscription(
-        tenant_id=tenant_id,
-        plan_id=plan_id,
-        status=SubscriptionStatus.ACTIVE,
-        start_date=datetime.now(timezone.utc).date(),
-        end_date=None,
-    )
-    session.add(subscription)
-    await session.commit()
-    await session.refresh(subscription)
-    return subscription
+    return await create_plan(session, "tenants-test-plan")
 
 
 @pytest.fixture
@@ -182,46 +81,6 @@ async def tenant_resource(session: AsyncSession, tenant: Tenant) -> TenantResour
     await session.commit()
     await session.refresh(resource)
     return resource
-
-
-def _token_usage(
-    tenant_id: str,
-    user_id: UUID,
-    input_credits: int = 0,
-    output_credits: int = 0,
-    embedding_credits: int = 0,
-) -> TokenUsage:
-    """テスト用の `TokenUsage` を組み立てる。
-
-    Parameters
-    ----------
-    tenant_id : str
-        テナントID。
-    user_id : UUID
-        利用ユーザーのID。
-    input_credits : int
-        入力クレジット。
-    output_credits : int
-        出力クレジット。
-    embedding_credits : int
-        埋め込みクレジット。
-
-    Returns
-    -------
-    TokenUsage
-        現在時刻で記録した未保存のトークン使用量。
-    """
-    return TokenUsage(
-        tenant_id=tenant_id,
-        user_id=user_id,
-        model="gpt-4",
-        input_tokens=100,
-        output_tokens=100,
-        input_credits=input_credits,
-        output_credits=output_credits,
-        embedding_credits=embedding_credits,
-        created_at=datetime.now(timezone.utc),
-    )
 
 
 class TestTenantsRouter:
@@ -240,12 +99,12 @@ class TestTenantsRouter:
             tenant_resource: TenantResource,
         ) -> None:
             """サブスクリプション・リソースを持つテナントを管理者が取得すると、詳細情報が正しく返ること"""
-            await _create_active_subscription(session, tenant.id, plan.id)
+            await create_active_subscription(session, tenant.id, plan.id)
 
             async with client as ac:
                 response = await ac.get(
                     "/api/admin/tenants",
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 200
@@ -266,7 +125,7 @@ class TestTenantsRouter:
             async with client as ac:
                 response = await ac.get(
                     "/api/admin/tenants",
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 200
@@ -290,7 +149,7 @@ class TestTenantsRouter:
             async with client as ac:
                 response = await ac.get(
                     "/api/admin/tenants",
-                    headers=_headers(normal_user.login_id, tenant.id),
+                    headers=auth_headers(normal_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 403
@@ -326,7 +185,7 @@ class TestTenantsRouter:
                 response = await ac.patch(
                     f"/api/admin/tenants/{tenant.id}",
                     json={"tenantName": "New Name"},
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 200
@@ -342,7 +201,7 @@ class TestTenantsRouter:
                 response = await ac.patch(
                     f"/api/admin/tenants/{tenant.id}",
                     json={"maxUsageBasedCreditsPerMonth": 999},
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 200
@@ -358,7 +217,7 @@ class TestTenantsRouter:
                 response = await ac.patch(
                     f"/api/admin/tenants/{tenant.id}",
                     json={"maxUsageBasedCreditsPerMonth": None},
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 200
@@ -375,7 +234,7 @@ class TestTenantsRouter:
                         "tenantName": "Both Name",
                         "maxUsageBasedCreditsPerMonth": 42,
                     },
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 200
@@ -391,7 +250,7 @@ class TestTenantsRouter:
                 response = await ac.patch(
                     f"/api/admin/tenants/{tenant.id}",
                     json={},
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 200
@@ -408,8 +267,8 @@ class TestTenantsRouter:
             plan: Plan,
         ) -> None:
             """請求期間内利用クレジットが新上限以上のとき400になること"""
-            await _create_active_subscription(session, tenant.id, plan.id)
-            session.add(_token_usage(tenant.id, admin_user.id, input_credits=1500))
+            await create_active_subscription(session, tenant.id, plan.id)
+            session.add(build_token_usage(tenant.id, admin_user.id, input_credits=1500))
             await session.commit()
 
             async with client as ac:
@@ -417,7 +276,7 @@ class TestTenantsRouter:
                     f"/api/admin/tenants/{tenant.id}",
                     # plan.max_credits_per_month(1000) + 0 = 1000 <= usage(1500)
                     json={"maxUsageBasedCreditsPerMonth": 0},
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 400
@@ -430,7 +289,7 @@ class TestTenantsRouter:
                 response = await ac.patch(
                     f"/api/admin/tenants/{tenant.id}",
                     json={"maxUsageBasedCreditsPerMonth": -1},
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 400
@@ -443,7 +302,7 @@ class TestTenantsRouter:
                 response = await ac.patch(
                     f"/api/admin/tenants/{tenant.id}",
                     json={"tenantName": None},
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 400
@@ -456,7 +315,7 @@ class TestTenantsRouter:
                 response = await ac.patch(
                     f"/api/admin/tenants/{tenant.id}",
                     json={"tenantName": "a" * 33},
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 400
@@ -473,7 +332,7 @@ class TestTenantsRouter:
                 response = await ac.patch(
                     f"/api/admin/tenants/{other_tenant.id}",
                     json={"tenantName": "New Name"},
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 403
@@ -486,7 +345,7 @@ class TestTenantsRouter:
                 response = await ac.patch(
                     f"/api/admin/tenants/{tenant.id}",
                     json={"tenantName": "New Name"},
-                    headers=_headers(normal_user.login_id, tenant.id),
+                    headers=auth_headers(normal_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 403
@@ -520,7 +379,7 @@ class TestTenantsRouter:
                 async with client as ac:
                     response = await ac.get(
                         f"/api/admin/tenants/resources/{tenant_resource.id}/cost",
-                        headers=_headers(admin_user.login_id, tenant.id),
+                        headers=auth_headers(admin_user.login_id, tenant.id),
                     )
 
             assert response.status_code == 200
@@ -553,7 +412,7 @@ class TestTenantsRouter:
                             "from": "2024-01-01T00:00:00Z",
                             "to": "2024-02-01T00:00:00Z",
                         },
-                        headers=_headers(admin_user.login_id, tenant.id),
+                        headers=auth_headers(admin_user.login_id, tenant.id),
                     )
 
             assert response.status_code == 200
@@ -575,7 +434,9 @@ class TestTenantsRouter:
             async with client as ac:
                 response = await ac.get(
                     f"/api/admin/tenants/resources/{tenant_resource.id}/cost",
-                    headers=_headers(other_tenant_admin_user.login_id, other_tenant.id),
+                    headers=auth_headers(
+                        other_tenant_admin_user.login_id, other_tenant.id
+                    ),
                 )
 
             assert response.status_code == 400
@@ -587,7 +448,7 @@ class TestTenantsRouter:
             async with client as ac:
                 response = await ac.get(
                     "/api/admin/tenants/resources/not-exist/cost",
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 400
@@ -604,7 +465,7 @@ class TestTenantsRouter:
                 response = await ac.get(
                     f"/api/admin/tenants/resources/{tenant_resource.id}/cost",
                     params={"from": "not-a-date"},
-                    headers=_headers(admin_user.login_id, tenant.id),
+                    headers=auth_headers(admin_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 400
@@ -620,7 +481,7 @@ class TestTenantsRouter:
             async with client as ac:
                 response = await ac.get(
                     f"/api/admin/tenants/resources/{tenant_resource.id}/cost",
-                    headers=_headers(normal_user.login_id, tenant.id),
+                    headers=auth_headers(normal_user.login_id, tenant.id),
                 )
 
             assert response.status_code == 403

@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any
 from unittest.mock import patch
-from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -21,12 +20,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from app.core.llm_client import ChatMessage, ChatStreamChunk
 from app.core.security import create_access_token
 from app.models.ai_model import AIModel, AIModelEndpointType
-from app.models.tenant import Tenant
 from app.models.tenant_endpoint import EndpointType, TenantEndpoint
 from app.models.token_usage import TokenUsage
-from app.models.user import User, UserRole
+from app.models.user import User
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
+from tests.integration.factories import build_tenant, create_user
+from tests.helpers import sse_events
 
 _TENANT_ID = "tenant-llm-chat-test"
 _AZURE_MODEL = "gpt-4o"
@@ -44,34 +44,9 @@ _PNG = bytes.fromhex(
 @pytest.fixture
 async def llm_chat_user(session: AsyncSession) -> User:
     """汎用チャットAPIのテスト用に、テナントと一般ユーザーを登録して返す。"""
-    session.add(
-        Tenant(
-            id=_TENANT_ID,
-            name=_TENANT_ID,
-            owner="admin",
-            pw_policy_min_length=8,
-            pw_policy_use_uppercase=True,
-            pw_policy_use_lowercase=True,
-            pw_policy_use_digits=True,
-            pw_policy_use_symbols=True,
-            pw_policy_valid_symbols="!@#$",
-            pw_validity_period_days=90,
-            pw_histories_limit=3,
-        )
-    )
+    session.add(build_tenant(_TENANT_ID))
     await session.commit()
-    user = User(
-        id=uuid4(),
-        tenant_id=_TENANT_ID,
-        login_id="llm-chat-user",
-        name="LLM Chat User",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(user)
-    await session.commit()
-    await session.refresh(user)
-    return user
+    return await create_user(session, _TENANT_ID, "llm-chat-user", "LLM Chat User")
 
 
 @pytest.fixture
@@ -245,26 +220,6 @@ def _form(
     return parts
 
 
-def _sse_events(body: str) -> list[dict[str, Any]]:
-    """SSE本文の`data:`行をJSONとして読み、イベントの一覧へ変換する。
-
-    Parameters
-    ----------
-    body : str
-        SSEレスポンスの本文。
-
-    Returns
-    -------
-    list[dict[str, Any]]
-        イベント(JSON)の一覧。
-    """
-    return [
-        json.loads(line[len("data:") :].strip())
-        for line in body.splitlines()
-        if line.startswith("data:")
-    ]
-
-
 def _image_urls(message: ChatMessage) -> list[str]:
     """マルチモーダル形式のcontentから画像のdata URLを取り出す。"""
     assert isinstance(message.content, list)
@@ -306,7 +261,7 @@ class TestLlmChat:
         assert response.status_code == 200
         assert response.headers["content-type"].startswith("text/event-stream")
         assert "event:" not in response.text
-        assert _sse_events(response.text) == [
+        assert sse_events(response.text) == [
             {"type": "text_delta", "text": "こんに"},
             {"type": "text_delta", "text": "ちは"},
             {"type": "message_stop", "inputTokens": 10, "outputTokens": 5},
@@ -379,7 +334,7 @@ class TestLlmChat:
             )
 
         assert response.status_code == 200
-        assert _sse_events(response.text)[-1]["type"] == "message_stop"
+        assert sse_events(response.text)[-1]["type"] == "message_stop"
         sent = (calls.azure if provider == "azure" else calls.bedrock)[0]
         assert len(sent) == 3
         first_urls = _image_urls(sent[0])
@@ -409,7 +364,7 @@ class TestLlmChat:
             )
 
         assert response.status_code == 200
-        assert _sse_events(response.text)[-1]["type"] == "message_stop"
+        assert sse_events(response.text)[-1]["type"] == "message_stop"
 
     async def test_rejects_json_body(
         self, client: AsyncClient, headers: dict[str, str], chat_models: None
@@ -510,7 +465,7 @@ class TestLlmChat:
             )
 
         assert response.status_code == 200
-        assert _sse_events(response.text) == [{"type": "error", "message": "llm error"}]
+        assert sse_events(response.text) == [{"type": "error", "message": "llm error"}]
 
     async def test_requires_authentication(
         self, client: AsyncClient, chat_models: None

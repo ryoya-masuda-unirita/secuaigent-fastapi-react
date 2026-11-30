@@ -1,12 +1,10 @@
 from pathlib import Path
-from uuid import uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 from sqlalchemy import select
 
 from app.core.file_storage import FileStorage, LocalFileStorage, get_file_storage
-from app.core.security import create_access_token
 from app.main import app
 from app.models.assistant import Assistant, AssistantType, GroupAssistant
 from app.models.file import File, FileStatus
@@ -19,79 +17,39 @@ from app.models.tenant_endpoint import EndpointType, TenantEndpoint
 from app.models.user import User, UserRole
 from sqlalchemy.ext.asyncio import AsyncSession
 from collections.abc import Iterator
+from tests.integration.factories import (
+    auth_headers,
+    build_tenant,
+    build_user,
+    create_tenant,
+    create_user,
+)
 
 
 @pytest.fixture
 async def tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    t = Tenant(
-        id="tenant-indexes-test",
-        name="Indexes Test Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
+    return await create_tenant(
+        session, "tenant-indexes-test", name="Indexes Test Tenant"
     )
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
 
 
 @pytest.fixture
 async def admin_user(session: AsyncSession, tenant: Tenant) -> User:
     """テナント管理者"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="index-admin",
-        name="Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
+    return await create_user(session, tenant.id, "index-admin", "Admin", UserRole.ADMIN)
 
 
 @pytest.fixture
 async def group_admin_user(session: AsyncSession, tenant: Tenant) -> User:
     """テナント管理者ロールではないグループ管理者"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="index-group-admin",
-        name="GroupAdmin",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
+    return await create_user(session, tenant.id, "index-group-admin", "GroupAdmin")
 
 
 @pytest.fixture
 async def member_user(session: AsyncSession, tenant: Tenant) -> User:
     """管理者権限もグループ管理者権限も持たない一般ユーザー"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="index-member",
-        name="Member",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
+    return await create_user(session, tenant.id, "index-member", "Member")
 
 
 @pytest.fixture
@@ -414,41 +372,10 @@ async def message_feedback(
     return fb
 
 
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """認証ヘッダーとテナントIDヘッダーを組み立てる。
-
-    Parameters
-    ----------
-    login_id : str
-        ログインID。
-    tenant_id : str
-        テナントID。
-
-    Returns
-    -------
-    dict[str, str]
-        `Authorization` と `X-Tenant-ID` を含むヘッダー。
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
-
-
-@pytest.fixture
-def admin_headers(admin_user: User, tenant: Tenant) -> dict[str, str]:
-    """管理者のリクエスト用ヘッダーを返す。"""
-    return _headers(admin_user.login_id, tenant.id)
-
-
 @pytest.fixture
 def group_admin_headers(group_admin_user: User, tenant: Tenant) -> dict[str, str]:
     """グループ管理者のリクエスト用ヘッダーを返す。"""
-    return _headers(group_admin_user.login_id, tenant.id)
-
-
-@pytest.fixture
-def member_headers(member_user: User, tenant: Tenant) -> dict[str, str]:
-    """一般メンバーのリクエスト用ヘッダーを返す。"""
-    return _headers(member_user.login_id, tenant.id)
+    return auth_headers(group_admin_user.login_id, tenant.id)
 
 
 class RecordingFileStorage(LocalFileStorage):
@@ -557,12 +484,6 @@ def _stored_path(file: File) -> Path:
     """
     assert file.storage_url is not None
     return Path(file.storage_url.removeprefix("file://"))
-
-
-@pytest.fixture
-def client(override_get_session: None) -> AsyncClient:
-    """DBセッションを差し替えたテスト用のHTTPクライアントを返す。"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
 class TestIndexRouter:
@@ -1610,30 +1531,15 @@ class TestIndexRouter:
             のため、テナントスコープでの事前存在確認を行わないと他テナントのフィードバックへ
             黙って紐付いてしまう懸念がある（回帰確認）。
             """
-            other_tenant = Tenant(
-                id="tenant-indexes-test-other",
-                name="Other Tenant",
-                owner="admin",
-                pw_policy_min_length=8,
-                pw_policy_use_uppercase=True,
-                pw_policy_use_lowercase=True,
-                pw_policy_use_digits=True,
-                pw_policy_use_symbols=True,
-                pw_policy_valid_symbols="!@#$",
-                pw_validity_period_days=90,
-                pw_histories_limit=3,
+            other_tenant = build_tenant(
+                "tenant-indexes-test-other", name="Other Tenant"
             )
             session.add(other_tenant)
             await session.commit()
             await session.refresh(other_tenant)
 
-            other_user = User(
-                id=uuid4(),
-                tenant_id=other_tenant.id,
-                login_id="other-tenant-admin",
-                name="OtherAdmin",
-                role=UserRole.ADMIN,
-                is_required_password_reset=False,
+            other_user = build_user(
+                other_tenant.id, "other-tenant-admin", "OtherAdmin", UserRole.ADMIN
             )
             other_assistant = Assistant(
                 tenant_id=other_tenant.id,

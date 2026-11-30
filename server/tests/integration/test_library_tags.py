@@ -5,89 +5,26 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
 
-from app.core.security import create_access_token
 from app.models.library_tag import LibraryTag
 from app.models.tenant import Tenant
-from app.models.user import User, UserRole
 from httpx import AsyncClient
+from tests.integration.factories import create_tenant
 
 
 @pytest.fixture
 async def tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    t = Tenant(
-        id="tenant-library-tags-test",
-        name="Library Tags Test Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
+    return await create_tenant(
+        session, "tenant-library-tags-test", name="Library Tags Test Tenant"
     )
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
 
 
 @pytest.fixture
 async def other_tenant(session: AsyncSession) -> Tenant:
     """他テナント（テナント分離確認用）"""
-    t = Tenant(
-        id="tenant-library-tags-other",
-        name="Other Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
+    return await create_tenant(
+        session, "tenant-library-tags-other", name="Other Tenant"
     )
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
-
-
-@pytest.fixture
-async def admin_user(session: AsyncSession, tenant: Tenant) -> User:
-    """テスト用テナント管理者"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="admin-test",
-        name="Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
-
-
-@pytest.fixture
-async def member_user(session: AsyncSession, tenant: Tenant) -> User:
-    """テスト用一般ユーザー"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="member-test",
-        name="Member",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
 
 
 @pytest.fixture
@@ -120,37 +57,6 @@ async def other_tenant_tag(session: AsyncSession, other_tenant: Tenant) -> Libra
     await session.commit()
     await session.refresh(t)
     return t
-
-
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """認証ヘッダーとテナントIDヘッダーを組み立てる。
-
-    Parameters
-    ----------
-    login_id : str
-        ログインID。
-    tenant_id : str
-        テナントID。
-
-    Returns
-    -------
-    dict[str, str]
-        `Authorization` と `X-Tenant-ID` を含むヘッダー。
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
-
-
-@pytest.fixture
-def admin_headers(admin_user: User, tenant: Tenant) -> dict[str, str]:
-    """管理者のリクエスト用ヘッダーを返す。"""
-    return _headers(admin_user.login_id, tenant.id)
-
-
-@pytest.fixture
-def member_headers(member_user: User, tenant: Tenant) -> dict[str, str]:
-    """一般メンバーのリクエスト用ヘッダーを返す。"""
-    return _headers(member_user.login_id, tenant.id)
 
 
 class TestListLibraryTags:

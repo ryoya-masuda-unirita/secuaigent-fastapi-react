@@ -2,10 +2,8 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
-from httpx import ASGITransport, AsyncClient
+from httpx import AsyncClient
 
-from app.core.security import create_access_token
-from app.main import app
 from app.models.assistant import (
     Assistant,
     AssistantCategoryMapping,
@@ -16,85 +14,31 @@ from app.models.assistant_category import AssistantCategory
 from app.models.group import Group, GroupUser
 from app.models.plan import Plan
 from app.models.prompt_template import GroupPromptTemplate, PromptTemplate
-from app.models.subscription import Subscription, SubscriptionStatus
 from app.models.tenant import Tenant
-from app.models.token_usage import TokenUsage
 from app.models.user import User, UserRole
 from sqlalchemy.ext.asyncio import AsyncSession
 from uuid import UUID
+from tests.integration.factories import (
+    auth_headers,
+    build_token_usage,
+    build_user,
+    create_active_subscription,
+    create_plan,
+    create_tenant,
+    create_user,
+)
 
 
 @pytest.fixture
 async def tenant(session: AsyncSession) -> Tenant:
     """テスト用テナント"""
-    t = Tenant(
-        id="tenant-groups-test",
-        name="Groups Test Tenant",
-        owner="admin",
-        pw_policy_min_length=8,
-        pw_policy_use_uppercase=True,
-        pw_policy_use_lowercase=True,
-        pw_policy_use_digits=True,
-        pw_policy_use_symbols=True,
-        pw_policy_valid_symbols="!@#$",
-        pw_validity_period_days=90,
-        pw_histories_limit=3,
-    )
-    session.add(t)
-    await session.commit()
-    await session.refresh(t)
-    return t
-
-
-@pytest.fixture
-async def admin_user(session: AsyncSession, tenant: Tenant) -> User:
-    """テスト用テナント管理者"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="admin-test",
-        name="Admin",
-        role=UserRole.ADMIN,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
-
-
-@pytest.fixture
-async def member_user(session: AsyncSession, tenant: Tenant) -> User:
-    """テスト用一般ユーザー（グループ所属想定）"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="member-test",
-        name="Member",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
+    return await create_tenant(session, "tenant-groups-test", name="Groups Test Tenant")
 
 
 @pytest.fixture
 async def other_user(session: AsyncSession, tenant: Tenant) -> User:
     """テスト用一般ユーザー（未所属想定）"""
-    u = User(
-        id=uuid4(),
-        tenant_id=tenant.id,
-        login_id="other-test",
-        name="Other",
-        role=UserRole.USER,
-        is_required_password_reset=False,
-    )
-    session.add(u)
-    await session.commit()
-    await session.refresh(u)
-    return u
+    return await create_user(session, tenant.id, "other-test", "Other")
 
 
 @pytest.fixture
@@ -120,47 +64,10 @@ async def group_with_admin_member(
     return group
 
 
-def _headers(login_id: str, tenant_id: str) -> dict[str, str]:
-    """ユーザーの認証ヘッダーを作る。
-
-    Parameters
-    ----------
-    login_id : str
-        ログインID。
-    tenant_id : str
-        テナントID。
-
-    Returns
-    -------
-    dict[str, str]
-        Authorization と X-Tenant-ID のヘッダー。
-    """
-    token = create_access_token(login_id, tenant_id)
-    return {"Authorization": f"Bearer {token}", "X-Tenant-ID": tenant_id}
-
-
-@pytest.fixture
-def admin_headers(admin_user: User, tenant: Tenant) -> dict[str, str]:
-    """テナント管理者の認証ヘッダー"""
-    return _headers(admin_user.login_id, tenant.id)
-
-
-@pytest.fixture
-def member_headers(member_user: User, tenant: Tenant) -> dict[str, str]:
-    """グループメンバーの認証ヘッダー"""
-    return _headers(member_user.login_id, tenant.id)
-
-
 @pytest.fixture
 def other_headers(other_user: User, tenant: Tenant) -> dict[str, str]:
     """グループ外ユーザーの認証ヘッダー"""
-    return _headers(other_user.login_id, tenant.id)
-
-
-@pytest.fixture
-def client(override_get_session: None) -> AsyncClient:
-    """テスト用の HTTP クライアント"""
-    return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
+    return auth_headers(other_user.login_id, tenant.id)
 
 
 class TestGetGroups:
@@ -698,64 +605,7 @@ class TestGroupUsers:
 @pytest.fixture
 async def usage_plan(session: AsyncSession) -> Plan:
     """テスト用プラン（NAW-1172: includeUsage検証用）"""
-    plan = Plan(
-        id="plan-groups-usage-test",
-        name="Standard",
-        max_users=10,
-        max_credits_per_month=1000,
-    )
-    session.add(plan)
-    await session.commit()
-    await session.refresh(plan)
-    return plan
-
-
-async def _create_active_subscription(
-    session: AsyncSession, tenant_id: str, plan_id: str
-) -> None:
-    """本日（UTC）を契約開始日とする有効なサブスクリプションを作成する。
-
-    請求期間解決ロジックはUTCの日付で判定するため、契約開始日もUTCの日付で作る
-    （ローカル日付で作るとUTCと日付が異なる時間帯に有効な契約として扱われない）。
-    """
-    session.add(
-        Subscription(
-            tenant_id=tenant_id,
-            plan_id=plan_id,
-            status=SubscriptionStatus.ACTIVE,
-            start_date=datetime.now(timezone.utc).date(),
-            end_date=None,
-        )
-    )
-    await session.commit()
-
-
-def _token_usage(tenant_id: str, user_id: UUID, input_credits: int = 0) -> TokenUsage:
-    """テスト用のトークン使用量を作る。
-
-    Parameters
-    ----------
-    tenant_id : str
-        テナントID。
-    user_id : UUID
-        使用したユーザーのID。
-    input_credits : int
-        入力のクレジット。
-
-    Returns
-    -------
-    TokenUsage
-        テスト用のトークン使用量。
-    """
-    return TokenUsage(
-        tenant_id=tenant_id,
-        user_id=user_id,
-        model="gpt-4",
-        input_tokens=100,
-        output_tokens=100,
-        input_credits=input_credits,
-        created_at=datetime.now(timezone.utc),
-    )
+    return await create_plan(session, "plan-groups-usage-test")
 
 
 async def _add_members(
@@ -767,14 +617,7 @@ async def _add_members(
 ) -> None:
     """指定した表示名のユーザーを作成してグループに所属させる。"""
     for i, name in enumerate(names):
-        user = User(
-            id=uuid4(),
-            tenant_id=tenant_id,
-            login_id=f"sort-member-{i}",
-            name=name,
-            role=UserRole.USER,
-            is_required_password_reset=False,
-        )
+        user = build_user(tenant_id, f"sort-member-{i}", name)
         session.add(user)
         await session.flush()
         member = GroupUser(
@@ -1068,8 +911,8 @@ class TestGroupUsersWithUsage:
         member_user: User,
     ) -> None:
         """includeUsage=trueの場合、請求期間内のtotalCreditsが返ること"""
-        await _create_active_subscription(session, tenant.id, usage_plan.id)
-        session.add(_token_usage(tenant.id, member_user.id, input_credits=42))
+        await create_active_subscription(session, tenant.id, usage_plan.id)
+        session.add(build_token_usage(tenant.id, member_user.id, input_credits=42))
         await session.commit()
 
         async with client as c:
@@ -1144,9 +987,9 @@ class TestGroupUsersWithUsage:
             )
         )
         await session.commit()
-        await _create_active_subscription(session, tenant.id, usage_plan.id)
-        session.add(_token_usage(tenant.id, member_user.id, input_credits=5))
-        session.add(_token_usage(tenant.id, other_user.id, input_credits=99))
+        await create_active_subscription(session, tenant.id, usage_plan.id)
+        session.add(build_token_usage(tenant.id, member_user.id, input_credits=5))
+        session.add(build_token_usage(tenant.id, other_user.id, input_credits=99))
         await session.commit()
 
         async with client as c:
