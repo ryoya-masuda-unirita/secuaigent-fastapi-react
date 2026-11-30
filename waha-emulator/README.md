@@ -32,7 +32,7 @@ SECUAIGENT_ONPREM_DB_PASSWORD=secuaigent_onprem_password VECTOR_DB_SCHEMA=vector
 
 ```bash
 cd waha-emulator
-uv run python scripts/import_workflow_config.py examples/echo --url http://127.0.0.1:8091   # 一度だけ
+uv run python scripts/import_legacy_workflows.py examples/echo --url http://127.0.0.1:8091   # 一度だけ
 
 BASE=http://127.0.0.1:8091/WahaServer/servicerun/api
 SID=$(curl -s "$BASE/startsession?authkey=local-key")        # セッション ID
@@ -112,8 +112,8 @@ npm run dev        # http://127.0.0.1:5174
 
 ```bash
 cd waha-emulator
-uv run python scripts/import_workflow_config.py ../onprem/config/workflows.json --dry-run   # 何が入るかを見る
-uv run python scripts/import_workflow_config.py ../onprem/config/workflows.json              # 保存する（既定 http://127.0.0.1:18091）
+uv run python scripts/import_legacy_workflows.py ../onprem/config/workflows.json --dry-run   # 何が入るかを見る
+uv run python scripts/import_legacy_workflows.py ../onprem/config/workflows.json              # 保存する（既定 http://127.0.0.1:18091）
 ```
 
 | 設定ファイル | 版 3 のワークフロー |
@@ -439,7 +439,7 @@ Docker では、公開ポート・認証キー・ストリームファイルの�
 | `studio/properties.py` | サイドパネルの「接続先」「詳細設定」 | 接続のプロパティの検証（`${環境変数}`・`{name}`） |
 | `studio/catalog.py` | `GET /admin/property-catalog` | 接続先・詳細設定の候補 |
 | `studio/db_store.py` | - | DB（`waha` スキーマ）への保存 |
-| `scripts/import_workflow_config.py` | - | 以前の設定ファイルの定義を、版 3 にして DB に入れる（一度きり） |
+| `scripts/import_legacy_workflows.py` | - | 以前の設定ファイルの定義を、版 3 にして DB に入れる（一度きり） |
 | `examples/echo/` | - | 版 3 のワークフローの例（Echo） |
 
 ## 開発

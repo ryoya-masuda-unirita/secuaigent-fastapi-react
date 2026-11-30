@@ -1,4 +1,4 @@
-"""設定ファイルの定義を版 3 のワークフローにする取り込み（scripts/import_workflow_config.py）のテスト。"""
+"""設定ファイルの定義を版 3 のワークフローにする取り込み（scripts/import_legacy_workflows.py）のテスト。"""
 
 import json
 import urllib.error
@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from scripts.import_workflow_config import (
+from scripts.import_legacy_workflows import (
     convert_config,
     load_definitions,
     main,
@@ -241,7 +241,7 @@ def test_main_posts_and_reports_conflicts(
         sent.append(workflow["id"])
         return statuses.get(workflow["id"], 201), "{}"
 
-    monkeypatch.setattr("scripts.import_workflow_config.post_workflow", fake_post)
+    monkeypatch.setattr("scripts.import_legacy_workflows.post_workflow", fake_post)
 
     assert main([str(config), "--url", "http://waha.test"]) == 1
 
@@ -304,7 +304,47 @@ def test_main_reports_unreachable_emulator(
         """
         raise urllib.error.URLError("connection refused")
 
-    monkeypatch.setattr("scripts.import_workflow_config.post_workflow", refuse)
+    monkeypatch.setattr("scripts.import_legacy_workflows.post_workflow", refuse)
 
     assert main([str(config)]) == 1
     assert "につながりません" in capsys.readouterr().out
+
+
+def test_legacy_import_name_resolves_to_same_module(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """以前の import 名と新しい名前は、差し替えも含めて同じ実体を指す。"""
+    import importlib
+
+    old_stem = Path(__file__).stem.removeprefix("test_")
+    old_module = importlib.import_module(f"scripts.{old_stem}")
+    new_module = importlib.import_module("scripts.import_legacy_workflows")
+    assert old_module is new_module
+    marker = object()
+    monkeypatch.setattr(old_module, "post_workflow", marker)
+    assert new_module.post_workflow is marker
+
+
+def test_legacy_cli_remains_usable() -> None:
+    """以前のコマンドと新しいコマンドは、同じ定義を同じ結果で検査する。"""
+    import subprocess
+    import sys
+
+    old_name = Path(__file__).name.removeprefix("test_")
+    scripts = REPO_ROOT / "waha-emulator" / "scripts"
+    args = [str(EXAMPLE_DIRS[1]), "--dry-run"]
+    old = subprocess.run(
+        [sys.executable, str(scripts / old_name), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    new = subprocess.run(
+        [sys.executable, str(scripts / "import_legacy_workflows.py"), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert old.returncode == new.returncode == 0
+    assert old.stdout == new.stdout
+    assert "plan" in old.stdout
