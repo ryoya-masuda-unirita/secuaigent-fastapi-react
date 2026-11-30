@@ -11,7 +11,7 @@ import { FLOW_EDGE_TYPE, useCanvas } from '../editor/context';
 import { CloseIcon, PlusIcon } from './icons';
 
 /** 線のデータ（何が流れるか）。保存する定義には含めない。 */
-export type FlowEdge = Edge<{ label: string }, typeof FLOW_EDGE_TYPE>;
+export type FlowEdge = Edge<{ label: string; isData?: boolean }, typeof FLOW_EDGE_TYPE>;
 
 /** ホバーを外れてから、ボタンを隠すまでの時間（線からボタンへ指を動かす間に消えないように）。 */
 const HIDE_DELAY_MS = 250;
@@ -109,7 +109,7 @@ export function WorkflowEdge({
           )}
           {active && (
             <>
-              <button
+              {!data?.isData && <button
                 type="button"
                 onClick={insert}
                 aria-label="線の途中にノードを足す"
@@ -117,7 +117,7 @@ export function WorkflowEdge({
                 className="flex h-6 w-6 items-center justify-center rounded-full border border-line-strong bg-surface text-muted shadow-sm hover:border-primary hover:text-primary"
               >
                 <PlusIcon size={12} />
-              </button>
+              </button>}
               <button
                 type="button"
                 onClick={(event) => {

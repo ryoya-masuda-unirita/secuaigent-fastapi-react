@@ -78,6 +78,11 @@ export function getWorkflow(id: string): Promise<GraphData> {
   return request(`${BASE_PATH}/${encodeURIComponent(id)}`);
 }
 
+/** 既存の定義を保存せずに、ポートを持つ形式へ変換する。 */
+export function migrateWorkflow(graph: GraphData): Promise<GraphData> {
+  return request(`${BASE_PATH}/migrate`, jsonInit('POST', graph));
+}
+
 export function createWorkflow(graph: GraphData): Promise<GraphData> {
   return request(BASE_PATH, jsonInit('POST', graph));
 }

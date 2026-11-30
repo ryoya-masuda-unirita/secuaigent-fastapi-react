@@ -243,6 +243,8 @@ class NodeContext:
     step: TraceStep
     plan: Any
     deps: RuntimeDeps
+    # None は旧版、辞書は新版の各入力に接続された値を表す。
+    input_ports: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)

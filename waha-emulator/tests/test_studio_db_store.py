@@ -210,3 +210,91 @@ async def test_create_app_uses_database_url_from_settings(schema: str) -> None:
 
     assert created.status_code == 201
     assert _rows(schema, "SELECT id FROM {schema}.workflows") == [("polish",)]
+
+
+def test_migration_is_conditional_and_records_one_history_row(schema: str) -> None:
+    """元定義が一致する時だけ移行し、競合時は値も履歴も変えない。"""
+    import copy
+
+    from waha_emulator.studio.flow_migration import migrate_v3
+
+    store = DbGraphStore(DATABASE_URL, schema)
+    original = flow_data("wf-1", service_ids=["service"])
+    store.write("wf-1", original)
+    outdated = copy.deepcopy(original)
+    outdated["nodes"][1]["config"]["instruction"] = "古い内容"
+    migrated = migrate_v3(original)
+    assert not store.migrate_if_unchanged("wf-1", outdated, migrated)
+    assert store.load_one("wf-1") == original
+    assert store.migrate_if_unchanged("wf-1", original, migrated)
+    assert not store.migrate_if_unchanged("wf-1", original, migrated)
+    assert store.load_one("wf-1") == migrated
+    assert _rows(
+        schema,
+        "SELECT revision, action FROM {schema}.workflow_history ORDER BY revision",
+    ) == [(1, "create"), (2, "update")]
+    assert _rows(
+        schema, "SELECT service_id, workflow_id FROM {schema}.workflow_service_ids"
+    ) == [("service", "wf-1")]
+
+
+def test_migration_waits_for_user_update_and_does_not_overwrite_it(schema: str) -> None:
+    """行ロックが解放された後、同時更新を検知して移行を書き込まない。"""
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError
+    from threading import Event
+
+    from psycopg.types.json import Jsonb
+
+    from waha_emulator.studio.flow_migration import migrate_v3
+
+    store = DbGraphStore(DATABASE_URL, schema)
+    original = flow_data("wf-1")
+    store.write("wf-1", original)
+    edited = flow_data("wf-1")
+    edited["name"] = "並行更新"
+    started = Event()
+
+    def migrate() -> bool:
+        started.set()
+        return store.migrate_if_unchanged("wf-1", original, migrate_v3(original))
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        conn.execute(
+            sql.SQL(
+                "UPDATE {}.workflows SET definition = %s, name = %s, revision = revision + 1 WHERE id = %s"
+            ).format(sql.Identifier(schema)),
+            (Jsonb(edited), edited["name"], "wf-1"),
+        )
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(migrate)
+            assert started.wait(5)
+            with pytest.raises(TimeoutError):
+                future.result(timeout=0.2)
+            conn.commit()
+            assert future.result(timeout=5) is False
+    assert store.load_one("wf-1") == edited
+    assert _rows(schema, "SELECT revision FROM {schema}.workflows") == [(2,)]
+    assert _rows(schema, "SELECT revision, action FROM {schema}.workflow_history") == [
+        (1, "create")
+    ]
+
+
+def test_migration_rolls_back_if_history_write_fails(schema: str) -> None:
+    """履歴追記で失敗した場合、定義と版番号もトランザクション全体で戻る。"""
+    from waha_emulator.studio.flow_migration import migrate_v3
+
+    class BrokenHistoryStore(DbGraphStore):
+        def _add_history(self, *args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("history write failed")
+
+    store = DbGraphStore(DATABASE_URL, schema)
+    original = flow_data("wf-1")
+    store.write("wf-1", original)
+    failing = BrokenHistoryStore(DATABASE_URL, schema)
+    with pytest.raises(RuntimeError, match="history write failed"):
+        failing.migrate_if_unchanged("wf-1", original, migrate_v3(original))
+    assert store.load_one("wf-1") == original
+    assert _rows(schema, "SELECT revision FROM {schema}.workflows") == [(1,)]
+    assert _rows(schema, "SELECT revision, action FROM {schema}.workflow_history") == [
+        (1, "create")
+    ]

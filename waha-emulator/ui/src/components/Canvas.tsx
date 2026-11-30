@@ -30,9 +30,11 @@ import {
   PALETTE_TYPES,
   START_UNDELETABLE_REASON,
   edgeLabel,
+  workflowKind,
   type FlowNode,
 } from '../editor/model';
 import type { Rejection } from '../editor/useEditor';
+import { portId } from '../editor/ports';
 import { FloatingMenu, MenuItem } from './FloatingMenu';
 import { AlertIcon, LockIcon, TrashIcon } from './icons';
 import { NODE_STYLES } from './nodeStyle';
@@ -133,7 +135,12 @@ export function Canvas({
       edges.map((edge) => ({
         ...edge,
         type: FLOW_EDGE_TYPE,
-        data: { label: edgeLabel(nodes, edges, edge) },
+        data: {
+          label: portId(edge.sourceHandle) !== null
+            ? edgeLabel(nodes, edges, edge)
+            : edge.sourceHandle === 'true' ? '実行: はい' : edge.sourceHandle === 'false' ? '実行: いいえ' : '実行',
+          isData: portId(edge.sourceHandle) !== null,
+        },
         markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
       })),
     [nodes, edges],
@@ -165,7 +172,7 @@ export function Canvas({
       if (rejected.current) {
         showHint(rejected.current);
       } else if (!connectedNow.current && !state.toNode && state.fromNode && state.fromHandle) {
-        if (state.fromHandle.type === 'source') {
+        if (state.fromHandle.type === 'source' && portId(state.fromHandle.id) === null) {
           openAddMenu(
             {
               kind: 'exit',
@@ -235,8 +242,10 @@ export function Canvas({
       statuses,
       errorNodeIds,
       usedExits,
+      kind: workflowKind(nodes),
+      edges,
     }),
-    [onDeleteNode, onDeleteEdge, openAddMenu, statuses, errorNodeIds, usedExits],
+    [onDeleteNode, onDeleteEdge, openAddMenu, statuses, errorNodeIds, usedExits, nodes, edges],
   );
 
   const menuNode = menu?.kind === 'node' ? nodes.find((n) => n.id === menu.nodeId) : undefined;

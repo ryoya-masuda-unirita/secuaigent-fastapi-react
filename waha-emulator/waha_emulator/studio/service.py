@@ -36,6 +36,7 @@ from waha_emulator.studio.context import (
 from waha_emulator.studio.db_store import ServiceIdConflictError, WorkflowStore
 from waha_emulator.studio.engine import FlowWorkflow
 from waha_emulator.studio.flow import FlowDefinition, compile_flow, parse_flow
+from waha_emulator.studio.flow_migration import migrate_v3
 from waha_emulator.studio.nodes.embedding import OPERATION_LABELS, EmbeddingPlan
 from waha_emulator.studio.nodes.llm import LlmPlan
 from waha_emulator.studio.nodes.retrieval import RetrievalPlan
@@ -71,6 +72,11 @@ restore_masked_values = _secrets.restore_masked_values
 
 # 画面の試し実行の上限（検証用の道具が、長い質問・長い待ちで詰まらないように）
 RUN_QUESTION_MAX_LENGTH = 4000
+MIGRATION_ATTEMPTS = 3
+MIGRATION_SECRET_WARNING = (
+    "旧形式に平文の秘密があるため、保存先は移行されていません。"
+    "秘密を環境変数参照に直して保存してください。"
+)
 RUN_TIMEOUT_SECONDS = 120
 # 試し実行の添付ファイルは、画面が読んで base64 の JSON で送る。チャットの上限（200 MB）
 # より小さくし、検証用の道具のメモリを使い切らないようにする
@@ -503,6 +509,7 @@ class StudioService:
         self._graphs: dict[str, FlowDefinition] = {}
         self._workflows: dict[str, FlowWorkflow] = {}
         self._infos: dict[str, WorkflowInfo] = {}
+        self._migration_pending: set[str] = set()
         # 書いたサービス ID（完全一致・末尾 *・受け皿）→ ワークフローの ID
         self._service_ids: dict[str, str] = {}
         # 末尾 * で呼ばれたときの、（ワークフローの ID、接尾辞）→ ワークフロー
@@ -516,21 +523,58 @@ class StudioService:
         with self._lock:
             for graph_id, data in self._store.load_all():
                 try:
-                    graph, plans = self._build(data)
-                    if graph.id != graph_id:
-                        raise GraphError(
-                            f"id（{graph.id}）が保存先の id（{graph_id}）と違います"
-                        )
-                    self._check_service_ids(graph)
+                    loaded = self._load_migrated(graph_id, data)
                 except (GraphError, StudioConflictError) as e:
                     logger.warning("Workflow skipped: id=%s, error=%s", graph_id, e)
                     continue
-                self._activate(graph, data, plans)
+                if loaded is None:
+                    continue
+                graph, migrated, plans = loaded
+                self._activate(graph, migrated, plans)
             logger.info(
                 "Workflows loaded: count=%d, serviceIds=%s",
                 len(self._graphs),
                 sorted(self._service_ids),
             )
+
+    def _load_migrated(
+        self, graph_id: str, data: Any
+    ) -> tuple[FlowDefinition, dict[str, Any], dict[str, Any]] | None:
+        """版3を検証して比較更新し、競合時は現在の定義からやり直す。"""
+        for _ in range(MIGRATION_ATTEMPTS):
+            old = data if isinstance(data, dict) and data.get("version") == 3 else None
+            current = migrate_v3(old) if old is not None else data
+            graph, plans = self._build(current)
+            if graph.id != graph_id:
+                raise GraphError(
+                    f"id（{graph.id}）が保存先の id（{graph_id}）と違います"
+                )
+            self._check_service_ids(graph)
+            if old is None:
+                with self._maps_lock:
+                    self._migration_pending.discard(graph_id)
+                return graph, current, plans
+            if find_plaintext_secrets(old):
+                # 既存の秘密を再び履歴に保存しない。実行と画面は版4にし、
+                # 保存先は利用者が接続情報を修正するまで変更しない。
+                logger.warning(
+                    "Workflow migration not persisted: id=%s, plaintext secret exists",
+                    graph_id,
+                )
+                with self._maps_lock:
+                    self._migration_pending.add(graph_id)
+                return graph, current, plans
+            if self._store.migrate_if_unchanged(graph_id, old, current):
+                with self._maps_lock:
+                    self._migration_pending.discard(graph_id)
+                return graph, current, plans
+            data = self._store.load_one(graph_id)
+            if data is None:
+                return None
+        logger.warning(
+            "Workflow migration skipped after concurrent updates: id=%s", graph_id
+        )
+        return None
 
     def list_workflows(self) -> list[dict[str, Any]]:
         """ワークフローの一覧を返す。
@@ -547,6 +591,11 @@ class StudioService:
                     "name": g.name,
                     "serviceIds": list(g.service_ids),
                     "kind": g.kind.value,
+                    **(
+                        {"migrationWarning": MIGRATION_SECRET_WARNING}
+                        if g.id in self._migration_pending
+                        else {}
+                    ),
                 }
                 for g in self._graphs.values()
             ]
@@ -1187,6 +1236,7 @@ class StudioService:
             self._raw.pop(graph_id, None)
             self._workflows.pop(graph_id, None)
             self._infos.pop(graph_id, None)
+            self._migration_pending.discard(graph_id)
             for service_id in graph.service_ids:
                 self._service_ids.pop(service_id, None)
             for key in [k for k in self._suffix_workflows if k[0] == graph_id]:

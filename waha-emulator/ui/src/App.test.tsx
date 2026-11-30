@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import * as api from './api/client';
 import type { Resolution } from './api/types';
+import type { GraphData } from './api/types';
 import { newGraph } from './editor/model';
+import { cleanPortConfig } from './editor/portGraph';
 import { CATALOG } from './test/catalog';
 
 vi.mock('./api/client', async (importOriginal) => {
@@ -14,6 +16,7 @@ vi.mock('./api/client', async (importOriginal) => {
     ...actual,
     listWorkflows: vi.fn(),
     getWorkflow: vi.fn(),
+    migrateWorkflow: vi.fn(),
     createWorkflow: vi.fn(),
     updateWorkflow: vi.fn(),
     deleteWorkflow: vi.fn(),
@@ -27,7 +30,15 @@ vi.mock('./api/client', async (importOriginal) => {
 });
 
 const mocked = vi.mocked(api);
-const SAVED = newGraph('wf-1', '社内QA', ['assistant-1']);
+function migrated(graph: GraphData): GraphData {
+  return {
+    ...graph,
+    version: 4,
+    nodes: graph.nodes.map((node) => ({ ...node, config: cleanPortConfig(node.type, node.config ?? {}) })),
+    edges: graph.edges.map((edge) => ({ ...edge, kind: 'control' })),
+  };
+}
+const SAVED = migrated(newGraph('wf-1', '社内QA', ['assistant-1']));
 
 beforeEach(() => {
   mocked.listWorkflows.mockResolvedValue([
@@ -35,6 +46,7 @@ beforeEach(() => {
     { id: 'wf-2', name: '別', serviceIds: ['other'] },
   ]);
   mocked.getWorkflow.mockResolvedValue(structuredClone(SAVED));
+  mocked.migrateWorkflow.mockImplementation((graph) => Promise.resolve(migrated(graph)));
   mocked.getPropertyCatalog.mockResolvedValue(CATALOG);
   mocked.validateWorkflow.mockResolvedValue({ ok: true });
   mocked.updateWorkflow.mockImplementation((_id, graph) => Promise.resolve(graph));
@@ -83,6 +95,18 @@ async function pickFromBar(name: RegExp) {
 const saveState = () => screen.getByText(/保存済み|未保存/, { selector: 'span' });
 
 describe('App', () => {
+  it('旧版を開くとデータ線へ変換し、保存まで未保存として扱う', async () => {
+    const legacy = newGraph('wf-1', '社内QA', ['assistant-1']);
+    mocked.getWorkflow.mockResolvedValueOnce(legacy);
+    render(<App />);
+    await openFirst();
+    expect(mocked.migrateWorkflow).toHaveBeenCalledWith(legacy);
+    expect(saveState()).toHaveTextContent('未保存');
+    await userEvent.click(screen.getByRole('button', { name: '保存' }));
+    await screen.findByText('保存しました');
+    expect(mocked.updateWorkflow.mock.calls[0][1].version).toBe(4);
+    expect(saveState()).toHaveTextContent('保存済み');
+  });
   it('はじめは、使い方と一覧を出し、選ぶと開く', async () => {
     render(<App />);
     expect(await screen.findByText(/ノードをつなぐ/)).toBeInTheDocument();
@@ -209,9 +233,11 @@ describe('App', () => {
     await userEvent.click(screen.getByRole('button', { name: '保存' }));
 
     await screen.findByText('保存しました');
+    const legacyTemplate = mocked.migrateWorkflow.mock.calls[0][0];
+    expect(legacyTemplate.nodes.find((node) => node.id === 'end-ok')?.config).not.toHaveProperty('fixedText');
     const created = mocked.createWorkflow.mock.calls[0][0];
     expect(created).toEqual(
-      expect.objectContaining({ id: 'wf-rag', name: 'RAG', serviceIds: ['svc-rag'], version: 3 }),
+      expect.objectContaining({ id: 'wf-rag', name: 'RAG', serviceIds: ['svc-rag'], version: 4 }),
     );
     expect(created.nodes.map((n) => n.type)).toEqual([
       'start',

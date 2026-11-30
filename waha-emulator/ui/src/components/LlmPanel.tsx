@@ -1,19 +1,33 @@
 import type { NodeConfig } from '../api/types';
-import { NODE_OUTPUTS, textOrigin, promptPreview, upstreamRetrievalNodes, vendorOwnedNames } from '../editor/model';
+import { NODE_OUTPUTS, vendorOwnedNames, workflowKind } from '../editor/model';
+import { outputPorts, portId } from '../editor/ports';
 import { ConnectionEditor } from './ConnectionEditor';
 import { FIELD_INPUT, FIELD_LABEL } from './nodeStyle';
-import { Checkbox, IoList, PropertiesEditor, Section, SourceSelect } from './PropertyPanelParts';
-import { FROM_LINE, NOTHING_HIDDEN, inputName } from './panelUtils';
+import { IoList, PropertiesEditor, Section } from './PropertyPanelParts';
+import { NOTHING_HIDDEN } from './panelUtils';
 import type { NodePanelProps } from './panelTypes';
 
 export function LlmPanel(props: NodePanelProps) {
   const { node, nodes, edges, catalog, onConfigChange } = props;
   const config = node.data.config;
   const change = (patch: Partial<NodeConfig>) => onConfigChange(node.id, patch);
-  const setSource = (value: string) => change({ source: value === FROM_LINE ? null : value });
-  const retrievals = upstreamRetrievalNodes(nodes, edges, node.id);
-  const fromStart = textOrigin(nodes, edges, node.id)?.data.nodeType === 'start';
-  const usesDocuments = retrievals.length > 0;
+  const inputEdge = (id: string) => edges.find((edge) => edge.target === node.id && portId(edge.targetHandle) === id);
+  const sourceName = (id: string): string | null => {
+    const edge = inputEdge(id);
+    if (!edge) return null;
+    const source = nodes.find((candidate) => candidate.id === edge.source);
+    const port = source && outputPorts(source.data.nodeType, workflowKind(nodes)).find((item) => item.id === portId(edge.sourceHandle));
+    return source ? `${source.data.label}の${port?.label ?? '出力'}` : '不明なノードの出力';
+  };
+  const text = sourceName('text');
+  const question = sourceName('question');
+  const parts: string[] = [];
+  if (config.instruction?.trim()) parts.push(config.instruction.trim());
+  if (question) {
+    parts.push(`【元の質問】\n（${question}）`, `【前のノードの出力】\n（${text ?? '文章は未接続'}）`);
+  } else {
+    parts.push(`（${text ?? '文章は未接続'}）`);
+  }
   const outputs = NODE_OUTPUTS.llm;
   const vendors = catalog?.vendors;
   const envVars = catalog?.envVars ?? [];
@@ -22,14 +36,6 @@ export function LlmPanel(props: NodePanelProps) {
   return (
     <>
       <Section title="入力" hint="何を受け取り、生成AI に何を送るか">
-        <SourceSelect
-          label="入力にする文章"
-          node={node}
-          nodes={nodes}
-          edges={edges}
-          value={config.source ?? FROM_LINE}
-          onChange={setSource}
-        />
         <label className="block">
           <span className={FIELD_LABEL}>指示</span>
           <textarea
@@ -47,42 +53,20 @@ export function LlmPanel(props: NodePanelProps) {
             aria-label="送る内容"
             className="mt-1 rounded-lg border border-dashed border-line-strong bg-subtle p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-muted"
           >
-            {promptPreview(
-              config.instruction ?? '',
-              inputName(node, nodes, edges),
-              (config.includeQuestion ?? false) && !fromStart,
-            )}
+            {parts.join('\n\n')}
           </pre>
         </div>
-        <p className="text-xs text-muted">
-          {usesDocuments
-            ? `資料: 検索「${retrievals.map((r) => r.data.label).join('」「')}」の資料を使って、引用して答えます`
-            : '資料: なし（前に検索ノードをつなぐと、その資料を引用して答えます）'}
-        </p>
-        <div className="space-y-2">
-          <Checkbox
-            label="元の質問も渡す"
-            checked={config.includeQuestion ?? false}
-            disabled={fromStart}
-            note={fromStart ? '入力が質問そのもののため不要' : undefined}
-            onChange={(checked) => change({ includeQuestion: checked })}
-          />
-          <Checkbox
-            label="会話履歴を渡す"
-            checked={config.includeHistory ?? false}
-            onChange={(checked) => change({ includeHistory: checked })}
-          />
-          <Checkbox
-            label="添付ファイルを渡す"
-            checked={(config.includeAttachment ?? false) && !usesDocuments}
-            disabled={usesDocuments}
-            note={usesDocuments ? '資料を使って答えるときは、アダプターが添付を使いません' : undefined}
-            onChange={(checked) => change({ includeAttachment: checked })}
-          />
+        <div className="space-y-1 text-xs text-muted" aria-label="接続する追加情報">
+          {([
+            ['documents', '資料'],
+            ['attachment', '添付ファイル'],
+            ['history', '会話履歴'],
+            ['textData', '付加情報'],
+          ] as const).map(([id, label]) => (
+            <p key={id}>{label}: {sourceName(id) ?? '未接続（渡しません）'}</p>
+          ))}
         </div>
-        <p className="text-xs text-muted">
-          textData（SecuAiGent の付加情報）は、いつも渡します。
-        </p>
+        <p className="text-xs text-muted">入力はノードの入口に線をつないだ場合だけ渡します。資料と添付ファイルは同時に使えません。</p>
       </Section>
       <Section title="出力">
         <IoList items={outputs} label="出力の一覧" />

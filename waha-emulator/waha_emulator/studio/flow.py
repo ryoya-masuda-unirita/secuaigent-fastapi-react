@@ -107,6 +107,16 @@ class FlowEdge:
 
 
 @dataclass(frozen=True)
+class FlowDataEdge:
+    """出力ポートから入力ポートへ値を渡す線。"""
+
+    source: str
+    source_port: str
+    target: str
+    target_port: str
+
+
+@dataclass(frozen=True)
 class FlowDefinition:
     """版 3 のワークフロー。
 
@@ -132,6 +142,7 @@ class FlowDefinition:
     nodes: tuple[FlowNode, ...]
     edges: tuple[FlowEdge, ...]
     kind: WorkflowKind = WorkflowKind.CHAT
+    data_edges: tuple[FlowDataEdge, ...] | None = None
 
     def node(self, node_id: str) -> FlowNode:
         """ID からノードを返す（検証済みの定義だけで呼ぶ）。
@@ -303,7 +314,7 @@ def _node(raw: Any, index: int) -> FlowNode:
         raise GraphError(f"{where}.id は英数字・-・_ の 1〜64 文字にしてください")
     where = f"ノード「{node_id}」"
     node_type = raw.get("type")
-    if node_type not in NODE_TYPES:
+    if not isinstance(node_type, str) or node_type not in NODE_TYPES:
         raise GraphError(f"{where}: type は {sorted(NODE_TYPES)} のどれかです")
     name = text_value(raw.get("name", node_id), f"{where}.name", MAX_NAME_LENGTH)
     x, y = DEFAULT_NODE_POSITION
@@ -361,7 +372,7 @@ def _edge(raw: Any, index: int) -> FlowEdge:
 
 
 def parse_flow(data: Any) -> FlowDefinition:
-    """JSON（読み込み済み）から、版 3 のワークフローの定義を作る。
+    """JSON（読み込み済み）からワークフローの定義を作る。
 
     接続（プロパティ）の検証と環境変数の展開は `compile_flow` で行う。
 
@@ -382,6 +393,11 @@ def parse_flow(data: Any) -> FlowDefinition:
     """
     if not isinstance(data, dict):
         raise GraphError("ワークフローの定義はオブジェクトにしてください")
+    if type(data.get("version")) is int and data["version"] == 4:
+        # 版 4 の解析はこのモジュールの型も使うため、実行時に読み込む。
+        from waha_emulator.studio.flow_v4 import parse_flow_v4
+
+        return parse_flow_v4(data)
     unknown = set(data) - ROOT_KEYS
     if unknown:
         raise GraphError(f"未知の項目です: {sorted(unknown)}")
@@ -389,8 +405,7 @@ def parse_flow(data: Any) -> FlowDefinition:
     # 3.0 や True を、3 として通さない（bool は int の仲間のため、型で確かめる）
     if type(version) is not int or version != FLOW_VERSION:
         raise GraphError(
-            f"未対応の version です（このデータは {FLOW_VERSION}）。"
-            f"画面で版 {FLOW_VERSION} として作り直してください"
+            "未対応の version です。版 3 または版 4 の定義を使ってください"
         )
     flow_id = data.get("id")
     if not isinstance(flow_id, str) or GRAPH_ID_PATTERN.fullmatch(flow_id) is None:

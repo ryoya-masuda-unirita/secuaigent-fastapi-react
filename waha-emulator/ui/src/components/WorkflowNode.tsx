@@ -1,5 +1,5 @@
-import { Handle, Position, type NodeProps } from '@xyflow/react';
-import type { MouseEvent } from 'react';
+import { Handle, Position, useUpdateNodeInternals, type NodeProps } from '@xyflow/react';
+import { useEffect, type MouseEvent } from 'react';
 
 import type { NodeConfig, NodeType } from '../api/types';
 import { exitKey, useCanvas, type NodeStatus } from '../editor/context';
@@ -15,6 +15,7 @@ import {
 } from '../editor/model';
 import { AlertIcon, CheckIcon, CloseIcon, LockIcon, PlusIcon, SpinnerIcon } from './icons';
 import { NODE_STYLES, tint } from './nodeStyle';
+import { dataHandle, inputPorts, outputPorts, portId } from '../editor/ports';
 
 const STATUS_LABELS: Record<NodeStatus, string> = {
   running: '実行中',
@@ -126,7 +127,10 @@ function Exit({
 }
 
 export function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>) {
-  const { deleteNode, statuses, errorNodeIds } = useCanvas();
+  const { deleteNode, statuses, errorNodeIds, kind, edges } = useCanvas();
+  const updateNodeInternals = useUpdateNodeInternals();
+  // ワークフローの種類でハンドルの ID と数が変わるため、接続位置を再計測する。
+  useEffect(() => updateNodeInternals(id), [id, kind, data.nodeType, updateNodeInternals]);
   const { Icon, color } = NODE_STYLES[data.nodeType];
   const status = statuses[id];
   const isError = status === 'error' || errorNodeIds.has(id);
@@ -152,9 +156,9 @@ export function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>) {
       title={NODE_DESCRIPTIONS[data.nodeType]}
     >
       {!isStart && (
-        <Handle type="target" position={Position.Left} className="wf-handle" aria-label="入口" />
+        <Handle type="target" position={Position.Left} style={{ top: 28 }} className="wf-handle" aria-label="実行の入口" />
       )}
-      <div className="flex items-start gap-3 px-4 pt-3.5 pb-3">
+      <div className="flex items-start gap-3 px-4 pr-16 pt-3.5 pb-3">
         <span
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
           style={{ background: tint(color), color }}
@@ -168,8 +172,8 @@ export function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>) {
           <div className="line-clamp-2 text-xs leading-snug text-muted">
             {NODE_SUMMARIES[data.nodeType]}
           </div>
+          {status && <StatusBadge status={status} />}
         </div>
-        {status && <StatusBadge status={status} />}
       </div>
       {(detail || data.nodeType === 'branch') && (
         <div className="border-t border-line px-4 py-2 text-xs text-muted">
@@ -184,13 +188,35 @@ export function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>) {
         </div>
       )}
 
+      <div className="border-t border-line px-3 py-2 text-xs">
+        {inputPorts(data.nodeType, kind).map((port) => {
+          const conflict = port.id === 'attachment' ? 'documents' : port.id === 'documents' ? 'attachment' : null;
+          const disabled = data.nodeType === 'llm' && conflict !== null && edges.some(
+            (edge) => edge.target === id && portId(edge.targetHandle) === conflict,
+          );
+          const fixed = data.nodeType === 'end' && data.config.fixedText != null;
+          return (
+            <div key={`in-${port.id}`} className={`relative py-1 pl-2 ${disabled || fixed ? 'text-faint' : 'text-muted'}`} title={disabled ? '検索資料と添付ファイルは同時に使えません' : fixed ? '固定文を返すため入力は使いません' : port.description}>
+              <Handle id={dataHandle(port.id)} type="target" position={Position.Left} style={{ left: -13 }} isConnectable={!disabled && !fixed} className="wf-handle" aria-label={`入力: ${port.label}`} />
+              <strong>入力: {port.label}</strong><span className="block text-[10px]">{disabled ? '資料と添付は同時に使えません' : port.description}</span>
+            </div>
+          );
+        })}
+        {outputPorts(data.nodeType, kind).map((port) => (
+          <div key={`out-${port.id}`} className="relative py-1 pr-2 text-right text-muted" title={port.description}>
+            <Handle id={dataHandle(port.id)} type="source" position={Position.Right} style={{ right: -13 }} className="wf-handle" aria-label={`出力: ${port.label}`} />
+            <strong>出力: {port.label}</strong><span className="block text-[10px]">{port.description}</span>
+          </div>
+        ))}
+      </div>
+
       {data.nodeType === 'branch' ? (
         <>
-          <Exit nodeId={id} handle="true" top="calc(100% - 38px)" label={HANDLE_LABELS.true} />
-          <Exit nodeId={id} handle="false" top="calc(100% - 16px)" label={HANDLE_LABELS.false} />
+          <Exit nodeId={id} handle="true" top="28px" label={`実行: ${HANDLE_LABELS.true}`} />
+          <Exit nodeId={id} handle="false" top="56px" label={`実行: ${HANDLE_LABELS.false}`} />
         </>
       ) : (
-        data.nodeType !== 'end' && <Exit nodeId={id} handle={null} top="50%" />
+        data.nodeType !== 'end' && <Exit nodeId={id} handle={null} top="28px" label="実行" />
       )}
 
       {isStart ? (

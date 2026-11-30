@@ -233,8 +233,8 @@ describe('RunPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: '発言を足す' }));
     await userEvent.type(screen.getByLabelText('会話履歴 1 の本文'), 'x');
 
-    expect(screen.getByText(/添付ファイルを受け取る生成AI ノードがありません/)).toBeInTheDocument();
-    expect(screen.getByText(/会話履歴を受け取る生成AI ノードがありません/)).toBeInTheDocument();
+    expect(screen.getByText(/添付ファイルを受け取る生成AI がありません/)).toBeInTheDocument();
+    expect(screen.getByText(/会話履歴を受け取る生成AI がありません/)).toBeInTheDocument();
   });
 
   it('受け取る生成AI があれば、注意を出さない', async () => {

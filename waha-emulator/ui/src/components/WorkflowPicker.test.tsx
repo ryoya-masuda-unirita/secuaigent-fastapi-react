@@ -44,6 +44,19 @@ describe('WorkflowItems', () => {
     expect(screen.getByText('ワークフローがありません')).toBeInTheDocument();
   });
 
+  it('移行時の警告を該当する項目に表示し、選択できる', async () => {
+    const warning = '旧定義に平文の秘密があります。設定を確認してください。';
+    const { onSelect } = setupList([
+      { ...WORKFLOWS[0], migrationWarning: warning },
+      WORKFLOWS[1],
+    ]);
+
+    expect(screen.getByText(`移行時の注意: ${warning}`)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /社内QA.*移行時の注意/ }));
+    expect(onSelect).toHaveBeenCalledWith('a');
+    expect(screen.getAllByText(/移行時の注意/)).toHaveLength(1);
+  });
+
   it('選ぶと ID で通知し、開いているものを示す', async () => {
     const { onSelect } = setupList(WORKFLOWS, 'a');
 

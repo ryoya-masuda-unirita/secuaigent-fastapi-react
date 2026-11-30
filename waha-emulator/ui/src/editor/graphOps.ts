@@ -2,6 +2,9 @@ import type { Edge } from '@xyflow/react';
 import type { GraphData, Handle, NodeType, Position, WorkflowKind } from '../api/types';
 import { NODE_LABELS, OPERATION_NAMES, defaultConfig } from './nodeDefaults';
 import { FLOW_NODE_TYPE, type FlowNode, type FlowNodeData } from './flowTypes';
+import { outputPorts, portId } from './ports';
+
+const isControlEdge = (edge: Edge) => portId(edge.sourceHandle) === null && portId(edge.targetHandle) === null;
 
 /** パレットから足せるノード（開始は 1 つで固定）。 */
 export const PALETTE_TYPES: readonly NodeType[] = ['llm', 'retrieval', 'branch', 'embedding', 'end'];
@@ -49,7 +52,7 @@ function reachableFrom(start: string, edges: Edge[]): Set<string> {
   while (stack.length > 0) {
     const current = stack.pop() as string;
     for (const edge of edges) {
-      if (edge.source === current && !seen.has(edge.target)) {
+      if (isControlEdge(edge) && edge.source === current && !seen.has(edge.target)) {
         seen.add(edge.target);
         stack.push(edge.target);
       }
@@ -65,7 +68,7 @@ export function upstreamOf(nodeId: string, edges: Edge[]): Set<string> {
   while (stack.length > 0) {
     const current = stack.pop() as string;
     for (const edge of edges) {
-      if (edge.target === current && !seen.has(edge.source)) {
+      if (isControlEdge(edge) && edge.target === current && !seen.has(edge.source)) {
         seen.add(edge.source);
         stack.push(edge.source);
       }
@@ -76,7 +79,7 @@ export function upstreamOf(nodeId: string, edges: Edge[]): Set<string> {
 
 /** 線でつながった直前のノード（入る線は 1 本まで）。 */
 export function previousNode(nodes: FlowNode[], edges: Edge[], nodeId: string): FlowNode | null {
-  const edge = edges.find((e) => e.target === nodeId);
+  const edge = edges.find((e) => isControlEdge(e) && e.target === nodeId);
   return nodes.find((n) => n.id === edge?.source) ?? null;
 }
 
@@ -154,6 +157,12 @@ export interface RunInputReceivers {
  */
 export function runInputReceivers(nodes: FlowNode[], edges: Edge[]): RunInputReceivers {
   const llms = nodes.filter((n) => n.data.nodeType === 'llm');
+  if (edges.some((edge) => portId(edge.targetHandle) !== null)) {
+    const connected = (port: string) => edges.some(
+      (edge) => portId(edge.targetHandle) === port && llms.some((node) => node.id === edge.target),
+    );
+    return { attachment: connected('attachment'), history: connected('history') };
+  }
   return {
     attachment: llms.some(
       (n) =>
@@ -186,6 +195,11 @@ function passedText(nodes: FlowNode[], edges: Edge[], nodeId: string, depth = 0)
 
 /** 線のラベル（何が流れるか）。前に検索があれば「＋資料」を付ける。 */
 export function edgeLabel(nodes: FlowNode[], edges: Edge[], edge: Edge): string {
+  const output = portId(edge.sourceHandle);
+  if (output !== null) {
+    const source = nodes.find((node) => node.id === edge.source);
+    return source ? outputPorts(source.data.nodeType, workflowKind(nodes)).find((port) => port.id === output)?.label ?? output : output;
+  }
   const text = passedText(nodes, edges, edge.source);
   const source = nodes.find((n) => n.id === edge.source);
   const withDocuments =
@@ -233,7 +247,7 @@ export function planConnection(
   }
   const sameExit = (edge: Edge) =>
     edge.source === source.id && (edge.sourceHandle ?? null) === handle;
-  const removed = edges.filter((edge) => sameExit(edge) || edge.target === target.id);
+  const removed = edges.filter((edge) => isControlEdge(edge) && (sameExit(edge) || edge.target === target.id));
   const kept = edges.filter((edge) => !removed.includes(edge));
   if (reachableFrom(target.id, kept).has(source.id)) {
     return { ok: false, reason: '線が輪（ループ）になるため、引けません' };

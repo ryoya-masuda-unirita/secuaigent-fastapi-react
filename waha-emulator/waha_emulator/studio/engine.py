@@ -12,6 +12,12 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from waha_emulator.servicerun.sessions import (
+    SLOT_ATTACHMENT,
+    SLOT_FILE,
+    SLOT_HISTORY,
+    SLOT_TEXTDATA,
+)
 from waha_emulator.studio.context import (
     NodeContext,
     NodeOutput,
@@ -109,16 +115,24 @@ class FlowWorkflow:
                 step = TraceStep(node)
                 state.steps.append(step)
                 try:
+                    ports = self._port_inputs(node, state, request)
+                    node_request = self._request_for(node, request, ports)
+                    given = (
+                        self._input_of(node, state, previous)
+                        if ports is None
+                        else self._given_for(ports)
+                    )
                     result = await NODES[node.type].run(
                         NodeContext(
                             flow=self.flow,
                             node=node,
-                            request=request,
+                            request=node_request,
                             state=state,
-                            given=self._input_of(node, state, previous),
+                            given=given,
                             step=step,
                             plan=self._plans.get(node.id),
                             deps=self._deps,
+                            input_ports=ports,
                         )
                     )
                 except WorkflowError as e:
@@ -131,6 +145,76 @@ class FlowWorkflow:
                 current = self.flow.next_id(node.id, result.handle)
         # 終了ノードに着かずに、線が尽きた（検証済みの定義では起きない）
         return RunTrace(None, NO_END_MESSAGE, state.steps)
+
+    def _port_inputs(
+        self, node: FlowNode, state: RunState, request: WorkflowRequest
+    ) -> dict[str, Any] | None:
+        """版 4 は接続された値だけを入力ポートに集める。"""
+        if self.flow.data_edges is None:
+            return None
+        slots = {
+            "attachment": SLOT_ATTACHMENT,
+            "history": SLOT_HISTORY,
+            "textData": SLOT_TEXTDATA,
+            "file": SLOT_FILE,
+        }
+        ports: dict[str, Any] = {}
+        for edge in self.flow.data_edges:
+            if edge.target != node.id:
+                continue
+            if edge.source_port in slots:
+                ports[edge.target_port] = request.inputs.get(slots[edge.source_port])
+            elif edge.source_port == "parameters":
+                ports[edge.target_port] = request.params
+            else:
+                output = state.outputs[edge.source]
+                # 文章を素通しする出口は文章だけを公開する。検索前や分岐前の
+                # 回答 JSON・引用を、つながっていない出口から暗黙に渡さない。
+                if edge.source_port in {"text", "true", "false"}:
+                    output = NodeOutput(output.text)
+                ports[edge.target_port] = output
+        return ports
+
+    @staticmethod
+    def _given_for(ports: Mapping[str, Any]) -> NodeOutput:
+        """文章と資料を、それぞれ指定された入口から受け取る。"""
+        selected = ports.get("text") or ports.get("result")
+        given = (
+            replace(selected, contexts=None, contexts_count=0)
+            if selected
+            else NodeOutput("")
+        )
+        documents = ports.get("documents")
+        if documents is not None:
+            given = replace(
+                given,
+                contexts=documents.contexts,
+                contexts_count=documents.contexts_count,
+            )
+        return given
+
+    @staticmethod
+    def _request_for(
+        node: FlowNode, request: WorkflowRequest, ports: Mapping[str, Any] | None
+    ) -> WorkflowRequest:
+        """接続のないファイルスロットをアダプタに渡さない。"""
+        if ports is None or node.type == "start":
+            return request
+        slots = {
+            "attachment": SLOT_ATTACHMENT,
+            "history": SLOT_HISTORY,
+            "textData": SLOT_TEXTDATA,
+            "file": SLOT_FILE,
+        }
+        inputs = {
+            slot: ports[name]
+            for name, slot in slots.items()
+            if ports.get(name) is not None
+        }
+        params = (
+            request.params if node.type != "embedding" or "parameters" in ports else {}
+        )
+        return replace(request, inputs=inputs, params=params)
 
     @staticmethod
     def _input_of(node: FlowNode, state: RunState, previous: str | None) -> NodeOutput:

@@ -103,6 +103,16 @@ class WorkflowStore(Protocol):
         """
         ...
 
+    def load_one(self, graph_id: str) -> Any | None:
+        """指定された定義を再取得する。存在しなければ None。"""
+        ...
+
+    def migrate_if_unchanged(
+        self, graph_id: str, expected: dict[str, Any], migrated: dict[str, Any]
+    ) -> bool:
+        """元定義が一致するときだけ、移行結果と履歴を一括保存する。"""
+        ...
+
     def write(self, graph_id: str, data: dict[str, Any]) -> None:
         """ワークフローを保存する（なければ作成・あれば更新）。
 
@@ -256,6 +266,42 @@ class DbGraphStore:
                 self._query("SELECT id, definition FROM {schema}.workflows ORDER BY id")
             ).fetchall()
         return [(str(graph_id), definition) for graph_id, definition in rows]
+
+    def load_one(self, graph_id: str) -> Any | None:
+        """競合後に、現在の定義を保存先から読み直す。"""
+        with self._connect() as conn:
+            row = conn.execute(
+                self._query("SELECT definition FROM {schema}.workflows WHERE id = %s"),
+                (graph_id,),
+            ).fetchone()
+        return None if row is None else row[0]
+
+    def migrate_if_unchanged(
+        self, graph_id: str, expected: dict[str, Any], migrated: dict[str, Any]
+    ) -> bool:
+        """元定義と一致する場合だけ、版4と履歴を一つのトランザクションで保存する。"""
+        if (
+            expected.get("id") != graph_id
+            or migrated.get("id") != graph_id
+            or expected.get("name") != migrated.get("name")
+            or expected.get("serviceIds") != migrated.get("serviceIds")
+        ):
+            raise ValueError("移行時に id・名前・サービス ID は変更できません")
+        with self._connect() as conn:
+            row = conn.execute(
+                self._query(
+                    "UPDATE {schema}.workflows SET revision = revision + 1,"
+                    " definition = %s, updated_at = now()"
+                    " WHERE id = %s AND definition = %s RETURNING revision"
+                ),
+                (Jsonb(migrated), graph_id, Jsonb(expected)),
+            ).fetchone()
+            if row is None:
+                return False
+            self._add_history(
+                conn, graph_id, int(row[0]), ChangeAction.UPDATE, migrated
+            )
+        return True
 
     def write(self, graph_id: str, data: dict[str, Any]) -> None:
         """ワークフロー・サービス ID・変更履歴を、1 つのトランザクションで書く。

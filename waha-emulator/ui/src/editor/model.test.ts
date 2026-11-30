@@ -484,6 +484,15 @@ describe('runInputReceivers', () => {
     return { ...n, data: { ...n.data, config: { ...n.data.config, ...config } } };
   }
 
+  it('版4ではチェックではなく、接続されたデータ線で受信を判定する', () => {
+    const nodes = [node('start', 'start'), llm('a', {})];
+    const wires = [
+      edge('start', 'a'),
+      { ...edge('start', 'a', 'data:history'), targetHandle: 'data:history' },
+    ];
+    expect(runInputReceivers(nodes, wires)).toEqual({ attachment: false, history: true });
+  });
+
   it('添付・会話履歴を渡す生成AI があれば、受け取ると返す', () => {
     const nodes = [node('start', 'start'), llm('a', { includeAttachment: true, includeHistory: true })];
 

@@ -53,6 +53,11 @@ export function WorkflowItems({ workflows, openId, onSelect, onDelete }: ListPro
               {workflow.kind && workflow.kind !== 'chat' ? `${KIND_LABELS[workflow.kind]} ・ ` : ''}
               {workflow.serviceIds.join(', ')}
             </div>
+            {workflow.migrationWarning && (
+              <div className="mt-1 break-words text-xs text-amber-700 dark:text-amber-300">
+                移行時の注意: {workflow.migrationWarning}
+              </div>
+            )}
           </button>
           <button
             type="button"
