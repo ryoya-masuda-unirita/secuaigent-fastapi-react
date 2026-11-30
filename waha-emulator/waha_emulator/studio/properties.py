@@ -39,15 +39,6 @@ EMBEDDING_RESERVED = frozenset({"OUTPUT_DIR"})
 NAME_PLACEHOLDER = "{name}"
 _ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
-# echo はキーなしで動くが、core のプロバイダ設定は URL・キー・モデル名を必須に
-# するため、使われない値を入れておく
-ECHO_PROPERTIES = {
-    "VENDOR": "Echo",
-    "URL": "http://echo.invalid",
-    "API_KEY": "echo",
-    "MODEL_NAME": "echo",
-}
-
 
 def expand_env(value: str, environ: Mapping[str, str]) -> str:
     """`${名前}` を環境変数の値に置き換える。

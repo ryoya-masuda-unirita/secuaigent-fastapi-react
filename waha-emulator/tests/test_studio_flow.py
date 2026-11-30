@@ -10,6 +10,7 @@ from generative_ai_adapter.constants import PropertyIds
 from retrieval_adapter.constants import RetrievalPropertyIds
 
 from tests.studio_support import (
+    ECHO_PROPERTIES,
     chat_flow_data,
     embedding_flow_data,
     flow_data,
@@ -19,7 +20,6 @@ from waha_emulator.studio.flow import compile_flow, parse_flow
 from waha_emulator.studio.nodes.embedding import EmbeddingPlan
 from waha_emulator.studio.nodes.llm import LlmPlan
 from waha_emulator.studio.nodes.retrieval import RetrievalPlan
-from waha_emulator.studio.properties import ECHO_PROPERTIES
 from waha_emulator.studio.service_ids import WorkflowKind
 from waha_emulator.studio.validation import GraphError
 

@@ -103,7 +103,8 @@ docker exec secuaigent-onprem-db psql -U secuaigent_onprem -d secuaigent_onprem 
 ```
 
 - **API キーなどの秘密は、DB に平文で入れない**。名前が `API_KEY`・`PASSWORD`・`SECRET`・`TOKEN` で終わるプロパティは `${BEDROCK_API_KEY}` のような環境変数の参照だけを書く。平文だと保存・検証が 400 になる。値はエミュレーターの環境変数（`.env`）に置く。`VENDOR` が `Echo` のノードの `API_KEY`（画面の既定値 `echo`）はダミーのため平文でよい
-- 検索ノード（オンプレの DB を検索する）の `VDB_PASSWORD` は `${SECUAIGENT_ONPREM_DB_PASSWORD}` と書く（compose でエミュレーターに `secuaigent_onprem_password` を渡してある）。画面の新規の検索ノードの既定値（`password`）のままだと保存が 400 になる
+- 検索ノード（オンプレの DB を検索する）の `VDB_PASSWORD` は `${SECUAIGENT_ONPREM_DB_PASSWORD}` と書く（compose でエミュレーターに `secuaigent_onprem_password` を渡してある）。画面の新規の検索ノードの既定値（`password`）のままだと保存が 400 になる（埋め込みノードも同じ）
+
 注意: 画面と管理用 API（`/admin`）には、認証がない。
 
 - ホストの `127.0.0.1` だけに公開している。画面は管理用 API だけを、エミュレーターへ中継する

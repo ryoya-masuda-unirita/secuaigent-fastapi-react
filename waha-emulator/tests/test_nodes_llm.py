@@ -21,7 +21,7 @@ from tests.conftest import (
     upload,
     wait_for_result,
 )
-from tests.studio_support import catch_all_echo_flow, chat_flow_data
+from tests.studio_support import ECHO_PROPERTIES, catch_all_echo_flow, chat_flow_data
 from waha_emulator.servicerun.sessions import (
     SLOT_ATTACHMENT,
     SLOT_HISTORY,
@@ -44,7 +44,6 @@ from waha_emulator.studio.nodes.llm import (
     compile_plan,
     generate,
 )
-from waha_emulator.studio.properties import ECHO_PROPERTIES
 from waha_emulator.studio.validation import GraphError
 
 QUESTION = "出張旅費の申請方法は？"

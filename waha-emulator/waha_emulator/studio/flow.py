@@ -34,7 +34,6 @@ from waha_emulator.studio.validation import (
 FLOW_VERSION = 3
 NODE_START = "start"
 NODE_LLM = "llm"
-NODE_RETRIEVAL = "retrieval"
 NODE_BRANCH = "branch"
 NODE_EMBEDDING = "embedding"
 NODE_END = "end"

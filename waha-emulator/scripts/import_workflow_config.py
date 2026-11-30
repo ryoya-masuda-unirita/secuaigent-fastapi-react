@@ -426,7 +426,20 @@ def load_definitions(path: Path, secret_env: Mapping[str, str]) -> Conversion:
     if path.is_dir():
         result = Conversion()
         for file in sorted(path.glob("*.json")):
-            result.workflows.append(json.loads(file.read_text(encoding="utf-8")))
+            data = json.loads(file.read_text(encoding="utf-8"))
+            if (
+                not isinstance(data, dict)
+                or not isinstance(data.get("id"), str)
+                or not isinstance(data.get("serviceIds"), list)
+            ):
+                result.skipped.append(
+                    (
+                        file.name,
+                        "版 3 のワークフロー（id・serviceIds を持つ）ではありません",
+                    )
+                )
+                continue
+            result.workflows.append(data)
         return result
     return convert_config(json.loads(path.read_text(encoding="utf-8")), secret_env)
 
@@ -542,7 +555,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.dry_run:
             print(f"plan  {label}")
             continue
-        status, body = post_workflow(args.url, workflow)
+        try:
+            status, body = post_workflow(args.url, workflow)
+        except urllib.error.URLError as e:
+            print(f"error エミュレーター（{args.url}）につながりません: {e.reason}")
+            return EXIT_FAILED
         if status < 300:
             print(f"saved {label}")
         elif status == HTTP_CONFLICT:

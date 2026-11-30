@@ -629,6 +629,23 @@ async def test_service_run_sync_uses_params_and_suffix() -> None:
     assert "docs_hr" in connection.queries[0]
 
 
+def _with_name(data: dict[str, Any]) -> dict[str, Any]:
+    """埋め込みのワークフローの保存先テーブルを `docs_{name}`（接尾辞で分ける）にする。
+
+    Parameters
+    ----------
+    data : dict[str, Any]
+        `embedding_flow_data` の定義。
+
+    Returns
+    -------
+    dict[str, Any]
+        テーブル名を書き換えた定義。
+    """
+    data["nodes"][1]["config"]["properties"]["VDB_TABLE_NAME"] = "docs_{name}"
+    return data
+
+
 @pytest.mark.parametrize(
     ("data", "inputs", "message"),
     [
@@ -643,7 +660,7 @@ async def test_service_run_sync_uses_params_and_suffix() -> None:
             "接尾辞",
         ),
         (
-            embedding_flow_data("wf", "sync", service_ids=["kb-sync-*"]),
+            _with_name(embedding_flow_data("wf", "sync", service_ids=["kb-sync-*"])),
             RunInputs(params={"start": "0"}, suffix="Bad-Name"),
             "接尾辞が不正",
         ),
@@ -666,3 +683,32 @@ async def test_service_run_unknown_workflow_is_not_found() -> None:
     """ないワークフローの試し実行は、見つからないエラーになること"""
     with pytest.raises(StudioNotFoundError):
         await _service().run("none", RunInputs(question="x"))
+
+
+def test_resolve_accepts_any_suffix_without_name() -> None:
+    """{name} を使わない末尾 * のワークフローは、接尾辞を検証せずに動くこと（テーブル名に入らないため）"""
+    service = StudioService(
+        MemoryStore([chat_flow_data("assistant", service_ids=["assistant-*"])]),
+        environ=os.environ,
+    )
+    service.load()
+
+    _, resolution = service.resolve("assistant-gpt-4o", WorkflowKind.CHAT)
+
+    assert resolution.error is None
+    assert resolution.pattern == "assistant-*"
+    assert service.explain("assistant-GPT.4o").error is None
+
+
+async def test_run_uses_catch_all_without_suffix() -> None:
+    """末尾 * と受け皿を持つワークフローは、接尾辞なしの試し実行を受け皿として動かすこと"""
+    service = StudioService(
+        MemoryStore([chat_flow_data("chat", service_ids=["chat-*", "*"])]),
+        environ=os.environ,
+    )
+    service.load()
+
+    result = await service.run("chat", RunInputs(question="こんにちは"))
+
+    assert result["error"] is None
+    assert result["serviceId"] == "*"

@@ -1,6 +1,7 @@
 """設定ファイルの定義を版 3 のワークフローにする取り込み（scripts/import_workflow_config.py）のテスト。"""
 
 import json
+import urllib.error
 from pathlib import Path
 from typing import Any
 
@@ -259,3 +260,51 @@ def test_convert_names_workflows_by_kind() -> None:
     assert names["bedrock-rag"] == "RAG チャット bedrock-rag"
     assert names["kb-learn"] == "学習 kb-learn"
     assert names["kb-delete-template"] == "削除 kb-delete-*"
+
+
+def test_load_definitions_skips_non_workflow_files(tmp_path: Path) -> None:
+    """ディレクトリの中の、版 3 のワークフローでない JSON は理由つきで飛ばすこと"""
+    (tmp_path / "notes.json").write_text("[]", encoding="utf-8")
+    (tmp_path / "chat.json").write_text(
+        json.dumps({"id": "chat", "serviceIds": ["chat"]}), encoding="utf-8"
+    )
+
+    result = load_definitions(tmp_path, {})
+
+    assert [w["id"] for w in result.workflows] == ["chat"]
+    assert result.skipped[0][0] == "notes.json"
+
+
+def test_main_reports_unreachable_emulator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """エミュレーターにつながらなければ、理由を出して終了コード 1 にすること"""
+    config = tmp_path / "workflows.json"
+    config.write_text(json.dumps(_config()), encoding="utf-8")
+
+    def refuse(base_url: str, workflow: dict[str, Any]) -> tuple[int, str]:
+        """いつもつながらない。
+
+        Parameters
+        ----------
+        base_url : str
+            エミュレーターの URL。
+        workflow : dict[str, Any]
+            ワークフロー。
+
+        Returns
+        -------
+        tuple[int, str]
+            返らない。
+
+        Raises
+        ------
+        urllib.error.URLError
+            いつも送出する。
+        """
+        raise urllib.error.URLError("connection refused")
+
+    monkeypatch.setattr("scripts.import_workflow_config.post_workflow", refuse)
+
+    assert main([str(config)]) == 1
+    assert "につながりません" in capsys.readouterr().out

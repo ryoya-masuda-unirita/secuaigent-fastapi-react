@@ -41,6 +41,7 @@ from waha_emulator.studio.nodes.embedding import OPERATION_LABELS, EmbeddingPlan
 from waha_emulator.studio.nodes.llm import LlmPlan
 from waha_emulator.studio.nodes.retrieval import RetrievalPlan
 from waha_emulator.studio.service_ids import (
+    CATCH_ALL,
     KIND_LABELS,
     UNREGISTERED_MESSAGE,
     Match,
@@ -643,7 +644,10 @@ def _summarize(node_name: str, plan: Any) -> ModelSummary | None:
 class StudioService:
     """保存したワークフローを管理し、サービス ID からワークフローを選ぶ。
 
-    更新系は 1 つのロックで直列にする（サービス ID の重複確認がすり抜けないように）。
+    ロックは 2 つ。更新系（作成・更新・削除・読み込み）は `_lock` で直列にする（サービス ID の
+    重複確認がすり抜けないように。DB の読み書きの間も持つ）。メモリ上の対応表は `_maps_lock` で
+    守り、短い間だけ持つ。servicerun の execute（イベントループの上で動く）が使う `resolve` は
+    `_maps_lock` だけを取るため、画面の保存で DB が遅くても、チャットの呼び出しを止めない。
     """
 
     def __init__(
@@ -672,6 +676,7 @@ class StudioService:
         self._deps = deps or RuntimeDeps()
         self._environ = os.environ if environ is None else environ
         self._lock = threading.Lock()
+        self._maps_lock = threading.Lock()
         self._raw: dict[str, dict[str, Any]] = {}
         self._graphs: dict[str, FlowDefinition] = {}
         self._workflows: dict[str, FlowWorkflow] = {}
@@ -713,7 +718,7 @@ class StudioService:
         list[dict[str, Any]]
             ID・名前・サービス ID・種類（ID の順）。
         """
-        with self._lock:
+        with self._maps_lock:
             items: list[dict[str, Any]] = [
                 {
                     "id": g.id,
@@ -743,7 +748,7 @@ class StudioService:
         StudioNotFoundError
             ワークフローがないとき。
         """
-        with self._lock:
+        with self._maps_lock:
             raw = self._raw.get(graph_id)
             if raw is None:
                 raise StudioNotFoundError(graph_id)
@@ -772,9 +777,10 @@ class StudioService:
         Raises
         ------
         EmulatorError
-            末尾 `*` に当たったが、接尾辞が不正なとき（400）。保存先は作らない。
+            末尾 `*` に当たり、`{name}` を使うワークフローなのに、接尾辞が不正なとき（400。
+            接尾辞は保存先のテーブル名などに入るため）。保存先は作らない。
         """
-        with self._lock:
+        with self._maps_lock:
             found = match_service_id(service_id, self._service_ids, kind)
             if found is None:
                 message = UNREGISTERED_MESSAGE.format(service_id=service_id)
@@ -792,7 +798,7 @@ class StudioService:
                 return FailingWorkflow(message), Resolution(
                     service_id, found.source, resolution.info, found.pattern, message
                 )
-            if found.suffix is None:
+            if found.suffix is None or not graph.uses_placeholder():
                 return self._workflows[graph.id], resolution
             try:
                 check_suffix(found.suffix)
@@ -815,7 +821,7 @@ class StudioService:
         Resolution
             どのワークフローで動くか。接尾辞が不正なら `error` に理由を入れる。
         """
-        with self._lock:
+        with self._maps_lock:
             found = match_service_id(service_id, self._service_ids, WorkflowKind.CHAT)
             if found is None:
                 return Resolution(
@@ -824,7 +830,8 @@ class StudioService:
                     error=UNREGISTERED_MESSAGE.format(service_id=service_id),
                 )
             resolution = self._resolution(service_id, found)
-            if found.suffix is not None:
+            uses_name = self._graphs[found.workflow_id].uses_placeholder()
+            if found.suffix is not None and uses_name:
                 try:
                     check_suffix(found.suffix)
                 except GraphError as e:
@@ -842,7 +849,7 @@ class StudioService:
             `services`（完全一致）・`templates`（末尾 `*`）・`catchAll`（受け皿。0 か 1 件）。
             どれもサービス ID の順。
         """
-        with self._lock:
+        with self._maps_lock:
             entries: dict[str, list[dict[str, Any]]] = {
                 "services": [],
                 "templates": [],
@@ -947,7 +954,7 @@ class StudioService:
         StudioRunError
             入力が足りない・不正なとき、時間切れのとき。
         """
-        with self._lock:
+        with self._maps_lock:
             graph = self._graphs.get(graph_id)
             if graph is None:
                 raise StudioNotFoundError(graph_id)
@@ -983,7 +990,7 @@ class StudioService:
         graph : FlowDefinition
             ワークフローの定義。
         suffix : str | None
-            接尾辞（サービス ID がすべて末尾 `*` のとき必須）。
+            接尾辞（完全一致・受け皿のサービス ID がないとき必須）。
 
         Returns
         -------
@@ -1002,13 +1009,17 @@ class StudioService:
         if not prefixes:
             # 受け皿（*）だけのワークフローは、接尾辞なしで動かす
             return graph.service_ids[0], self._workflows[graph.id]
+        if suffix is None and CATCH_ALL in graph.service_ids:
+            # 受け皿も持つワークフローは、接尾辞がなければ受け皿として動かす
+            return CATCH_ALL, self._workflows[graph.id]
         if suffix is None:
             raise _bad_run_input(
                 "サービス ID が末尾 * のワークフローは、接尾辞（suffix）を入れて"
                 "試してください（例: hr）"
             )
         try:
-            check_suffix(suffix)
+            if graph.uses_placeholder():
+                check_suffix(suffix)
             workflow = self._suffix_workflow(graph, suffix)
         except GraphError as e:
             raise _bad_run_input(str(e)) from e
@@ -1331,12 +1342,15 @@ class StudioService:
         plans : Mapping[str, Any]
             ノードごとのアダプタを動かす定義。
         """
-        self._graphs[graph.id] = graph
-        self._raw[graph.id] = data
-        self._workflows[graph.id] = FlowWorkflow(graph, plans, self._deps)
-        self._infos[graph.id] = self._workflow_info(graph, plans)
-        for service_id in graph.service_ids:
-            self._service_ids[service_id] = graph.id
+        workflow = FlowWorkflow(graph, plans, self._deps)
+        info = self._workflow_info(graph, plans)
+        with self._maps_lock:
+            self._graphs[graph.id] = graph
+            self._raw[graph.id] = data
+            self._workflows[graph.id] = workflow
+            self._infos[graph.id] = info
+            for service_id in graph.service_ids:
+                self._service_ids[service_id] = graph.id
 
     def _deactivate(self, graph_id: str) -> None:
         """ワークフローのサービス ID の登録を外し、覚えているものを消す。
@@ -1346,11 +1360,12 @@ class StudioService:
         graph_id : str
             ワークフローの ID。
         """
-        graph = self._graphs.pop(graph_id)
-        self._raw.pop(graph_id, None)
-        self._workflows.pop(graph_id, None)
-        self._infos.pop(graph_id, None)
-        for service_id in graph.service_ids:
-            self._service_ids.pop(service_id, None)
-        for key in [k for k in self._suffix_workflows if k[0] == graph_id]:
-            del self._suffix_workflows[key]
+        with self._maps_lock:
+            graph = self._graphs.pop(graph_id)
+            self._raw.pop(graph_id, None)
+            self._workflows.pop(graph_id, None)
+            self._infos.pop(graph_id, None)
+            for service_id in graph.service_ids:
+                self._service_ids.pop(service_id, None)
+            for key in [k for k in self._suffix_workflows if k[0] == graph_id]:
+                del self._suffix_workflows[key]

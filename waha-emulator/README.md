@@ -163,7 +163,7 @@ uv run python scripts/import_workflow_config.py ../onprem/config/workflows.json 
 
 - 呼び出しの種類は、パラメータとスロットで見分ける: `start`・`end` があれば同期、`splitLength`・`filepath` があれば学習、`file` があって `question` がなければ削除、それ以外はチャット
 - 当たったワークフローの種類（チャット・学習・同期・削除）と呼び出しの種類が違えば、失敗にする（例: 学習用のサービス ID をアシスタントに入れた）
-- 接尾辞は英小文字・数字・`_` の 1〜40 文字。違うと 400（保存先のテーブル名になるため。`kb-learn-hr-dept` は 400 なので `kb-learn-hr_dept` にする）
+- `{name}` を使うワークフローでは、接尾辞は英小文字・数字・`_` の 1〜40 文字。違うと 400（保存先のテーブル名になるため。`kb-learn-hr-dept` は 400 なので `kb-learn-hr_dept` にする）。`{name}` を使わないワークフローは、接尾辞を確かめない
 - execute のたびに INFO で `Execute: …, kind=…, source=exact|prefix|catch-all|unregistered, pattern=…, workflowId=…` を出す。受け皿で動いたときは WARNING `Service ID not registered; running the catch-all workflow`、失敗するときは WARNING `Execute will fail` を出す
 - どのサービス ID がどのワークフロー・モデルで動くかは、画面の「サービス ID を調べる」と、下の「サービス ID の解決（管理用 API）」で確かめられる。クラウド側との結びつきは [onprem/README.md](../onprem/README.md#サービス-id-とモデルの設定保存場所優先順位結びつき)
 
@@ -213,6 +213,75 @@ curl -s 'http://127.0.0.1:18091/admin/service-ids/resolve?serviceId=my-chat'
 | `DELETE /admin/workflows/{id}` | 削除（204） |
 | `POST /admin/workflows/{id}/run` | 試し実行（下の「保存形式」） |
 | `GET /admin/property-catalog` | ノードに書けるプロパティ名の候補（生成AI・検索・埋め込み。秘密の名前に印）、VENDOR ごとの欄（`vendors`）、接続に使う環境変数の名前と値があるか（`envVars`。値は返さない）。画面の選択肢に使う |
+
+#### 保存形式（版 3。線を引けば値が流れる。Issue #629）
+
+定義は `version: 3` で書く。ノードを自由につなぎ、**線でつながった前のノードの出力が、そのまま次のノードに渡る**。利用者は `{{…}}` を書かない。画面（`ui/`）が保存するのもこの形式。
+
+- 版 3 以外（版 1 の鎖・版 2 の `{{ノードID.text}}` で値を渡す形式）は、#654 で読み込み・変換をやめた。作成・更新・検証は 400（`未対応の version です…作り直してください`）。保存先に残っていても起動は止めず、警告ログを出して読み飛ばす（一覧には出ない）。`DELETE /admin/workflows/{id}` で保存先から消してから（読み込めなかった定義も消せる）、画面で版 3 として作り直す
+- 学習・削除・同期は、埋め込みノード 1 つで組む（開始 → 埋め込み → 終了。#627）。下の「埋め込みのワークフロー」
+- 失敗理由には、失敗したノードの名前が付く（例: `FAILURE: ノード「検索」: 検索アダプタの実行に失敗しました: …`）
+- 試し実行（`POST /admin/workflows/{id}/run`。実行は 120 秒まで）の本文は、ワークフローの種類で変わる。server-local から呼ばれたときと同じスロット・パラメータに渡す
+  - チャット: `question`（4000 文字まで）、`attachment`（`{"filename", "contentType", "data": base64}`。20 MB まで。`attachmentfile` になる）、`history`（`[{"role": "USER" か "ASSISTANT", "content": 文章}]`。50 件・1 件 4000 文字まで。`histories.json` になる。#640）
+  - 学習: `file`（`attachment` と同じ形。`file` スロットになる）か `filepath`、`splitLength`
+  - 同期: `start`・`end`
+  - 削除: `partIds`（パート ID の配列。1 行に 1 つ書いた `file` スロットになる）
+  - 完全一致・受け皿のサービス ID がなく、末尾 `*` だけなら `suffix`（接尾辞。必須）。最初のサービス ID の前の部分に付けたサービス ID として動く（受け皿も持つワークフローは、接尾辞がなければ受け皿として動く）
+  - 応答は `{"output": …, "error": …, "steps": […], "serviceId": …}`。`steps` はノードごとの `inputs`（受け取ったもの）・`outputs`（渡したもの）。ノードが失敗しても 200 で、`error` と、失敗したノードまでの `steps` を返す
+
+| ノード | `config` | 受け取るもの（入力） | 渡すもの（出力） |
+|---|---|---|---|
+| `start` | なし | server-local からの質問・添付ファイル・会話履歴・textData（学習・削除・同期では `file` スロットとパラメータ） | 質問（文章）。添付・会話履歴は生成AI のチェックで使う。textData は生成AI・検索にいつも渡る |
+| `llm` | `instruction`（指示。空可）・`properties`（接続）・`includeQuestion`・`includeHistory`・`includeAttachment`（既定 false）・`source` | 文章（＋上流に検索があれば資料） | 答え（文章） |
+| `retrieval` | `properties`（検索アダプターの接続。`VDB_*` など）・`source` | 文章（これで検索する） | 資料と、受け取った文章 |
+| `branch` | `operator`（`contains`・`equals`・`empty`）・`value`（`empty` では書かない）・`source` | 文章 | 受け取った文章を、条件に合えば「はい」（`true`）、合わなければ「いいえ」（`false`）の線へ |
+| `embedding` | `operation`（`learn`・`delete`・`sync`。必須）・`registerMode`（`new`・`add`。学習だけ。既定 `new`）・`defaultSplitLength`（学習だけ。既定 1000）・`properties`（埋め込みアダプタの接続） | server-local からの `file` スロット・パラメータ | 学習・同期は TSV、削除は空。終了がそのまま返す |
+| `end` | `source` か `fixedText`（決まった文）のどちらか、または空（埋め込みのワークフローでは空だけ） | 文章 | 回答（server-local に返す JSON。埋め込みの結果はそのまま）。**複数置ける**（たどり着いた終了が回答になる） |
+
+- **生成AI に送る文章**: `指示` と前から来た文章を空行でつなぐ（指示が空なら文章だけ）。`includeQuestion` が true のときは、`【元の質問】` と `【前のノードの出力】` の見出しで分けて送る（入力が開始ノードそのもののときは付けない）。`includeHistory`・`includeAttachment` が true のときだけ、会話履歴・添付ファイルも送る
+- **添付ファイル**（#640）: 「添付ファイルを渡す」の生成AI に、server-local から来た添付（先頭 1 件）を渡す。扱いは移植元の生成AIアダプタと同じ
+  - 画像は画像のまま LLM に送る（Bedrock・OpenAI・Azure OpenAI）。詳細設定の `IMAGE_EXPLANATION_MODE` を `1`（埋め込み画像）か `2`（ページ全体）にすると、画像を送らず、別の呼び出しで作った説明文を送り、回答の `imageExplanations` に説明が入る
+  - 文書（PDF・Word・Excel・PowerPoint・テキストなど）は、文字を取り出して文章として送る（ファイルそのものは送らない）
+  - 資料を使って答える生成AI（上流に検索がある）には渡さない。移植元のアダプタも、RAG Context JSON を使うときは添付を使わない
+  - 検索・条件分岐・終了には渡らない（移植元の検索アダプタに、添付を受け取る列がない）
+- **資料**: 線の上流に検索ノードがあれば、生成AI はその資料を引用資料にして RAG（出力モード 1）で答える。回答の `references` に引用元が入る。資料は線に沿って引き継がれる（根拠チェックの判定にも渡る）
+- **`source`**: 線でつながった直前ではなく、それより前のノードの出力を入力にしたいときだけ書く。上流の `start`（質問）か `llm`（答え）の ID だけ書ける（後ろのノード・別の枝のノードは 400）
+- **終了の回答**: 受け取った文章が生成AI の答えなら、その回答の JSON（引用元つき）をそのまま返す。それ以外（開始の質問、決まった文）は `{"answer": 文章, "filepaths": [], "references": [], "imageExplanations": []}` にする
+- **`{name}`**: 生成AI・検索・埋め込みの接続の値に書くと、末尾 `*` のサービス ID で呼ばれたときの接尾辞に置き換わる（例: `VDB_TABLE_NAME` を `docs_{name}`）。`{name}` を使うワークフローは、サービス ID をすべて末尾 `*` にする（保存時は接尾辞 `x` で検証する）
+- 生成AI は出力モード 0（回答の JSON）で動かし、答えの本文を取り出して次に渡す（`outputType` は書かない）
+- 条件分岐の `value` は大文字小文字を区別せず、`contains`・`equals` は前後の空白を無視する
+- 線は、条件分岐から出る 2 本に `sourceHandle`（`true`・`false`）を付ける。**合流（複数の線が入る）・並列・ループは作れない**。ノードは 50 個まで
+- 埋め込みのあるワークフローは、開始・埋め込み・終了の 3 つだけ（ほかのノードと混ぜると 400）
+
+例（下書き → 推敲）。1 つ目の答えが、線で 2 つ目に渡る。
+
+```json
+{
+  "version": 3, "id": "polish", "name": "推敲", "serviceIds": ["polish"],
+  "nodes": [
+    {"id": "start", "type": "start", "position": {"x": 0, "y": 0}},
+    {"id": "draft", "type": "llm", "name": "下書き", "position": {"x": 280, "y": 0},
+     "config": {"instruction": "次の質問に回答してください", "includeHistory": true,
+                "properties": {"VENDOR": "Echo", "URL": "http://echo.invalid", "API_KEY": "echo", "MODEL_NAME": "echo"}}},
+    {"id": "polish", "type": "llm", "name": "推敲", "position": {"x": 560, "y": 0},
+     "config": {"instruction": "次の下書きの誤りを直してください", "includeQuestion": true,
+                "properties": {"VENDOR": "Echo", "URL": "http://echo.invalid", "API_KEY": "echo", "MODEL_NAME": "echo"}}},
+    {"id": "end", "type": "end", "position": {"x": 840, "y": 0}}
+  ],
+  "edges": [{"source": "start", "target": "draft"}, {"source": "draft", "target": "polish"}, {"source": "polish", "target": "end"}]
+}
+```
+
+保存して、サービス ID `polish` で呼ぶ。
+
+```bash
+curl -X POST http://127.0.0.1:8091/admin/workflows -H 'content-type: application/json' --data @polish.json
+```
+
+**根拠チェック付きの RAG**（検索 → 回答 → 判定 → 条件分岐）は、次のように組む（画面のひな形「根拠チェック付き RAG」と同じ。定義の全体は `tests/studio_support.py` の `rag_check_flow_data`）。
+
+- `start → ret`（検索）`→ answer`（生成AI。資料を引用して答える）`→ judge`（生成AI。指示「前のノードの回答が、資料に書いてあれば OK、なければ NG とだけ答えてください」）`→ check`（条件分岐。OK を含むか）
+- はい: `end-ok`（`source: answer`。回答の JSON を引用元つきで返す）／いいえ: `end-ng`（`fixedText` に固定の文）
 
 ### ワークフローエディター（画面）
 

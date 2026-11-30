@@ -3,7 +3,14 @@
 import os
 from typing import Any
 
-from waha_emulator.studio.properties import ECHO_PROPERTIES
+# Echo（キー不要の確認用）の接続。core のプロバイダ設定は URL・キー・モデル名を必須に
+# するため、使われない値を入れておく
+ECHO_PROPERTIES = {
+    "VENDOR": "Echo",
+    "URL": "http://echo.invalid",
+    "API_KEY": "echo",
+    "MODEL_NAME": "echo",
+}
 
 # DB には平文の秘密を保存しないため、テストのベクトル DB のパスワードも環境変数で渡す
 VDB_PASSWORD_ENV = "WAHA_TEST_VDB_PASSWORD"

@@ -30,11 +30,11 @@
           "API_KEY": "echo",
           "MODEL_NAME": "echo",
           "VDB_VENDOR": "PostgreSQL(PGVector)",
-          "VDB_URL": "host.docker.internal:15432",
+          "VDB_URL": "secuaigent-onprem-db:5432",
           "VDB_USER_NAME": "secuaigent_onprem",
           "VDB_PASSWORD": "${SECUAIGENT_ONPREM_DB_PASSWORD}",
           "VDB_DATABASE_NAME": "secuaigent_onprem",
-          "VDB_TABLE_NAME": "vectors",
+          "VDB_TABLE_NAME": "docs",
           "SEARCH_COUNT": "3",
           "PROVIDER_LLM_RERANK_ENABLED": "0"
         }

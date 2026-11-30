@@ -10,7 +10,7 @@ from generative_ai_core.chat.models import CoreChatRequest, CoreChatResult
 from tests.conftest import ScriptedProvider
 from tests.retrieval_fakes import FakeSearchClient
 from tests.retrieval_fakes import runtime_factory as _runtime_factory
-from tests.studio_support import flow_data, rag_check_flow_data
+from tests.studio_support import ECHO_PROPERTIES, flow_data, rag_check_flow_data
 from waha_emulator.servicerun.sessions import (
     SLOT_ATTACHMENT,
     SLOT_HISTORY,
@@ -27,7 +27,6 @@ from waha_emulator.studio.nodes.retrieval import (
     OUTPUT_MISSING_MESSAGE as RETRIEVAL_OUTPUT_MISSING_MESSAGE,
 )
 from waha_emulator.studio.nodes.retrieval import VIEW_NAME
-from waha_emulator.studio.properties import ECHO_PROPERTIES
 
 ECHO = dict(ECHO_PROPERTIES)
 QUESTION = "出張旅費の精算期限は？"
