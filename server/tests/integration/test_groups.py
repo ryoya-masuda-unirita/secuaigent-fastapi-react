@@ -163,7 +163,6 @@ def client(override_get_session: None) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-@pytest.mark.asyncio
 class TestGetGroups:
     """GET /api/groups"""
 
@@ -274,7 +273,6 @@ class TestGetGroups:
         assert body_by_id[other_group.id]["assistantIds"] == [other_assistant.id]
 
 
-@pytest.mark.asyncio
 class TestListAdminGroups:
     """GET /api/admin/groups"""
 
@@ -322,7 +320,6 @@ class TestListAdminGroups:
         assert response.json()["data"] == []
 
 
-@pytest.mark.asyncio
 class TestAllGroups:
     """GET /api/admin/all-groups"""
 
@@ -348,7 +345,6 @@ class TestAllGroups:
         assert response.status_code == 403
 
 
-@pytest.mark.asyncio
 class TestGroupCrud:
     """POST/GET/PATCH/DELETE /api/admin/groups/{id}"""
 
@@ -443,7 +439,6 @@ class TestGroupCrud:
         assert response.status_code == 403
 
 
-@pytest.mark.asyncio
 class TestGroupUsers:
     """GET/POST/DELETE/PATCH /api/admin/groups/{groupId}/users"""
 
@@ -804,7 +799,6 @@ async def _get_member_ids(
     return [u["userId"] for u in response.json()["content"]]
 
 
-@pytest.mark.asyncio
 class TestGroupUsersSort:
     """GET /api/admin/groups/{groupId}/users の並べ替え（Issue #181）"""
 
@@ -953,7 +947,6 @@ async def _get_members_by_role(
     return response.json()
 
 
-@pytest.mark.asyncio
 class TestGroupUsersRoleFilter:
     """GET /api/admin/groups/{groupId}/users の role 絞り込み（Issue #237）"""
 
@@ -1045,7 +1038,6 @@ class TestGroupUsersRoleFilter:
         assert body["totalElements"] == 3
 
 
-@pytest.mark.asyncio
 class TestGroupUsersWithUsage:
     """GET /api/admin/groups/{groupId}/users?includeUsage=true (NAW-1172)"""
 
@@ -1214,7 +1206,6 @@ async def group_with_prompt_template(
     return group
 
 
-@pytest.mark.asyncio
 class TestGroupPromptTemplates:
     """GET/POST/DELETE /api/admin/groups/{groupId}/prompt-templates"""
 
@@ -1518,7 +1509,6 @@ async def group_with_assistant(
     return group
 
 
-@pytest.mark.asyncio
 class TestGroupAssistants:
     """GET/POST/DELETE /api/admin/groups/{groupId}/assistants"""
 
@@ -1808,7 +1798,6 @@ async def _add_groups(session: AsyncSession, tenant_id: str, names: list[str]) -
     await session.commit()
 
 
-@pytest.mark.asyncio
 class TestListGroupsSort:
     """GET /api/admin/groups・/api/admin/all-groups の並べ替え（Issue #225）"""
 
@@ -2004,7 +1993,6 @@ async def _add_categorized_assistants(
     return ids
 
 
-@pytest.mark.asyncio
 class TestGroupMembersSort:
     """GET /api/admin/groups/{groupId}/assistants・prompt-templates の並べ替え（Issue #225）"""
 
@@ -2257,7 +2245,6 @@ class TestGroupMembersSort:
         assert [t["name"] for t in response.json()["content"]] == ["zulu", "alpha"]
 
 
-@pytest.mark.asyncio
 class TestGroupUsersExcludeSystem:
     """GET /api/admin/groups/{groupId}/users の SYSTEM 除外（Issue #225）"""
 

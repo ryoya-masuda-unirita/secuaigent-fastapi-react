@@ -1,7 +1,6 @@
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
-import pytest
 
 from app.core.sort import SortOrder, parse_sort
 from app.models.user import User, UserRole, is_tenant_admin
@@ -48,7 +47,6 @@ class TestIsTenantAdmin:
         assert is_tenant_admin(_user(UserRole.USER)) is False
 
 
-@pytest.mark.asyncio
 class TestGetAdminPromptTemplates:
     """PromptTemplateService.get_admin_prompt_templates のスコープ決定ロジックのテスト"""
 

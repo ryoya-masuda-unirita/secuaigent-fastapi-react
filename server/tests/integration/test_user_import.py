@@ -243,7 +243,6 @@ def _csv_file(
     return {"file": (filename, content.encode(), "text/csv")}
 
 
-@pytest.mark.asyncio
 class TestUserImport:
     """ユーザーインポート API のテスト"""
 

@@ -237,7 +237,6 @@ def client(override_get_session: None) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-@pytest.mark.asyncio
 class TestShareRouter:
     """共有 API のテスト"""
 

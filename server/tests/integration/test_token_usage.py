@@ -338,7 +338,6 @@ def _period_query(days_from: int = 0, days_to: int = 1) -> str:
     return f"from={from_}&to={to}"
 
 
-@pytest.mark.asyncio
 class TestGetTokenUsages:
     """トークン使用量一覧取得のテスト。"""
 
@@ -616,7 +615,6 @@ class TestGetTokenUsages:
         assert response.status_code == 200
 
 
-@pytest.mark.asyncio
 class TestTokenUsageUserType:
     """トークン使用量一覧の `userName`・`userType` のテスト。"""
 
@@ -737,7 +735,6 @@ class TestTokenUsageUserType:
         assert contents[0]["userName"] is None
 
 
-@pytest.mark.asyncio
 class TestGetTokenUsageSummary:
     """トークン使用量サマリー取得のテスト。"""
 

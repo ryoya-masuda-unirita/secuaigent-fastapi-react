@@ -389,7 +389,6 @@ def _fail_once(monkeypatch: pytest.MonkeyPatch, owner: object, name: str) -> Non
     )
 
 
-@pytest.mark.asyncio
 class TestFeedbackLearningOperations:
     """操作IDによる追加学習・照会・クローズ。"""
 

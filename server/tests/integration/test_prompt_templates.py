@@ -263,7 +263,6 @@ def client(override_get_session: None) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-@pytest.mark.asyncio
 class TestGetPromptTemplates:
     """GET /api/prompt-templates"""
 
@@ -418,7 +417,6 @@ class TestGetPromptTemplates:
         assert response.json()["size"] == 20
 
 
-@pytest.mark.asyncio
 class TestGetAdminPromptTemplates:
     """GET /api/admin/prompt-templates"""
 
@@ -617,7 +615,6 @@ async def _get_admin_template_names(
     return [t["name"] for t in response.json()["content"]]
 
 
-@pytest.mark.asyncio
 class TestGetAdminPromptTemplatesSort:
     """GET /api/admin/prompt-templates の sort パラメータ"""
 
@@ -774,7 +771,6 @@ class TestGetAdminPromptTemplatesSort:
         assert ids == [earlier_id, later_id]
 
 
-@pytest.mark.asyncio
 class TestCreatePromptTemplate:
     """POST /api/admin/prompt-templates"""
 
@@ -854,7 +850,6 @@ class TestCreatePromptTemplate:
         assert response.status_code == 403
 
 
-@pytest.mark.asyncio
 class TestUpdatePromptTemplate:
     """PATCH /api/admin/prompt-templates/{templateId}"""
 
@@ -959,7 +954,6 @@ def _template_body(name: str) -> dict[str, str | None]:
     return {"name": name, "description": None, "systemPrompt": "prompt"}
 
 
-@pytest.mark.asyncio
 class TestPromptTemplateNameMaxLength:
     """テンプレート名の上限（DBカラムと同じ32文字）の検証（Issue #171）"""
 
@@ -1072,7 +1066,6 @@ class TestPromptTemplateNameMaxLength:
         assert template.name == "Template A"
 
 
-@pytest.mark.asyncio
 class TestDeletePromptTemplate:
     """DELETE /api/admin/prompt-templates/{id}"""
 
@@ -1128,7 +1121,6 @@ class TestDeletePromptTemplate:
         assert response.status_code == 403
 
 
-@pytest.mark.asyncio
 class TestGetPromptTemplatesTieBreaker:
     """GET /api/prompt-templates の同値の並び（Issue #225）"""
 
@@ -1173,7 +1165,6 @@ class TestGetPromptTemplatesTieBreaker:
         assert ids == sorted((t.id for t in templates), reverse=True)
 
 
-@pytest.mark.asyncio
 class TestPromptTemplateUpdatedAtTimezone:
     """一覧の updatedAt をタイムゾーン付きで返すこと（NAW-1480）"""
 

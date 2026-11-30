@@ -1,5 +1,3 @@
-import pytest
-
 from app.models.ai_model import AIModel, AIModelEndpointType
 from app.repositories.ai_model_repository import AIModelRepository
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -32,7 +30,6 @@ async def _add_model(
     return model
 
 
-@pytest.mark.asyncio
 class TestFindByNameAndEndpointTypes:
     """名前とエンドポイント種別によるAIモデル検索のテスト。"""
 

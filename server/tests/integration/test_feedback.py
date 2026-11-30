@@ -523,7 +523,6 @@ def general_user_headers(general_user: User, feedback_tenant: Tenant) -> dict[st
     return _headers(general_user.login_id, feedback_tenant.id)
 
 
-@pytest.mark.asyncio
 class TestFeedbackRouter:
     """フィードバック API のテスト"""
 

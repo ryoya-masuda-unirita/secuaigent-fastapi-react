@@ -179,48 +179,6 @@ class IndexRepository:
         return result.scalar() or 0
 
     @staticmethod
-    async def create(index: Index, session: AsyncSession) -> Index:
-        """インデックスを新規作成する。
-
-        Parameters
-        ----------
-        index : Index
-            作成するインデックス。
-        session : AsyncSession
-            非同期DBセッション。
-
-        Returns
-        -------
-        Index
-            作成したインデックス。
-        """
-        session.add(index)
-        await session.commit()
-        await session.refresh(index)
-        return index
-
-    @staticmethod
-    async def update(index: Index, session: AsyncSession) -> Index:
-        """インデックスを更新する。
-
-        Parameters
-        ----------
-        index : Index
-            更新するインデックス。
-        session : AsyncSession
-            非同期DBセッション。
-
-        Returns
-        -------
-        Index
-            更新後のインデックス。
-        """
-        session.add(index)
-        await session.commit()
-        await session.refresh(index)
-        return index
-
-    @staticmethod
     async def delete(index: Index, session: AsyncSession) -> None:
         """インデックスを削除する。
 

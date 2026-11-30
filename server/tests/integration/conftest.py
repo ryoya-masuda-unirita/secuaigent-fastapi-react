@@ -22,20 +22,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from collections.abc import AsyncIterator
 from fakeredis.aioredis import FakeRedis
 from collections.abc import Iterator
-import asyncio
 from typing import Any
 
 DATABASE_URL = "sqlite+aiosqlite:///:memory:"
-
-
-@pytest.fixture(scope="session")
-def event_loop() -> Iterator[asyncio.AbstractEventLoop]:
-    """Session-scoped event loop for async tests"""
-    import asyncio
-
-    loop = asyncio.get_event_loop_policy().new_event_loop()
-    yield loop
-    loop.close()
 
 
 @pytest.fixture(scope="session")

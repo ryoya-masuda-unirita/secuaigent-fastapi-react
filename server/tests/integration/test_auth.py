@@ -37,7 +37,6 @@ def _reset_body(
     }
 
 
-@pytest.mark.asyncio
 class TestAuthAPI:
     """認証 API エンドポイントテスト"""
 
@@ -851,7 +850,6 @@ def _login_body(username: str, password: str) -> dict[str, str]:
     return {"username": username, "password": password}
 
 
-@pytest.mark.asyncio
 class TestAuthLoginLockout:
     """POST /auth/login の失敗回数ロック（移植元 LoginAttemptService）のテスト"""
 

@@ -336,7 +336,6 @@ async def _mapped_tag_ids(session: AsyncSession, library_id: UUID) -> list[str]:
     return list(result.scalars().all())
 
 
-@pytest.mark.asyncio
 class TestListLibraries:
     """GET /api/libraries"""
 
@@ -678,7 +677,6 @@ class TestListLibraries:
         assert response.status_code == 200
 
 
-@pytest.mark.asyncio
 class TestListLibrariesByRoom:
     """GET /api/libraries/{roomId}/list"""
 
@@ -814,7 +812,6 @@ class TestListLibrariesByRoom:
         assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 class TestGetLibrary:
     """GET /api/libraries/{libraryId}"""
 
@@ -986,7 +983,6 @@ class TestGetLibrary:
         assert response.status_code in (401, 403, 404)
 
 
-@pytest.mark.asyncio
 class TestGetLibraryContent:
     """GET /api/libraries/{libraryId}/content"""
 
@@ -1107,7 +1103,6 @@ class TestGetLibraryContent:
         assert response.status_code == 401
 
 
-@pytest.mark.asyncio
 class TestCreateLibraryStub:
     """POST /api/libraries"""
 
@@ -1189,7 +1184,6 @@ class TestCreateLibraryStub:
         assert response.status_code == 401
 
 
-@pytest.mark.asyncio
 class TestUpdateLibraryTitle:
     """PATCH /api/libraries/{libraryId}/title"""
 
@@ -1294,7 +1288,6 @@ class TestUpdateLibraryTitle:
         )
 
 
-@pytest.mark.asyncio
 class TestCreateWithContent:
     """LibraryRepository.create_with_content"""
 
@@ -1349,7 +1342,6 @@ class TestCreateWithContent:
         assert failing_session.add.call_count == 2
 
 
-@pytest.mark.asyncio
 class TestUpdateLibrary:
     """PUT /api/libraries/{libraryId}"""
 
@@ -1621,7 +1613,6 @@ class TestUpdateLibrary:
         assert response.status_code == 400
 
 
-@pytest.mark.asyncio
 class TestDeleteLibrary:
     """DELETE /api/libraries/{libraryId}"""
 
@@ -1755,7 +1746,6 @@ async def _library_with(
     return lib
 
 
-@pytest.mark.asyncio
 class TestSecureLibraryTitle:
     """セキュアアシスタントのライブラリのタイトル（NAW-1471）"""
 

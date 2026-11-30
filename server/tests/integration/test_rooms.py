@@ -375,7 +375,6 @@ def client(override_get_session: None) -> AsyncClient:
     return AsyncClient(transport=ASGITransport(app=app), base_url="http://test")
 
 
-@pytest.mark.asyncio
 class TestGetRooms:
     """ルーム一覧取得のテスト。"""
 
@@ -480,7 +479,6 @@ class TestGetRooms:
         assert [room["pinned"] for room in body["content"]] == [True, True, False]
 
 
-@pytest.mark.asyncio
 class TestAdminRoomHistories:
     """GET /api/admin/histories"""
 
@@ -818,7 +816,6 @@ class TestAdminRoomHistories:
         assert response.status_code == 403
 
 
-@pytest.mark.asyncio
 class TestGetRoom:
     """ルーム詳細取得のテスト。"""
 
@@ -874,7 +871,6 @@ class TestGetRoom:
         assert response.json()["id"] == shared_room.id
 
 
-@pytest.mark.asyncio
 class TestCreateRoom:
     """ルーム作成のテスト。"""
 
@@ -987,7 +983,6 @@ class TestCreateRoom:
         assert response.status_code == 401
 
 
-@pytest.mark.asyncio
 class TestUpdateRoom:
     """ルーム更新のテスト。"""
 
@@ -1054,7 +1049,6 @@ class TestUpdateRoom:
         assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 class TestDeleteRoom:
     """ルーム削除のテスト。"""
 
@@ -1124,7 +1118,6 @@ class TestDeleteRoom:
         assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 class TestPinRoom:
     """ルームのピン留めのテスト。"""
 
@@ -1220,7 +1213,6 @@ class TestPinRoom:
         assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 class TestUnpinRoom:
     """ルームのピン留め解除のテスト。"""
 
@@ -1287,7 +1279,6 @@ class TestUnpinRoom:
         assert response.status_code == 404
 
 
-@pytest.mark.asyncio
 class TestFeedbackRoom:
     """ルームへのフィードバックのテスト。"""
 
