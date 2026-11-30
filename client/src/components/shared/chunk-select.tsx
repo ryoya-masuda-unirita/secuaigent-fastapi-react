@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { CSSProperties, MouseEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import './chunk-select.css';
 import { Button } from './button';
 import { cx } from './class-names';
 import { SvgIcon } from './icons/svg-icon';
-import { useDocumentClick, useLatestRef, useModelState, useWindowEvent } from './select-hooks';
+import { useDocumentClick, useLatestRef, useModelState, useSelectVisibility, useWindowEvent } from './select-hooks';
 import type { SelectOption } from './types';
 import { useIsMobile } from './use-is-mobile';
 
@@ -59,12 +59,8 @@ export function ChunkSelect({
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const hostRef = useRef<HTMLDivElement>(null);
-  // 閉じたあと遅れて非表示にするタイマー。すぐ開き直したときに取り消せるよう持っておく
-  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => () => clearTimeout(hideTimerRef.current), []);
   const [value, setValue] = useModelState<string | null>(valueProp, onValueChange);
-  const [isOpen, setIsOpen] = useState(false);
-  const [isVisible, setIsVisible] = useState(false);
+  const { isOpen, isVisible, cancelHide, show, hide } = useSelectVisibility();
   const [view, setView] = useState<'list' | 'numeric'>('list');
   const [numericValue, setNumericValue] = useState<number | null>(null);
   const [listPanelStyle, setListPanelStyle] = useState<CSSProperties>({});
@@ -108,19 +104,15 @@ export function ChunkSelect({
 
   const open = () => {
 
-    clearTimeout(hideTimerRef.current);
+    cancelHide();
     if (disabled) return;
     setView('list');
-    setIsVisible(true);
     updatePositions();
-    requestAnimationFrame(() => setIsOpen(true));
+    show();
   };
 
   const close = () => {
-    setIsOpen(false);
-    const delay = isMobile ? MOBILE_CLOSE_DELAY_MS : 0;
-    clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = setTimeout(() => setIsVisible(false), delay);
+    hide(isMobile ? MOBILE_CLOSE_DELAY_MS : 0);
   };
 
   const toggle = () => {
