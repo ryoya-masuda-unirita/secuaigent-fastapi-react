@@ -1,5 +1,9 @@
 # code-review 結果
 
+## 承認後の許可設定整理（PR #696）
+
+`origin/develop` を基点に設定と文書の差分を確認。承認された許可設定と旧ディレクトリのみが削除され、他の許可と個人用設定は維持されている。JSON の構文と残存許可の比較を確認し、修正が必要な指摘はなかった。
+
 対象: PR #680（`feature/issue-666`）の `origin/develop` との差分。`bash scripts/issue/prepare_code_review.sh issue-666` でレビュー対象を確かめ、`git diff origin/develop -M` を読んだ。PR の CI は全ジョブ成功（「Reviewへ移動」は `bash scripts/issue/project_status_sync.sh` で動き、`Refs #666` のため `No issue references found for status sync.` で正常終了）。
 
 ## 指摘一覧
