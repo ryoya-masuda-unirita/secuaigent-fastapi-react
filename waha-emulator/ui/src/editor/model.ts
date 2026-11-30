@@ -2,6 +2,7 @@ import type { Edge, Node } from '@xyflow/react';
 
 import {
   GRAPH_VERSION,
+  type EmbeddingOperation,
   type GraphData,
   type GraphEdgeData,
   type GraphNodeData,
@@ -10,7 +11,9 @@ import {
   type NodeType,
   type Operator,
   type Position,
+  type RegisterMode,
   type VendorSpec,
+  type WorkflowKind,
 } from '../api/types';
 
 /** キャンバスのノードが持つデータ。 */
@@ -28,15 +31,18 @@ export const NODE_LABELS: Record<NodeType, string> = {
   llm: '生成AI',
   retrieval: '検索',
   branch: '条件分岐',
+  embedding: '埋め込み',
   end: '終了',
 };
 /** 何をするノードかの 1 行の説明（パレット・ホバー・パネルに出す）。 */
 export const NODE_DESCRIPTIONS: Record<NodeType, string> = {
   start:
-    'SecuAiGent から来た質問・添付ファイル・会話履歴・textData を受け取り、質問を次に渡す（1 つだけ）',
+    'SecuAiGent から来たもの（チャットは質問・添付ファイル・会話履歴・textData、学習・削除・同期はファイルとパラメータ）を受け取り、次に渡す（1 つだけ）',
   llm: '前から来た文章と「指示」を合わせて生成AI に送り、答えを次に渡す',
   retrieval: '前から来た文章で社内文書を検索し、見つけた資料を次に渡す',
   branch: '前から来た文章を条件で調べ、「はい」「いいえ」の線に分ける（文章はそのまま渡す）',
+  embedding:
+    '学習先フォルダの文書を、ベクトル DB に学習・削除・同期する（開始 → 埋め込み → 終了だけで組む）',
   end: '前から来た文章を、SecuAiGent に返す回答にする（複数置ける）',
 };
 
@@ -46,6 +52,7 @@ export const NODE_SUMMARIES: Record<NodeType, string> = {
   llm: '指示と文章を生成AI に送る',
   retrieval: '社内文書を検索して資料にする',
   branch: '条件で「はい」「いいえ」に分ける',
+  embedding: '文書を学習・削除・同期する',
   end: '回答を SecuAiGent に返す',
 };
 /** 開始ノードを消せない理由。 */
@@ -84,6 +91,54 @@ export const START_OUTPUTS: readonly IoItem[] = [
   },
 ];
 
+/** 学習・削除・同期のワークフローで、開始ノードが受け取るもの（server-local から渡されるもの）。 */
+export const START_EMBEDDING_OUTPUTS: readonly IoItem[] = [
+  {
+    name: 'ファイル',
+    kind: 'ファイル',
+    description:
+      '学習するファイル、または削除するパート ID を 1 行ずつ書いたファイル（file スロット）。埋め込みが使う',
+  },
+  {
+    name: 'パラメータ',
+    kind: '文字',
+    description:
+      '学習の splitLength・filepath（参照元）、同期の start・end。埋め込みが使う（削除はなし）',
+  },
+];
+
+export const EMBEDDING_OPERATIONS: readonly EmbeddingOperation[] = ['learn', 'sync', 'delete'];
+export const OPERATION_NAMES: Record<EmbeddingOperation, string> = {
+  learn: '学習',
+  delete: '削除',
+  sync: '同期',
+};
+export const REGISTER_MODE_LABELS: Record<RegisterMode, string> = {
+  new: '新規登録（テーブルがなければ作る）',
+  add: '追加登録（テーブルがあるときだけ）',
+};
+/** 学習の既定の分割文字数（エミュレーターの既定と同じ）。 */
+export const DEFAULT_SPLIT_LENGTH = 1000;
+
+/** 埋め込みノードの、何をするかごとの出力（終了がそのまま SecuAiGent に返す）。 */
+export const EMBEDDING_OUTPUTS: Record<EmbeddingOperation, readonly IoItem[]> = {
+  learn: [
+    {
+      name: '学習の結果',
+      kind: 'TSV',
+      description: 'ファイル ID・パート ID の TSV（チャンクごとに 1 行）。SecuAiGent が学習の結果として読む',
+    },
+  ],
+  sync: [
+    {
+      name: '同期の結果',
+      kind: 'TSV',
+      description: 'パス・パート ID・ファイル ID の TSV（ベクトル DB に登録済みの行）',
+    },
+  ],
+  delete: [{ name: '削除の結果', kind: '空', description: '何も返さない（SecuAiGent は読まない）' }],
+};
+
 /** パネルの「出力」に出す、種類ごとの出力。 */
 export const NODE_OUTPUTS: Record<NodeType, readonly IoItem[]> = {
   start: START_OUTPUTS,
@@ -100,6 +155,7 @@ export const NODE_OUTPUTS: Record<NodeType, readonly IoItem[]> = {
       description: '条件に合わないとき、受け取った文章をそのまま渡す',
     },
   ],
+  embedding: EMBEDDING_OUTPUTS.learn,
   end: [
     {
       name: '回答',
@@ -110,7 +166,7 @@ export const NODE_OUTPUTS: Record<NodeType, readonly IoItem[]> = {
 };
 
 /** パレットから足せるノード（開始は 1 つで固定）。 */
-export const PALETTE_TYPES: readonly NodeType[] = ['llm', 'retrieval', 'branch', 'end'];
+export const PALETTE_TYPES: readonly NodeType[] = ['llm', 'retrieval', 'branch', 'embedding', 'end'];
 export const OPERATOR_LABELS: Record<Operator, string> = {
   contains: '含む',
   equals: '等しい',
@@ -136,6 +192,12 @@ const DEFAULT_RETRIEVAL_PROPERTIES: Record<string, string> = {
   VDB_PASSWORD: 'password',
   VDB_DATABASE_NAME: 'appdb',
   VDB_TABLE_NAME: 'vectors',
+};
+
+/** 埋め込みノードを足したときの初期値（検索と同じ仮の接続に、テナント ID を足す）。 */
+const DEFAULT_EMBEDDING_PROPERTIES: Record<string, string> = {
+  ...DEFAULT_RETRIEVAL_PROPERTIES,
+  TENANT_ID: 'tenant-default',
 };
 
 export type Check = { ok: true } | { ok: false; reason: string };
@@ -165,6 +227,13 @@ export function defaultConfig(type: NodeType): NodeConfig {
       return { properties: { ...DEFAULT_RETRIEVAL_PROPERTIES }, source: null };
     case 'branch':
       return { operator: 'contains', value: '', source: null };
+    case 'embedding':
+      return {
+        operation: 'learn',
+        registerMode: 'new',
+        defaultSplitLength: DEFAULT_SPLIT_LENGTH,
+        properties: { ...DEFAULT_EMBEDDING_PROPERTIES },
+      };
     case 'end':
       return { source: null, fixedText: null };
     default:
@@ -202,6 +271,18 @@ function cleanConfig(type: NodeType, config: NodeConfig, validSources: Set<strin
         ...sourceEntry(config.source, validSources),
       };
     }
+    case 'embedding': {
+      const operation = config.operation ?? 'learn';
+      // 登録方法・分割文字数は学習だけ（サーバーは、学習以外で書くと 400 にする）。入力元は書けない
+      return operation === 'learn'
+        ? {
+            operation,
+            registerMode: config.registerMode ?? 'new',
+            defaultSplitLength: config.defaultSplitLength ?? DEFAULT_SPLIT_LENGTH,
+            properties: { ...(config.properties ?? {}) },
+          }
+        : { operation, properties: { ...(config.properties ?? {}) } };
+    }
     case 'end':
       // 決まった文があれば、入力元は使わない（サーバーは、両方書くと 400 にする）
       if (config.fixedText !== null && config.fixedText !== undefined) {
@@ -217,7 +298,7 @@ function cleanConfig(type: NodeType, config: NodeConfig, validSources: Set<strin
 function withDefaults(type: NodeType, config: NodeConfig): NodeConfig {
   // 接続は、保存されたものだけを使う（既定の Echo を混ぜない）
   const base = defaultConfig(type);
-  if (type === 'llm' || type === 'retrieval') base.properties = {};
+  if (type === 'llm' || type === 'retrieval' || type === 'embedding') base.properties = {};
   return { ...base, ...config };
 }
 
@@ -280,7 +361,7 @@ export function normalize(graph: GraphData): GraphData {
 }
 
 /** 新規作成で選べるひな形。 */
-export type TemplateId = 'chat' | 'polish' | 'rag' | 'rag-check';
+export type TemplateId = 'chat' | 'polish' | 'rag' | 'rag-check' | EmbeddingOperation;
 export const WORKFLOW_TEMPLATES: readonly { id: TemplateId; label: string; description: string }[] =
   [
     { id: 'chat', label: '普通のチャット', description: '開始 → 生成AI → 終了' },
@@ -294,6 +375,21 @@ export const WORKFLOW_TEMPLATES: readonly { id: TemplateId; label: string; descr
       id: 'rag-check',
       label: '根拠チェック付き RAG',
       description: '検索 → 回答 → 判定 → 条件分岐（OK なら回答、NG なら決まった文）',
+    },
+    {
+      id: 'learn',
+      label: '学習',
+      description: '開始 → 埋め込み（学習） → 終了。学習先フォルダの「学習用サービスID」で呼ばれる',
+    },
+    {
+      id: 'sync',
+      label: '同期',
+      description: '開始 → 埋め込み（同期） → 終了。学習先フォルダの「取得用サービスID」で呼ばれる',
+    },
+    {
+      id: 'delete',
+      label: '削除',
+      description: '開始 → 埋め込み（削除） → 終了。学習先フォルダの「削除用サービスID」で呼ばれる',
     },
   ];
 export const RAG_CHECK_INSTRUCTION =
@@ -363,6 +459,22 @@ function templateParts(template: TemplateId): Pick<GraphData, 'nodes' | 'edges'>
           { source: 'check', target: 'end-ng', sourceHandle: 'false' },
         ],
       };
+    case 'learn':
+    case 'sync':
+    case 'delete': {
+      const embedding = node('embed', 'embedding', OPERATION_NAMES[template], 360, 80, {
+        operation: template,
+      });
+      return {
+        nodes: [
+          start,
+          // 学習以外は、登録方法・分割文字数を持たない（保存の形と同じにそろえる）
+          { ...embedding, config: cleanConfig('embedding', embedding.config ?? {}, new Set()) },
+          node('end', 'end', NODE_LABELS.end, 720, 80),
+        ],
+        edges: chain('start', 'embed', 'end'),
+      };
+    }
     default:
       return {
         nodes: [
@@ -498,6 +610,33 @@ export function upstreamRetrievalNodes(
   return nodes.filter((n) => n.data.nodeType === 'retrieval' && upstream.has(n.id));
 }
 
+/** ワークフローの種類（埋め込みノードがなければチャット。あれば、その何をするか）。 */
+export function workflowKind(nodes: readonly { data: FlowNodeData }[]): WorkflowKind {
+  const embedding = nodes.find((n) => n.data.nodeType === 'embedding');
+  return embedding ? (embedding.data.config.operation ?? 'learn') : 'chat';
+}
+
+/** 定義（保存の形）の種類。 */
+export function graphKind(graph: Pick<GraphData, 'nodes'>): WorkflowKind {
+  const embedding = graph.nodes.find((n) => n.type === 'embedding');
+  return embedding ? (embedding.config?.operation ?? 'learn') : 'chat';
+}
+
+/** 末尾 * のサービス ID なら、前の部分（受け皿 * は空文字列）。でなければ null。 */
+export function wildcardPrefix(serviceId: string): string | null {
+  return serviceId.endsWith('*') ? serviceId.slice(0, -1) : null;
+}
+
+/** サービス ID がすべて末尾 *（前の部分あり）か（試し実行に接尾辞が要る）。 */
+export function needsSuffix(serviceIds: readonly string[]): boolean {
+  return (
+    serviceIds.length > 0 && serviceIds.every((id) => Boolean(wildcardPrefix(id)))
+  );
+}
+
+/** 接尾辞の形（英小文字・数字・_ の 1〜40 文字。エミュレーターと同じ）。 */
+export const SUFFIX_PATTERN = /^[a-z0-9_]{1,40}$/;
+
 /** 試し実行の添付ファイル・会話履歴を受け取る生成AI ノードがあるか。 */
 export interface RunInputReceivers {
   attachment: boolean;
@@ -526,8 +665,15 @@ function passedText(nodes: FlowNode[], edges: Edge[], nodeId: string, depth = 0)
   // 輪はつなげないが、壊れた定義でも止まるよう、深さに上限を置く
   if (!current || depth > nodes.length) return '文章';
   const type = current.data.nodeType;
-  if (type === 'start') return '質問';
+  if (type === 'start') {
+    // 学習・削除・同期のワークフローでは、質問ではなく、ファイルとパラメータが流れる
+    return nodes.some((n) => n.data.nodeType === 'embedding') ? 'ファイル・パラメータ' : '質問';
+  }
   if (type === 'llm') return '答え';
+  if (type === 'embedding') {
+    const operation = current.data.config.operation ?? 'learn';
+    return operation === 'delete' ? '削除の結果（空）' : `${OPERATION_NAMES[operation]}の結果（TSV）`;
+  }
   // 検索・条件分岐は、受け取った文章をそのまま渡す
   const from = current.data.config.source ?? previousNode(nodes, edges, nodeId)?.id;
   return from ? passedText(nodes, edges, from, depth + 1) : '文章';

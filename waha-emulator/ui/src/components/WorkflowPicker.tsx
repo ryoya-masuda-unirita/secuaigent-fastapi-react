@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 
 import type { WorkflowSummary } from '../api/types';
 import { WORKFLOW_TEMPLATES, type TemplateId } from '../editor/model';
+import { KIND_LABELS } from '../editor/serviceIdGuide';
 import { ChevronDownIcon, CloseIcon, PlusIcon, TrashIcon, WorkflowIcon } from './icons';
 import { ServiceIdHint } from './ServiceIdHint';
 
@@ -48,7 +49,10 @@ export function WorkflowItems({ workflows, openId, onSelect, onDelete }: ListPro
             className="min-w-0 flex-1 px-3 py-2 text-left"
           >
             <div className="truncate text-sm font-medium text-fg">{workflow.name}</div>
-            <div className="truncate text-xs text-muted">{workflow.serviceIds.join(', ')}</div>
+            <div className="truncate text-xs text-muted">
+              {workflow.kind && workflow.kind !== 'chat' ? `${KIND_LABELS[workflow.kind]} ・ ` : ''}
+              {workflow.serviceIds.join(', ')}
+            </div>
           </button>
           <button
             type="button"
@@ -124,10 +128,10 @@ export function NewWorkflowForm({
           aria-label="サービス ID"
           value={serviceId}
           onChange={(event) => setServiceId(event.target.value)}
-          placeholder="例: qa-bedrock"
+          placeholder="例: qa-bedrock・kb-learn-*"
           className={input}
         />
-        <ServiceIdHint />
+        <ServiceIdHint kind={template === 'learn' || template === 'sync' || template === 'delete' ? template : 'chat'} />
       </label>
       <fieldset>
         <legend className="mb-2 text-sm font-medium text-fg">ひな形</legend>

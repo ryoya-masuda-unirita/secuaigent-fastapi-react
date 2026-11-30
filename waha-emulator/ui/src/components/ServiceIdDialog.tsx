@@ -37,9 +37,14 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** 1 つのサービス ID の解決結果（どの定義・どのモデルで動くか）。 */
+/** 注意の色で出す解決結果か（受け皿で動く・登録なし・呼ぶと失敗する）。 */
+function isWarning(entry: { source: Resolution['source']; error: string | null }): boolean {
+  return entry.source === 'catch-all' || entry.source === 'unregistered' || entry.error !== null;
+}
+
+/** 1 つのサービス ID の解決結果（どのワークフロー・どのモデルで動くか）。 */
 function ResolutionCard({ resolution }: { resolution: Resolution }) {
-  const isDefault = resolution.source === 'default';
+  const isDefault = isWarning(resolution);
   return (
     <section
       aria-label="調べた結果"
@@ -52,12 +57,28 @@ function ResolutionCard({ resolution }: { resolution: Resolution }) {
         <span className="text-xs text-muted">で呼ぶと</span>
         <SourceBadge source={resolution.source} />
         <span className="text-xs text-muted">
-          {resolution.error ? 'に当てはまりますが、呼ぶと失敗します' : 'の定義で動きます'}
+          {resolution.source === 'unregistered'
+            ? '— 呼ぶと失敗します'
+            : resolution.error
+              ? 'に当たりますが、呼ぶと失敗します'
+              : 'に当たり、下のワークフローで動きます'}
         </span>
       </div>
       <dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-1.5 text-xs">
         <dt className="text-muted">定義のある場所</dt>
         <dd className="break-all text-fg">{resolution.origin ?? '（なし）'}</dd>
+        {resolution.pattern && (
+          <>
+            <dt className="text-muted">当たった登録</dt>
+            <dd className="font-mono text-fg">{resolution.pattern}</dd>
+          </>
+        )}
+        {resolution.kind && (
+          <>
+            <dt className="text-muted">種類</dt>
+            <dd className="text-fg">{KIND_LABELS[resolution.kind]}</dd>
+          </>
+        )}
         {resolution.workflowName && (
           <>
             <dt className="text-muted">ワークフロー</dt>
@@ -65,12 +86,6 @@ function ResolutionCard({ resolution }: { resolution: Resolution }) {
               {resolution.workflowName}{' '}
               <span className="font-mono text-faint">（{resolution.workflowId}）</span>
             </dd>
-          </>
-        )}
-        {resolution.templatePrefix && (
-          <>
-            <dt className="text-muted">ひな形</dt>
-            <dd className="font-mono text-fg">{resolution.templatePrefix}*</dd>
           </>
         )}
       </dl>
@@ -136,7 +151,7 @@ function Binding() {
       </div>
       <div className="rounded-xl border border-line bg-subtle/60 p-3">
         <h3 className="mb-1.5 text-xs font-semibold text-fg">
-          呼ばれる側: エミュレーターが定義を選ぶ順（上ほど優先）
+          呼ばれる側: エミュレーターがワークフローを選ぶ順（上ほど優先）
         </h3>
         <ol className="space-y-1.5 text-xs leading-relaxed text-muted">
           {RESOLUTION_ORDER.map((item, index) => (
@@ -149,8 +164,8 @@ function Binding() {
           ))}
         </ol>
         <p className="mt-2 text-[11px] leading-relaxed text-faint">
-          server-local は、アシスタントのサービス ID を、そのまま Waha!（このエミュレーター）の
-          execute に渡します
+          server-local は、受け取ったサービス ID を、そのまま Waha!（このエミュレーター）の
+          execute に渡します。呼び出しの種類（チャット・学習・同期・削除）とワークフローの種類が違うと失敗します
         </p>
       </div>
     </section>
@@ -250,7 +265,9 @@ export function ServiceIdDialog({ initialServiceId = '', onClose }: Props) {
     void inspect(query);
   }
 
-  const defaultRuns = executions?.filter((run) => run.source === 'default').length ?? 0;
+  const catchAllRuns = executions?.filter((run) => run.source === 'catch-all').length ?? 0;
+  const failedRuns = executions?.filter((run) => run.error !== null).length ?? 0;
+  const registered = list ? [...list.services, ...list.templates, ...list.catchAll] : [];
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-[2px]">
@@ -265,7 +282,7 @@ export function ServiceIdDialog({ initialServiceId = '', onClose }: Props) {
             <h2 className="text-lg font-semibold text-fg">サービス ID を調べる</h2>
             <p className="text-xs text-muted">
               SecuAiGent から、あるサービス ID
-              で呼ばれたときに、どの定義・どのモデルで動くかを確かめます
+              で呼ばれたときに、どのワークフロー・どのモデルで動くかを確かめます
             </p>
           </div>
           <button
@@ -319,35 +336,31 @@ export function ServiceIdDialog({ initialServiceId = '', onClose }: Props) {
             <section aria-label="登録済みのサービス ID">
               <h3 className="mb-1.5 text-xs font-semibold text-muted">登録済みのサービス ID</h3>
               <ul className="space-y-0.5">
-                {list?.services.map((entry) => (
+                {registered.map((entry) => (
                   <li key={entry.serviceId}>
                     <button
                       type="button"
                       onClick={() => void inspect(entry.serviceId)}
+                      title={
+                        entry.source === 'prefix'
+                          ? `末尾に接尾辞を付けて呼ぶ（例: ${entry.serviceId.slice(0, -1)}hr）`
+                          : undefined
+                      }
                       className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left hover:bg-subtle"
                     >
                       <code className="min-w-0 flex-1 truncate font-mono text-xs text-fg">
                         {entry.serviceId}
                       </code>
+                      {entry.kind && (
+                        <span className="text-[11px] text-muted">{KIND_LABELS[entry.kind]}</span>
+                      )}
                       <SourceBadge source={entry.source} />
                     </button>
                   </li>
                 ))}
-                {list?.templates.map((template) => (
-                  <li
-                    key={template.prefix}
-                    className="flex items-center gap-2 px-2 py-1.5"
-                    title="末尾に保存先の名前を付けて使う（例: kb-learn-hr）"
-                  >
-                    <code className="min-w-0 flex-1 truncate font-mono text-xs text-muted">
-                      {template.prefix}*
-                    </code>
-                    <SourceBadge source="config-template" />
-                  </li>
-                ))}
-                {list && list.services.length === 0 && list.templates.length === 0 && (
+                {list && registered.length === 0 && (
                   <li className="px-2 py-2 text-xs text-muted">
-                    登録はありません（すべて既定で動きます）
+                    登録はありません（呼ばれると、すべて失敗します）
                   </li>
                 )}
               </ul>
@@ -365,10 +378,15 @@ export function ServiceIdDialog({ initialServiceId = '', onClose }: Props) {
                   更新
                 </button>
               </div>
-              {defaultRuns > 0 && (
+              {(catchAllRuns > 0 || failedRuns > 0) && (
                 <p className="mb-1.5 flex gap-1.5 rounded-lg bg-amber-500/12 px-2.5 py-2 text-xs font-medium text-amber-700 dark:text-amber-300">
                   <AlertIcon size={13} className="mt-0.5 shrink-0" />
-                  登録のないサービス ID で {defaultRuns} 回呼ばれ、既定で動きました
+                  {[
+                    failedRuns > 0 ? `${failedRuns} 回失敗しました（登録なし・種類違い）` : '',
+                    catchAllRuns > 0 ? `${catchAllRuns} 回は受け皿 * で動きました` : '',
+                  ]
+                    .filter(Boolean)
+                    .join('。')}
                 </p>
               )}
               <ul className="space-y-0.5">
@@ -381,7 +399,7 @@ export function ServiceIdDialog({ initialServiceId = '', onClose }: Props) {
                       type="button"
                       onClick={() => void inspect(run.serviceId)}
                       className={`w-full rounded-lg px-2 py-1.5 text-left hover:bg-subtle ${
-                        run.source === 'default' ? 'bg-amber-500/8' : ''
+                        isWarning(run) ? 'bg-amber-500/8' : ''
                       }`}
                     >
                       <div className="flex items-center gap-2">
@@ -396,7 +414,8 @@ export function ServiceIdDialog({ initialServiceId = '', onClose }: Props) {
                       <div className="truncate pl-[4.25rem] text-[11px] text-muted">
                         {KIND_LABELS[run.kind]}
                         {run.workflowName ? ` ・ ${run.workflowName}` : ''}
-                        {run.source === 'default' ? ' ・ 既定で動いた（登録なし）' : ''}
+                        {run.source === 'catch-all' ? ' ・ 受け皿で動いた' : ''}
+                        {run.error ? ` ・ 失敗: ${run.error}` : ''}
                       </div>
                     </button>
                   </li>

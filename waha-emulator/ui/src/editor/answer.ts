@@ -13,7 +13,7 @@ export function answerOf(output: string): string {
       return parsed.answer;
     }
   } catch {
-    // JSON でない出力（出力モード 2 など）は、そのまま見せる
+    // JSON でない出力（学習・同期の TSV など）は、そのまま見せる
   }
   return output;
 }

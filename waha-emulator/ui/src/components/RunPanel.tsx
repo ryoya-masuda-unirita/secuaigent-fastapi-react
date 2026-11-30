@@ -1,8 +1,23 @@
 import { useRef, useState } from 'react';
 
-import type { HistoryRole, HistoryTurn, NodeType, RunInput, RunResult, RunValue } from '../api/types';
+import type {
+  HistoryRole,
+  HistoryTurn,
+  NodeType,
+  RunInput,
+  RunResult,
+  RunValue,
+  WorkflowKind,
+} from '../api/types';
 import { answerOf, imageExplanationsOf } from '../editor/answer';
-import { NODE_LABELS, type RunInputReceivers } from '../editor/model';
+import {
+  NODE_LABELS,
+  OPERATION_NAMES,
+  SUFFIX_PATTERN,
+  needsSuffix,
+  wildcardPrefix,
+  type RunInputReceivers,
+} from '../editor/model';
 import {
   AlertIcon,
   CheckIcon,
@@ -32,8 +47,30 @@ const NO_ATTACHMENT_RECEIVER_TEXT =
   '添付ファイルを受け取る生成AI ノードがありません。生成AI の「添付ファイルを渡す」をチェックしてください（資料を使って答える生成AI には渡せません）。';
 const NO_HISTORY_RECEIVER_TEXT =
   '会話履歴を受け取る生成AI ノードがありません。生成AI の「会話履歴を渡す」をチェックしてください。';
+/** 学習・削除は、実際のベクトル DB を書き換える（送る前に、利用者に確かめる）。 */
+export const WRITES_VECTOR_DB_TEXT =
+  '学習・削除は、実際のベクトル DB を変えます（試し実行でも、登録・削除した行は残ります）。';
+const CONFIRM_WRITE_TEXT = 'ベクトル DB を実際に変えます。続けますか？';
+/** 学習のファイル（移植元の学習先フォルダが取り込める形式と同じ）。 */
+const LEARN_ACCEPT = '.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.xml,.html,.json';
+/** TSV の 1 行（`"a"<TAB>"b"`）を、列に分ける。 */
+function tsvRows(output: string): string[][] {
+  return output
+    .split(/\r?\n/)
+    .filter((line) => line.trim() !== '')
+    .map((line) => line.split('\t').map((cell) => cell.replace(/^"|"$/g, '')));
+}
+const TSV_HEADERS: Record<Exclude<WorkflowKind, 'chat'>, string[]> = {
+  learn: ['ファイル ID', 'パート ID'],
+  sync: ['パス', 'パート ID', 'ファイル ID'],
+  delete: [],
+};
 
 interface Props {
+  /** ワークフローの種類（チャット・学習・同期・削除）。入力欄を出し分ける。 */
+  kind?: WorkflowKind;
+  /** ワークフローのサービス ID（すべて末尾 * なら、接尾辞を入れる）。 */
+  serviceIds?: string[];
   /** 未保存の変更があるとき（試し実行の前に保存する）。 */
   dirty: boolean;
   running: boolean;
@@ -69,9 +106,17 @@ function Notice({ children }: { children: string }) {
 function AttachmentField({
   file,
   onChange,
+  title = '添付ファイル',
+  inputLabel = '試し実行の添付ファイル',
+  accept = ATTACHMENT_ACCEPT,
+  pickText = 'ファイルを選ぶ（画像・PDF・Office・テキスト）',
 }: {
   file: File | null;
   onChange: (file: File | null) => void;
+  title?: string;
+  inputLabel?: string;
+  accept?: string;
+  pickText?: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [rejected, setRejected] = useState<string | null>(null);
@@ -82,14 +127,14 @@ function AttachmentField({
   return (
     <div className="space-y-1.5">
       <div className="flex items-center gap-2">
-        <span className="text-xs font-semibold text-fg">添付ファイル</span>
+        <span className="text-xs font-semibold text-fg">{title}</span>
         <span className="text-[11px] text-faint">1 件・{MAX_ATTACHMENT_MB} MB まで</span>
       </div>
       <input
         ref={inputRef}
         type="file"
-        aria-label="試し実行の添付ファイル"
-        accept={ATTACHMENT_ACCEPT}
+        aria-label={inputLabel}
+        accept={accept}
         className="hidden"
         onChange={(event) => {
           const picked = event.target.files?.[0] ?? null;
@@ -112,7 +157,7 @@ function AttachmentField({
       {file ? (
         <div className="flex items-center gap-2 rounded-lg border border-line bg-subtle px-3 py-2 text-xs">
           <PaperclipIcon size={13} className="shrink-0 text-primary" />
-          <span aria-label="選んだ添付ファイル" className="min-w-0 flex-1 truncate text-fg">
+          <span aria-label={`選んだ${title}`} className="min-w-0 flex-1 truncate text-fg">
             {file.name}
             <span className="ml-1.5 text-muted">
               （{file.type || '種類不明'}、{formatBytes(file.size)}）
@@ -121,7 +166,7 @@ function AttachmentField({
           <button
             type="button"
             onClick={() => select(null)}
-            aria-label="添付ファイルを外す"
+            aria-label={`${title}を外す`}
             className="rounded p-1 text-muted hover:bg-surface hover:text-fg"
           >
             <CloseIcon size={12} />
@@ -134,7 +179,7 @@ function AttachmentField({
           className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-line-strong px-3 py-2 text-xs text-muted hover:border-primary hover:text-primary"
         >
           <PaperclipIcon size={13} />
-          ファイルを選ぶ（画像・PDF・Office・テキスト）
+          {pickText}
         </button>
       )}
       {rejected && (
@@ -211,6 +256,79 @@ function HistoryField({
   );
 }
 
+/** 1 行の入力欄（学習・同期のパラメータ、接尾辞）。 */
+function TextField({
+  label,
+  value,
+  placeholder,
+  note,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  placeholder?: string;
+  note?: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="block text-xs font-semibold text-fg">
+      {label}
+      <input
+        aria-label={label}
+        value={value}
+        placeholder={placeholder}
+        onChange={(event) => onChange(event.target.value)}
+        className="mt-1 w-full rounded-lg border border-line bg-subtle px-3 py-2 font-mono text-sm font-normal text-fg placeholder:text-faint focus:border-primary focus:bg-surface focus:outline-none"
+      />
+      {note && <span className="mt-0.5 block text-[11px] font-normal text-muted">{note}</span>}
+    </label>
+  );
+}
+
+/** 学習・同期の結果（TSV）を表で見せる。削除は空。 */
+function TsvResult({ kind, output }: { kind: Exclude<WorkflowKind, 'chat'>; output: string }) {
+  const rows = tsvRows(output);
+  const headers = TSV_HEADERS[kind];
+  return (
+    <div>
+      <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+        <CheckIcon size={13} />
+        {OPERATION_NAMES[kind]}の結果（{rows.length} 行）
+      </div>
+      {rows.length === 0 ? (
+        <p aria-label="結果" className="text-xs text-muted">
+          {kind === 'delete' ? '削除しました（返すものはありません）' : '行はありません'}
+        </p>
+      ) : (
+        <div className="max-h-48 overflow-auto rounded-xl border border-emerald-500/30">
+          <table aria-label="結果" className="w-full text-left font-mono text-[11px]">
+            <thead className="bg-subtle text-muted">
+              <tr>
+                {headers.map((header) => (
+                  <th key={header} className="px-2 py-1 font-medium">
+                    {header}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, index) => (
+                <tr key={index} className="border-t border-line/60">
+                  {row.map((cell, cellIndex) => (
+                    <td key={cellIndex} className="px-2 py-1 break-all text-fg">
+                      {cell}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Value({ item }: { item: RunValue }) {
   if (item.value.length <= LONG_VALUE_LENGTH) {
     return (
@@ -249,6 +367,8 @@ function TypeIcon({ type }: { type: NodeType }) {
 
 /** 下からせり出す、試し実行のパネル。質問を送り、ノードごとの入力・出力を時系列で見る。 */
 export function RunPanel({
+  kind = 'chat',
+  serviceIds = [],
   dirty,
   running,
   result,
@@ -261,11 +381,42 @@ export function RunPanel({
   const [question, setQuestion] = useState('');
   const [attachment, setAttachment] = useState<File | null>(null);
   const [history, setHistory] = useState<HistoryTurn[]>([]);
-  const disabled = running || question.trim() === '';
+  const [file, setFile] = useState<File | null>(null);
+  const [splitLength, setSplitLength] = useState('');
+  const [filepath, setFilepath] = useState('');
+  const [start, setStart] = useState('0');
+  const [end, setEnd] = useState('100');
+  const [partIds, setPartIds] = useState('');
+  const [suffix, setSuffix] = useState('');
+  const suffixNeeded = needsSuffix(serviceIds);
+  const prefix = suffixNeeded ? (wildcardPrefix(serviceIds[0]) ?? '') : '';
+  const suffixOk = !suffixNeeded || SUFFIX_PATTERN.test(suffix.trim());
+  const partIdList = partIds
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const ready =
+    kind === 'chat'
+      ? question.trim() !== ''
+      : kind === 'learn'
+        ? file !== null || filepath.trim() !== ''
+        : kind === 'delete'
+          ? partIdList.length > 0
+          : start.trim() !== '' || end.trim() !== '';
+  const disabled = running || !ready || !suffixOk;
   const failure = error ?? result?.error ?? null;
   const hasHistory = history.some((turn) => turn.content.trim() !== '');
-  const explanations = result?.output != null ? imageExplanationsOf(result.output) : [];
-  const submit = () => onRun({ question, attachment, history });
+  const explanations =
+    kind === 'chat' && result?.output != null ? imageExplanationsOf(result.output) : [];
+  const writes = kind === 'learn' || kind === 'delete';
+  const submit = () => {
+    if (writes && !window.confirm(CONFIRM_WRITE_TEXT)) return;
+    const extra = suffixNeeded ? { suffix: suffix.trim() } : {};
+    if (kind === 'chat') onRun({ question, attachment, history, ...extra });
+    else if (kind === 'learn') onRun({ file, splitLength, filepath, ...extra });
+    else if (kind === 'sync') onRun({ start, end, ...extra });
+    else onRun({ partIds: partIdList, ...extra });
+  };
 
   return (
     <section
@@ -276,7 +427,9 @@ export function RunPanel({
         <PlayIcon size={14} className="text-primary" />
         <h2 className="text-sm font-semibold text-fg">試し実行</h2>
         <span className="text-xs text-muted">
-          保存したワークフローに質問を送り、ノードごとの動きを見ます
+          {kind === 'chat'
+            ? '保存したワークフローに質問を送り、ノードごとの動きを見ます'
+            : `保存したワークフローで${OPERATION_NAMES[kind]}を動かし、結果を見ます（server-local から呼ばれたときと同じ形で渡します）`}
         </span>
         <button
           type="button"
@@ -289,25 +442,83 @@ export function RunPanel({
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(18rem,26rem)_1fr]">
         <div className="flex min-h-0 flex-col gap-3 overflow-y-auto border-r border-line p-5">
-          <textarea
-            aria-label="試し実行の質問"
-            value={question}
-            maxLength={MAX_QUESTION_LENGTH}
-            rows={3}
-            placeholder="質問を入れる（例: 有給休暇は何日？）"
-            onChange={(event) => setQuestion(event.target.value)}
-            onKeyDown={(event) => {
-              if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !disabled) {
-                event.preventDefault();
-                submit();
-              }
-            }}
-            className="w-full resize-none rounded-xl border border-line bg-subtle px-3 py-2.5 text-sm text-fg placeholder:text-faint focus:border-primary focus:bg-surface focus:outline-none"
-          />
-          <AttachmentField file={attachment} onChange={setAttachment} />
-          {attachment && !receivers.attachment && <Notice>{NO_ATTACHMENT_RECEIVER_TEXT}</Notice>}
-          <HistoryField turns={history} onChange={setHistory} />
-          {hasHistory && !receivers.history && <Notice>{NO_HISTORY_RECEIVER_TEXT}</Notice>}
+          {suffixNeeded && (
+            <TextField
+              label="接尾辞"
+              value={suffix}
+              placeholder="例: hr"
+              note={`サービス ID ${prefix}<接尾辞> として呼びます（英小文字・数字・_ の 1〜40 文字。{name} に入ります）`}
+              onChange={setSuffix}
+            />
+          )}
+          {kind === 'chat' && (
+            <>
+              <textarea
+                aria-label="試し実行の質問"
+                value={question}
+                maxLength={MAX_QUESTION_LENGTH}
+                rows={3}
+                placeholder="質問を入れる（例: 有給休暇は何日？）"
+                onChange={(event) => setQuestion(event.target.value)}
+                onKeyDown={(event) => {
+                  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !disabled) {
+                    event.preventDefault();
+                    submit();
+                  }
+                }}
+                className="w-full resize-none rounded-xl border border-line bg-subtle px-3 py-2.5 text-sm text-fg placeholder:text-faint focus:border-primary focus:bg-surface focus:outline-none"
+              />
+              <AttachmentField file={attachment} onChange={setAttachment} />
+              {attachment && !receivers.attachment && <Notice>{NO_ATTACHMENT_RECEIVER_TEXT}</Notice>}
+              <HistoryField turns={history} onChange={setHistory} />
+              {hasHistory && !receivers.history && <Notice>{NO_HISTORY_RECEIVER_TEXT}</Notice>}
+            </>
+          )}
+          {kind === 'learn' && (
+            <>
+              <AttachmentField
+                file={file}
+                onChange={setFile}
+                title="学習するファイル"
+                inputLabel="学習するファイル"
+                accept={LEARN_ACCEPT}
+                pickText="ファイルを選ぶ（file スロットに入れて渡す）"
+              />
+              <TextField
+                label="filepath（参照元）"
+                value={filepath}
+                placeholder="例: /mnt/file-server/hr"
+                note="ファイルを選ぶと、ベクトル DB のパスは「参照元/ファイル名」になります。選ばなければ、このパスのファイルを読みます（SOURCE_ALLOWED_DIR の中だけ）"
+                onChange={setFilepath}
+              />
+              <TextField
+                label="splitLength（分割文字数）"
+                value={splitLength}
+                placeholder="空なら、ノードの既定の分割文字数"
+                onChange={setSplitLength}
+              />
+            </>
+          )}
+          {kind === 'sync' && (
+            <div className="grid grid-cols-2 gap-2">
+              <TextField label="start" value={start} onChange={setStart} />
+              <TextField label="end" value={end} onChange={setEnd} />
+            </div>
+          )}
+          {kind === 'delete' && (
+            <label className="block text-xs font-semibold text-fg">
+              削除するパート ID
+              <textarea
+                aria-label="削除するパート ID"
+                value={partIds}
+                rows={4}
+                placeholder="1 行に 1 つ（学習の結果の「パート ID」）"
+                onChange={(event) => setPartIds(event.target.value)}
+                className="mt-1 w-full resize-y rounded-xl border border-line bg-subtle px-3 py-2 font-mono text-xs font-normal text-fg placeholder:text-faint focus:border-primary focus:outline-none"
+              />
+            </label>
+          )}
+          {writes && <Notice>{WRITES_VECTOR_DB_TEXT}</Notice>}
           <button
             type="button"
             disabled={disabled}
@@ -331,7 +542,17 @@ export function RunPanel({
               {failure}
             </p>
           )}
-          {result?.output != null && (
+          {result?.output != null && kind !== 'chat' && (
+            <>
+              <TsvResult kind={kind} output={result.output} />
+              {result.serviceId && (
+                <p className="text-[11px] text-muted">
+                  サービス ID <code className="font-mono">{result.serviceId}</code> として動かしました
+                </p>
+              )}
+            </>
+          )}
+          {result?.output != null && kind === 'chat' && (
             <div>
               <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
                 <CheckIcon size={13} />

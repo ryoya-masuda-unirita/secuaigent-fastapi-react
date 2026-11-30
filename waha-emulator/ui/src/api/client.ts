@@ -111,28 +111,45 @@ export function fileToBase64(file: Blob): Promise<string> {
   });
 }
 
-/** 保存したワークフローを試し実行する。添付ファイルは base64 にして、JSON で送る。 */
+/** ファイルを、試し実行の本文の形（filename・contentType・base64 の data）にする。 */
+async function fileBody(file: File): Promise<Record<string, unknown>> {
+  return { filename: file.name, contentType: file.type || null, data: await fileToBase64(file) };
+}
+
+/** 試し実行の本文に、空でない文字列の項目だけを足す。 */
+function putText(body: Record<string, unknown>, key: string, value: string | undefined) {
+  const text = value?.trim();
+  if (text) body[key] = text;
+}
+
+/**
+ * 保存したワークフローを試し実行する。ファイルは base64 にして、JSON で送る。
+ * ワークフローの種類に合わない項目は、画面が入れない（エミュレーターは、要るものだけを使う）。
+ */
 export async function runWorkflow(id: string, input: RunInput): Promise<RunResult> {
-  const body: Record<string, unknown> = { question: input.question };
-  if (input.attachment) {
-    body.attachment = {
-      filename: input.attachment.name,
-      contentType: input.attachment.type || null,
-      data: await fileToBase64(input.attachment),
-    };
-  }
+  const body: Record<string, unknown> = {};
+  if (input.question !== undefined) body.question = input.question;
+  if (input.attachment) body.attachment = await fileBody(input.attachment);
   // 本文が空の発言は送らない（server-local も、空の履歴は送らない）
   const history = (input.history ?? []).filter((turn) => turn.content.trim() !== '');
   if (history.length > 0) body.history = history;
+  if (input.file) body.file = await fileBody(input.file);
+  putText(body, 'splitLength', input.splitLength);
+  putText(body, 'filepath', input.filepath);
+  putText(body, 'start', input.start);
+  putText(body, 'end', input.end);
+  const partIds = (input.partIds ?? []).map((part) => part.trim()).filter(Boolean);
+  if (partIds.length > 0) body.partIds = partIds;
+  putText(body, 'suffix', input.suffix);
   return request(`${BASE_PATH}/${encodeURIComponent(id)}/run`, jsonInit('POST', body));
 }
 
-/** サービス ID がチャットで呼ばれたら、どの定義・どのモデルで動くかを調べる。 */
+/** サービス ID で呼ばれたら、どのワークフロー・どのモデルで動くかを調べる。 */
 export function resolveServiceId(serviceId: string): Promise<Resolution> {
   return request(`${SERVICE_IDS_PATH}/resolve?serviceId=${encodeURIComponent(serviceId)}`);
 }
 
-/** 登録のあるサービス ID・ひな形・既定の一覧。 */
+/** 登録のあるサービス ID の一覧（完全一致・末尾 *・受け皿 *）。 */
 export function listServiceIds(): Promise<ServiceIdList> {
   return request(SERVICE_IDS_PATH);
 }

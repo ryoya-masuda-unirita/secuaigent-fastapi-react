@@ -87,7 +87,7 @@ describe('NewWorkflowForm', () => {
     const onCreate = setupForm();
 
     expect(
-      screen.getByText(/ワークスペース管理 → アシスタント」で、接続サーバー「セキュア」/),
+      screen.getByText(/ワークスペース管理 → アシスタント（新規作成・設定を編集）」の接続サーバー「セキュア」/),
     ).toBeInTheDocument();
     expect(screen.getByText('assistants_endpoints.model')).toBeInTheDocument();
     await fill('wf-rag', 'RAG', 'svc');
@@ -95,6 +95,22 @@ describe('NewWorkflowForm', () => {
     await userEvent.click(screen.getByRole('button', { name: '作成' }));
 
     expect(onCreate).toHaveBeenCalledWith('wf-rag', 'RAG', ['svc'], 'rag');
+  });
+
+  it('学習のひな形を選ぶと、学習先フォルダの入れ場所とサービス ID の書き方を出す', async () => {
+    const onCreate = setupForm();
+
+    await fill('kb-learn', '学習', 'kb-learn-*');
+    await userEvent.click(screen.getByRole('radio', { name: /^学習/ }));
+
+    expect(screen.getByText(/「学習データ学習用サービスID」に同じ値を入れると/)).toBeInTheDocument();
+    expect(screen.getByText('indexes.add')).toBeInTheDocument();
+    const forms = screen.getByLabelText('サービス ID の書き方');
+    expect(forms).toHaveTextContent('kb-learn-*');
+    expect(forms).toHaveTextContent('受け皿');
+    await userEvent.click(screen.getByRole('button', { name: '作成' }));
+
+    expect(onCreate).toHaveBeenCalledWith('kb-learn', '学習', ['kb-learn-*'], 'learn');
   });
 
   it('ID の形が不正だと、作成せずに理由を出す', async () => {

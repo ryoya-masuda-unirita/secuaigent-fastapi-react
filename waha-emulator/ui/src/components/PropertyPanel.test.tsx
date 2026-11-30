@@ -244,4 +244,47 @@ describe('PropertyPanel', () => {
     await userEvent.type(screen.getByLabelText('ノードの名前'), '2');
     expect(onLabelChange).toHaveBeenLastCalledWith('answer', '生成AI2');
   });
+
+  it('埋め込みノードは、何をするか・登録方法・分割文字数と、埋め込み・ベクトル DB の接続先を出す', async () => {
+    const { onConfigChange } = setup('embed', { template: 'learn' });
+
+    expect(screen.getByLabelText('何をするか')).toHaveValue('learn');
+    expect(screen.getByLabelText('登録方法')).toHaveValue('new');
+    expect(screen.getByLabelText('既定の分割文字数')).toHaveValue(1000);
+    expect(
+      within(screen.getByRole('list', { name: '出力の一覧' })).getByText(/ファイル ID・パート ID の TSV/),
+    ).toBeInTheDocument();
+    const connection = within(screen.getByRole('region', { name: '接続先' }));
+    expect(connection.getByText('埋め込みの VENDOR')).toBeInTheDocument();
+    expect(connection.getByText('ベクトル DB（VDB_VENDOR）')).toBeInTheDocument();
+
+    await userEvent.selectOptions(screen.getByLabelText('登録方法'), 'add');
+    expect(onConfigChange).toHaveBeenLastCalledWith('embed', { registerMode: 'add' });
+    await userEvent.selectOptions(screen.getByLabelText('何をするか'), 'delete');
+    expect(onConfigChange).toHaveBeenLastCalledWith('embed', { operation: 'delete' });
+  });
+
+  it('削除の埋め込みノードは、登録方法・分割文字数を出さない', () => {
+    setup('embed', { template: 'delete' });
+
+    expect(screen.getByLabelText('何をするか')).toHaveValue('delete');
+    expect(screen.queryByLabelText('登録方法')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('既定の分割文字数')).not.toBeInTheDocument();
+    expect(screen.getByText(/パート ID の文書を、ベクトル DB から消します/)).toBeInTheDocument();
+  });
+
+  it('学習のワークフローの開始は、ファイルとパラメータを受け取ることを出す', () => {
+    setup('start', { template: 'learn' });
+    const outputs = within(screen.getByRole('list', { name: '出力の一覧' }));
+    expect(outputs.getByText(/file スロット/)).toBeInTheDocument();
+    expect(outputs.getByText('パラメータ')).toBeInTheDocument();
+    expect(outputs.queryByText('textData')).not.toBeInTheDocument();
+  });
+
+  it('学習のワークフローの終了は、設定を持たず、埋め込みの結果をそのまま返す', () => {
+    setup('end', { template: 'sync' });
+
+    expect(screen.queryByLabelText('回答にするもの')).not.toBeInTheDocument();
+    expect(screen.getByText(/埋め込みの結果（同期の結果）を、そのまま SecuAiGent/)).toBeInTheDocument();
+  });
 });

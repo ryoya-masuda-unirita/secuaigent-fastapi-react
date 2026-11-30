@@ -51,6 +51,13 @@ export const FlagIcon = make(
     <path d="M5 4h11l-2 4 2 4H5" />
   </>,
 );
+export const DatabaseIcon = make(
+  <>
+    <ellipse cx="12" cy="5.5" rx="7" ry="2.5" />
+    <path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13" />
+    <path d="M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5" />
+  </>,
+);
 export const CloseIcon = make(<path d="M6 6l12 12M18 6L6 18" />);
 export const PlusIcon = make(<path d="M12 5v14M5 12h14" />);
 export const TrashIcon = make(

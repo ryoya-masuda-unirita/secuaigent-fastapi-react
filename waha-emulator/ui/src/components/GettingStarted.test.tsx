@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import * as api from '../api/client';
+import type { Execution } from '../api/types';
 import { newGraph, toFlow, type FlowNode } from '../editor/model';
 import {
   GETTING_STARTED_HIDDEN_KEY,
@@ -68,19 +69,42 @@ describe('hasRealLlm', () => {
   });
 });
 
+describe('hasRealLlm（埋め込み）', () => {
+  it('学習・削除・同期のワークフローでは、埋め込みノードの VENDOR で判定する', () => {
+    const { nodes } = toFlow(newGraph('kb', 'x', ['kb-learn'], 'learn'));
+    expect(hasRealLlm(nodes)).toBe(false);
+
+    const embed = nodes.find((n) => n.id === 'embed') as FlowNode;
+    embed.data.config = { ...embed.data.config, properties: { VENDOR: 'Bedrock' } };
+    expect(hasRealLlm(nodes)).toBe(true);
+  });
+});
+
 describe('calledFromSecuAiGent', () => {
-  it('このワークフローがエディターの定義として呼ばれていれば true', () => {
-    const run = {
+  it('このワークフローがサービス ID（完全一致か末尾 *）で呼ばれ、動いていれば true', () => {
+    const run: Execution = {
       at: '',
       serviceId: 'svc',
-      kind: 'chat' as const,
-      source: 'editor' as const,
+      kind: 'chat',
+      source: 'exact',
+      pattern: 'svc',
       workflowId: 'wf-1',
       workflowName: 'x',
-      origin: null,
+      error: null,
     };
     expect(calledFromSecuAiGent([run], 'wf-1', ['svc'])).toBe(true);
-    expect(calledFromSecuAiGent([{ ...run, source: 'default' }], 'wf-1', ['svc'])).toBe(false);
+    expect(
+      calledFromSecuAiGent(
+        [{ ...run, serviceId: 'kb-learn-hr', source: 'prefix', pattern: 'kb-learn-*' }],
+        'wf-1',
+        ['kb-learn-*'],
+      ),
+    ).toBe(true);
+    // 受け皿で動いた・失敗した呼び出しは、サービス ID を入れたことにならない
+    expect(calledFromSecuAiGent([{ ...run, source: 'catch-all' }], 'wf-1', ['*'])).toBe(false);
+    expect(calledFromSecuAiGent([{ ...run, error: '種類が違います' }], 'wf-1', ['svc'])).toBe(
+      false,
+    );
     expect(calledFromSecuAiGent([run], 'wf-2', ['svc'])).toBe(false);
   });
 });
@@ -102,10 +126,11 @@ describe('GettingStarted', () => {
         at: '',
         serviceId: 'svc',
         kind: 'chat',
-        source: 'editor',
+        source: 'exact',
+        pattern: 'svc',
         workflowId: 'wf-1',
         workflowName: 'x',
-        origin: null,
+        error: null,
       },
     ]);
     setup({

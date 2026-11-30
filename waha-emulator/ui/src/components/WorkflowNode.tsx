@@ -9,6 +9,7 @@ import {
   NODE_LABELS,
   NODE_SUMMARIES,
   OPERATOR_LABELS,
+  OPERATION_NAMES,
   START_UNDELETABLE_REASON,
   type FlowNode,
 } from '../editor/model';
@@ -37,6 +38,11 @@ function detailOf(type: NodeType, config: NodeConfig): string | null {
       return operator === 'empty'
         ? '文章が空か'
         : `「${config.value ?? ''}」を${OPERATOR_LABELS[operator]}か`;
+    }
+    case 'embedding': {
+      const operation = OPERATION_NAMES[config.operation ?? 'learn'];
+      const table = config.properties?.VDB_TABLE_NAME;
+      return table ? `${operation} · ${table}` : operation;
     }
     case 'end':
       return config.fixedText != null ? '決まった文で答える' : null;

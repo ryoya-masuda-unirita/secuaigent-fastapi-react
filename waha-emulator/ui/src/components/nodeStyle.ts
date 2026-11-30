@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 
 import type { NodeType } from '../api/types';
-import { BranchIcon, FlagIcon, PlayIcon, SearchIcon, SparklesIcon } from './icons';
+import { BranchIcon, DatabaseIcon, FlagIcon, PlayIcon, SearchIcon, SparklesIcon } from './icons';
 
 /** 種類ごとのアイコンと色（カード・パレット・試し実行の記録で、同じものを使う）。 */
 export const NODE_STYLES: Record<
@@ -12,6 +12,7 @@ export const NODE_STYLES: Record<
   llm: { Icon: SparklesIcon, color: '#8b5cf6' },
   retrieval: { Icon: SearchIcon, color: '#f59e0b' },
   branch: { Icon: BranchIcon, color: '#0ea5e9' },
+  embedding: { Icon: DatabaseIcon, color: '#14b8a6' },
   end: { Icon: FlagIcon, color: '#6366f1' },
 };
 

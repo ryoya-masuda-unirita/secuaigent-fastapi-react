@@ -47,6 +47,10 @@ export const CATALOG: PropertyCatalog = {
     { name: 'TEMPERATURE', secret: false },
   ],
   retrieval: [{ name: 'VDB_TABLE_NAME', secret: false }],
+  embedding: [
+    { name: 'TENANT_ID', secret: false },
+    { name: 'GRAPH_WRITE_ENABLED', secret: false },
+  ],
   vendors: {
     generativeAi: GENERATIVE_VENDORS,
     embedding: [GENERATIVE_VENDORS[1]],
