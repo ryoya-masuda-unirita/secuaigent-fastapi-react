@@ -782,8 +782,9 @@ def test_pgroonga_index_name_is_truncated_to_identifier_limit() -> None:
     """PGroonga の索引名は識別子の上限 63 文字に収まること"""
     long_name = "vector_table_name_that_reaches_postgresql_identifier_limit_123"
     name = pgroonga_content_index_name(long_name)
-    assert len(name) <= 63
-    assert name.endswith("_pgroonga_content_idx")
+    suffix = "_pgroonga_content_idx"
+    assert name == long_name[: 63 - len(suffix)] + suffix
+    assert len(name) == 63
     assert (
         pgroonga_content_index_name("vector_store")
         == "vector_store_pgroonga_content_idx"
