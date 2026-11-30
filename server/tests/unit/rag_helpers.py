@@ -19,7 +19,7 @@ from app.models.index import Index, IndexType
 from app.models.tenant_endpoint import EndpointType, TenantEndpoint
 
 # patch の対象を短く書くための、MessageService のモジュールのパス
-MS = "app.services.message_service"
+MS = "app.services.message_rag"
 
 
 def build_rag_assistant(index_id: str | None = "index-1") -> Assistant:
