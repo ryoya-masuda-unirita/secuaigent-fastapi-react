@@ -4,20 +4,20 @@ from pathlib import Path
 
 import pytest
 
-from tests.studio_support import graph_data
+from tests.studio_support import flow_data
 from waha_emulator.studio.store import GraphStore
 
 
 def test_store_write_then_load_all(tmp_path: Path) -> None:
     """保存したワークフローを、ID の順に読み直せること"""
     store = GraphStore(tmp_path)
-    store.write("b", graph_data("b"))
-    store.write("a", graph_data("a"))
+    store.write("b", flow_data("b"))
+    store.write("a", flow_data("a"))
 
     loaded = store.load_all()
 
     assert [graph_id for graph_id, _ in loaded] == ["a", "b"]
-    assert loaded[0][1] == graph_data("a")
+    assert loaded[0][1] == flow_data("a")
 
 
 def test_store_creates_missing_directory(tmp_path: Path) -> None:
@@ -29,18 +29,18 @@ def test_store_creates_missing_directory(tmp_path: Path) -> None:
 
 def test_store_saved_file_is_readable_json(tmp_path: Path) -> None:
     """保存したファイルが、日本語がそのまま読める JSON であること"""
-    GraphStore(tmp_path).write("wf-1", graph_data("wf-1"))
+    GraphStore(tmp_path).write("wf-1", flow_data("wf-1"))
 
     text = (tmp_path / "wf-1.json").read_text(encoding="utf-8")
 
-    assert "ワークフロー wf-1" in text
+    assert "推敲 wf-1" in text
     assert json.loads(text)["id"] == "wf-1"
 
 
 def test_store_exists_and_delete(tmp_path: Path) -> None:
     """保存の有無を調べられ、削除できること。なくても削除は失敗しないこと"""
     store = GraphStore(tmp_path)
-    store.write("wf-1", graph_data("wf-1"))
+    store.write("wf-1", flow_data("wf-1"))
     assert store.exists("wf-1")
 
     store.delete("wf-1")
@@ -54,7 +54,7 @@ def test_store_skips_broken_file(
 ) -> None:
     """壊れたファイルは警告を出して読み飛ばし、他のファイルは読めること"""
     store = GraphStore(tmp_path)
-    store.write("ok", graph_data("ok"))
+    store.write("ok", flow_data("ok"))
     (tmp_path / "broken.json").write_text("{not json", encoding="utf-8")
 
     loaded = store.load_all()
@@ -68,14 +68,14 @@ def test_store_write_keeps_old_file_on_failure(
 ) -> None:
     """置き換えに失敗しても元のファイルが残り、一時ファイルが残らないこと"""
     store = GraphStore(tmp_path)
-    store.write("wf-1", graph_data("wf-1"))
+    store.write("wf-1", flow_data("wf-1"))
 
     def fail(src: object, dst: object) -> None:
         raise OSError("disk full")
 
     monkeypatch.setattr(os, "replace", fail)
     with pytest.raises(OSError, match="disk full"):
-        store.write("wf-1", graph_data("wf-1", service_ids=["changed"]))
+        store.write("wf-1", flow_data("wf-1", service_ids=["changed"]))
     monkeypatch.undo()
 
     assert store.load_all()[0][1]["serviceIds"] == ["wf-1"]

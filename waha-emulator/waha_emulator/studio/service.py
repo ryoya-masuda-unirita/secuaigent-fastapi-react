@@ -21,19 +21,7 @@ from waha_emulator.sessions import (
 )
 from waha_emulator.studio.db_store import ServiceIdConflictError
 from waha_emulator.studio.engine import FlowWorkflow, RunTrace
-from waha_emulator.studio.flow import (
-    FLOW_VERSION,
-    RETIRED_FLOW_VERSION,
-    RETIRED_VERSION_MESSAGE,
-    FlowDefinition,
-    compile_flow,
-    parse_flow,
-)
-from waha_emulator.studio.graph import (
-    GraphDefinition,
-    compile_graph,
-    parse_graph,
-)
+from waha_emulator.studio.flow import FlowDefinition, compile_flow, parse_flow
 from waha_emulator.studio.store import ChangeAction, GraphStore, WorkflowStore
 from waha_emulator.studio.validation import GraphError
 from waha_emulator.workflow_config import WorkflowDefinition
@@ -74,11 +62,9 @@ ENV_REFERENCE_ONLY = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*\}")
 ECHO_VENDOR = "echo"
 ECHO_DUMMY_SECRET_NAME = "API_KEY"
 
-# 版 1（鎖）と版 3（線に沿って値が流れる）のどちらの定義か。id・name・service_ids を持つ
-Definition = GraphDefinition | FlowDefinition
-# 版 1 は、アダプターを動かす定義 1 つ。版 3 は、生成AI・検索ノードの ID → 定義
-Plan = WorkflowDefinition | Mapping[str, WorkflowDefinition]
-WorkflowFactory = Callable[[Definition, Plan], Workflow]
+# アダプターを動かす定義。生成AI・検索ノードの ID → 定義
+Plan = Mapping[str, WorkflowDefinition]
+WorkflowFactory = Callable[[FlowDefinition, Plan], Workflow]
 # 管理用 API・画面に出す、エディターの保存先の名前（保存先が分からないとき）
 EDITOR_ORIGIN = "エディター"
 
@@ -267,11 +253,8 @@ def _is_secret_value(name: str, value: Any) -> bool:
     return ENV_REFERENCE_ONLY.fullmatch(str(value)) is None
 
 
-# ノードの中の、プロパティ（接続の設定）の場所。版 1 はノード直下、版 3 は config の中
-PROPERTY_PATHS: tuple[tuple[str, ...], ...] = (
-    ("properties",),
-    ("config", "properties"),
-)
+# ノードの中の、プロパティ（接続の設定）の場所
+PROPERTY_PATHS: tuple[tuple[str, ...], ...] = (("config", "properties"),)
 
 
 def _property_map(node: Any, path: tuple[str, ...]) -> dict[str, Any] | None:
@@ -364,7 +347,7 @@ def restore_masked_values(data: Any, stored: Mapping[str, Any]) -> Any:
     """`********` のまま送られた値を、保存済みの値に戻す。
 
     定義の形が不正（オブジェクトでない・`nodes` が配列でないなど）なときは、
-    何もせずそのまま返す（形の誤りは、`parse_graph` が 400 にする）。
+    何もせずそのまま返す（形の誤りは、`parse_flow` が 400 にする）。
 
     Parameters
     ----------
@@ -413,43 +396,8 @@ def restore_masked_values(data: Any, stored: Mapping[str, Any]) -> Any:
     return restored
 
 
-def _is_retired(data: Any) -> bool:
-    """読み込みをやめた版（版 2）の定義かを返す。
-
-    Parameters
-    ----------
-    data : Any
-        保存してある定義（JSON の値）。
-
-    Returns
-    -------
-    bool
-        版 2 なら True。
-    """
-    return isinstance(data, dict) and data.get("version") == RETIRED_FLOW_VERSION
-
-
-def _raw_name(data: Any, graph_id: str) -> str:
-    """読み込めなかった定義の名前を、一覧に出すために取り出す。
-
-    Parameters
-    ----------
-    data : Any
-        保存してある定義（JSON の値）。
-    graph_id : str
-        ワークフローの ID（名前がないときに使う）。
-
-    Returns
-    -------
-    str
-        名前。
-    """
-    name = data.get("name") if isinstance(data, dict) else None
-    return name if isinstance(name, str) and name.strip() else graph_id
-
-
 async def _run_with_trace(workflow: Workflow, request: WorkflowRequest) -> RunTrace:
-    """ワークフローを動かし、ノードごとの記録を返す（版 1 は記録なし）。
+    """ワークフローを動かし、ノードごとの記録を返す（FlowWorkflow 以外は記録なし）。
 
     Parameters
     ----------
@@ -508,10 +456,7 @@ class StudioService:
         self._environ = os.environ if environ is None else environ
         self._lock = threading.Lock()
         self._raw: dict[str, dict[str, Any]] = {}
-        self._graphs: dict[str, Definition] = {}
-        # 保存場所にあるが、読み込みをやめた版 2 のワークフロー。ID → (名前, 理由)。
-        # 一覧に理由つきで出し、削除だけできるようにする
-        self._skipped: dict[str, tuple[str, str]] = {}
+        self._graphs: dict[str, FlowDefinition] = {}
 
     def load(self) -> None:
         """保存されたワークフローを読み、登録する。
@@ -530,11 +475,6 @@ class StudioService:
                     workflow = self._factory(graph, definition)
                 except (GraphError, StudioConflictError) as e:
                     logger.warning("Workflow skipped: id=%s, error=%s", graph_id, e)
-                    # 一覧に「開けない（削除だけできる）」と出すのは、読み込みをやめた版 2
-                    # だけ。環境変数の未設定・サービス ID の重なりなどは、直せば読めるため、
-                    # 削除を促さない（これまでどおりログだけ）
-                    if _is_retired(data):
-                        self._skipped[graph_id] = (_raw_name(data, graph_id), str(e))
                     continue
                 self._activate(graph, workflow, data, definition)
 
@@ -544,17 +484,12 @@ class StudioService:
         Returns
         -------
         list[dict[str, Any]]
-            ID・名前・サービス ID（ID の順）。版 2 で保存されたものは、理由を
-            `unsupported` に入れて含める（サービス ID は空）。
+            ID・名前・サービス ID（ID の順）。
         """
         with self._lock:
             items: list[dict[str, Any]] = [
                 {"id": g.id, "name": g.name, "serviceIds": list(g.service_ids)}
                 for g in self._graphs.values()
-            ]
-            items += [
-                {"id": graph_id, "name": name, "serviceIds": [], "unsupported": reason}
-                for graph_id, (name, reason) in self._skipped.items()
             ]
             return sorted(items, key=lambda item: str(item["id"]))
 
@@ -592,7 +527,7 @@ class StudioService:
         """保存したワークフローを、質問 1 つで 1 回動かす（画面の試し実行）。
 
         server-local を通さず、サービス ID で呼ばれたときと同じワークフローを動かす。
-        未保存の編集内容は動かさない（保存済みのものだけ）。版 3 は、ノードごとの
+        未保存の編集内容は動かさない（保存済みのものだけ）。ノードごとの
         受け取ったもの・渡したものも返す。ノードの失敗は、例外にせず `error` に入れる
         （どこまで動いたかを画面で見せるため）。
 
@@ -611,7 +546,7 @@ class StudioService:
         -------
         dict[str, Any]
             `output`（outputfile の中身。失敗は None）・`error`（失敗の理由）・
-            `steps`（ノードごとの記録。版 1 は空）。
+            `steps`（ノードごとの記録）。
 
         Raises
         ------
@@ -767,11 +702,6 @@ class StudioService:
             ワークフローがないとき。
         """
         with self._lock:
-            if graph_id in self._skipped:
-                # 版 2 で保存されたものは、保存場所から消すだけ
-                self._store.delete(graph_id)
-                del self._skipped[graph_id]
-                return
             if graph_id not in self._graphs:
                 raise StudioNotFoundError(graph_id)
             self._store.delete(graph_id)
@@ -892,11 +822,8 @@ class StudioService:
         stored = self._raw.get(graph_id, {}) if isinstance(graph_id, str) else {}
         return restore_masked_values(data, stored)
 
-    def _build(self, data: Any) -> tuple[Definition, Plan]:
+    def _build(self, data: Any) -> tuple[FlowDefinition, Plan]:
         """定義を検証し、アダプターを動かす定義にする。
-
-        `version` が 3 なら版 3（線に沿って値が流れる）、2 は読み込みをやめた版として弾き、
-        それ以外は版 1（鎖）として読む。
 
         Parameters
         ----------
@@ -905,7 +832,7 @@ class StudioService:
 
         Returns
         -------
-        tuple[Definition, Plan]
+        tuple[FlowDefinition, Plan]
             ワークフローの定義と、アダプターを動かす定義。
 
         Raises
@@ -913,21 +840,15 @@ class StudioService:
         GraphError
             定義が不正なとき。
         """
-        version = data.get("version") if isinstance(data, dict) else None
-        if version == FLOW_VERSION:
-            flow = parse_flow(data)
-            return flow, compile_flow(flow, self._environ)
-        if version == RETIRED_FLOW_VERSION:
-            raise GraphError(RETIRED_VERSION_MESSAGE)
-        graph = parse_graph(data)
-        return graph, compile_graph(graph, self._environ)
+        flow = parse_flow(data)
+        return flow, compile_flow(flow, self._environ)
 
-    def _check_service_ids(self, graph: Definition) -> None:
+    def _check_service_ids(self, graph: FlowDefinition) -> None:
         """サービス ID が、他のワークフローと重ならないことを確かめる。
 
         Parameters
         ----------
-        graph : GraphDefinition
+        graph : FlowDefinition
             ワークフローの定義。
 
         Raises
@@ -944,15 +865,15 @@ class StudioService:
                     f"サービス ID {sorted(duplicated)} は、ワークフロー「{other.id}」が使っています"
                 )
 
-    def _workflow_info(self, graph: Definition, plan: Plan) -> WorkflowInfo:
+    def _workflow_info(self, graph: FlowDefinition, plan: Plan) -> WorkflowInfo:
         """サービス ID の解決結果に出す、ワークフローの説明を作る。
 
         Parameters
         ----------
-        graph : Definition
+        graph : FlowDefinition
             ワークフローの定義。
         plan : Plan
-            アダプターを動かす定義（版 1 は 1 つ、版 3 は生成AI・検索ノードごと）。
+            アダプターを動かす定義（生成AI・検索ノードごと）。
 
         Returns
         -------
@@ -960,24 +881,25 @@ class StudioService:
             保存先・ワークフローの ID と名前・ノードごとのモデル。
         """
         models: list[ModelSummary] = []
-        if isinstance(graph, FlowDefinition) and isinstance(plan, Mapping):
-            # ノードの並び（画面で置いた順）で出す
-            for node in graph.nodes:
-                node_plan = plan.get(node.id)
-                if node_plan is not None:
-                    models.extend(summarize_definition(node_plan, node.name))
-        elif isinstance(plan, WorkflowDefinition):
-            models.extend(summarize_definition(plan))
+        # ノードの並び（画面で置いた順）で出す
+        for node in graph.nodes:
+            node_plan = plan.get(node.id)
+            if node_plan is not None:
+                models.extend(summarize_definition(node_plan, node.name))
         return WorkflowInfo(self._origin, tuple(models), graph.id, graph.name)
 
     def _activate(
-        self, graph: Definition, workflow: Workflow, data: dict[str, Any], plan: Plan
+        self,
+        graph: FlowDefinition,
+        workflow: Workflow,
+        data: dict[str, Any],
+        plan: Plan,
     ) -> None:
         """ワークフローを覚え、サービス ID に登録する（失敗しない処理だけ）。
 
         Parameters
         ----------
-        graph : GraphDefinition
+        graph : FlowDefinition
             ワークフローの定義。
         workflow : Workflow
             組み立て済みのワークフロー。
