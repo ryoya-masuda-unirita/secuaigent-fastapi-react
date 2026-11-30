@@ -1,7 +1,10 @@
 """ワークフローの作成・更新・削除と、サービス ID への登録。"""
 
 import asyncio
+import base64
+import binascii
 import copy
+import json
 import logging
 import os
 import re
@@ -10,7 +13,12 @@ from collections.abc import Callable, Mapping
 from http import HTTPStatus
 from typing import Any
 
-from waha_emulator.sessions import SLOT_QUESTION, SlotFile
+from waha_emulator.sessions import (
+    SLOT_ATTACHMENT,
+    SLOT_HISTORY,
+    SLOT_QUESTION,
+    SlotFile,
+)
 from waha_emulator.studio.db_store import ServiceIdConflictError
 from waha_emulator.studio.engine import FlowWorkflow, RunTrace
 from waha_emulator.studio.flow import (
@@ -42,6 +50,17 @@ logger = logging.getLogger(__name__)
 # 画面の試し実行の上限（検証用の道具が、長い質問・長い待ちで詰まらないように）
 RUN_QUESTION_MAX_LENGTH = 4000
 RUN_TIMEOUT_SECONDS = 120
+# 試し実行の添付ファイルは、画面が読んで base64 の JSON で送る。チャットの上限（200 MB）
+# より小さくし、検証用の道具のメモリを使い切らないようにする
+RUN_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024
+RUN_ATTACHMENT_FALLBACK_FILENAME = "attachment"
+RUN_ATTACHMENT_DEFAULT_TYPE = "application/octet-stream"
+RUN_HISTORY_MAX_COUNT = 50
+RUN_HISTORY_CONTENT_MAX_LENGTH = 4000
+# server-local が送る histories.json と同じ名前・役割（移植元 MessageHistoryContent）
+RUN_HISTORY_FILENAME = "histories.json"
+RUN_HISTORY_CONTENT_TYPE = "application/json"
+HISTORY_ROLES = ("USER", "ASSISTANT")
 
 MASK = "********"
 # 名前がこれらで終わるプロパティの値は、応答で伏せる（`MAX_TOKENS` のような設定値は伏せない）
@@ -81,6 +100,129 @@ class StudioRunError(ValueError):
         """
         super().__init__(message)
         self.status = status
+
+
+def _bad_run_input(message: str) -> StudioRunError:
+    """試し実行の入力の不正を、400 のエラーにする。
+
+    Parameters
+    ----------
+    message : str
+        画面に出す理由。
+
+    Returns
+    -------
+    StudioRunError
+        400 のエラー。
+    """
+    return StudioRunError(HTTPStatus.BAD_REQUEST, message)
+
+
+def parse_run_attachment(value: Any) -> SlotFile | None:
+    """試し実行の本文の `attachment` を、添付ファイルのスロットにする。
+
+    Parameters
+    ----------
+    value : Any
+        `{"filename": 名前, "contentType": 種類, "data": base64}`。省略は None。
+
+    Returns
+    -------
+    SlotFile | None
+        添付ファイル。省略なら None。
+
+    Raises
+    ------
+    StudioRunError
+        形が違う・base64 でない・空・大きすぎるとき（400）。
+    """
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not isinstance(value.get("data"), str):
+        raise _bad_run_input(
+            "attachment は {filename, contentType, data（base64）} にしてください"
+        )
+    filename = value.get("filename")
+    content_type = value.get("contentType")
+    if not isinstance(filename, str | None) or not isinstance(content_type, str | None):
+        raise _bad_run_input(
+            "attachment の filename・contentType は文字列にしてください"
+        )
+    # 上限を超える大きさの base64 は、デコードする前に断る（4 文字で 3 バイト）
+    if len(value["data"]) > (RUN_ATTACHMENT_MAX_BYTES + 2) // 3 * 4:
+        raise _bad_run_input(_attachment_too_large_message())
+    try:
+        data = base64.b64decode(value["data"], validate=True)
+    except (binascii.Error, ValueError) as e:
+        # ASCII 以外の文字は、binascii.Error ではなく ValueError になる
+        raise _bad_run_input("attachment の data が base64 ではありません") from e
+    if not data:
+        raise _bad_run_input("添付ファイルが空です")
+    if len(data) > RUN_ATTACHMENT_MAX_BYTES:
+        raise _bad_run_input(_attachment_too_large_message())
+    return SlotFile(
+        filename or RUN_ATTACHMENT_FALLBACK_FILENAME,
+        content_type or RUN_ATTACHMENT_DEFAULT_TYPE,
+        data,
+    )
+
+
+def _attachment_too_large_message() -> str:
+    """添付ファイルが大きすぎるときの理由を返す。
+
+    Returns
+    -------
+    str
+        上限の MB を含む理由。
+    """
+    return f"添付ファイルは {RUN_ATTACHMENT_MAX_BYTES // (1024 * 1024)} MB までです"
+
+
+def parse_run_history(value: Any) -> SlotFile | None:
+    """試し実行の本文の `history` を、会話履歴のスロット（server-local と同じ JSON）にする。
+
+    Parameters
+    ----------
+    value : Any
+        `[{"role": "USER" または "ASSISTANT", "content": 文章}, ...]`。省略・空は None。
+
+    Returns
+    -------
+    SlotFile | None
+        `histories.json`。省略・空なら None（server-local も、履歴がなければ送らない）。
+
+    Raises
+    ------
+    StudioRunError
+        配列でない・件数が多い・要素の形が違う・本文が長いとき（400）。
+    """
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        raise _bad_run_input("history は {role, content} の配列にしてください")
+    if len(value) > RUN_HISTORY_MAX_COUNT:
+        raise _bad_run_input(f"会話履歴は {RUN_HISTORY_MAX_COUNT} 件までです")
+    histories: list[dict[str, str]] = []
+    for item in value:
+        if not isinstance(item, dict) or item.get("role") not in HISTORY_ROLES:
+            raise _bad_run_input(
+                f"会話履歴の role は {' か '.join(HISTORY_ROLES)} にしてください"
+            )
+        content = item.get("content")
+        if not isinstance(content, str):
+            raise _bad_run_input("会話履歴の content は文字列にしてください")
+        if len(content) > RUN_HISTORY_CONTENT_MAX_LENGTH:
+            raise _bad_run_input(
+                f"会話履歴の 1 件は {RUN_HISTORY_CONTENT_MAX_LENGTH} 文字までです"
+            )
+        histories.append({"role": item["role"], "content": content})
+    if not histories:
+        return None
+    # server-local（to_compact_json）と同じく、区切りに空白を入れない
+    data = json.dumps(histories, ensure_ascii=False, separators=(",", ":"))
+    return SlotFile(
+        RUN_HISTORY_FILENAME, RUN_HISTORY_CONTENT_TYPE, data.encode("utf-8")
+    )
 
 
 class StudioConflictError(ValueError):
@@ -438,7 +580,13 @@ class StudioService:
                 raise StudioNotFoundError(graph_id)
             return mask_secrets(raw)
 
-    async def run(self, graph_id: str, question: str) -> dict[str, Any]:
+    async def run(
+        self,
+        graph_id: str,
+        question: str,
+        attachment: SlotFile | None = None,
+        history: SlotFile | None = None,
+    ) -> dict[str, Any]:
         """保存したワークフローを、質問 1 つで 1 回動かす（画面の試し実行）。
 
         server-local を通さず、サービス ID で呼ばれたときと同じワークフローを動かす。
@@ -452,6 +600,10 @@ class StudioService:
             ワークフローの ID。
         question : str
             質問。
+        attachment : SlotFile | None
+            添付ファイル（server-local の `attachmentfile` と同じく渡す）。
+        history : SlotFile | None
+            会話履歴（server-local の `histories.json` と同じ形）。
 
         Returns
         -------
@@ -479,15 +631,15 @@ class StudioService:
         if graph is None:
             raise StudioNotFoundError(graph_id)
         workflow = self._registry.resolve(graph.service_ids[0], {})
+        inputs = {
+            SLOT_QUESTION: SlotFile("question.txt", "text/plain", text.encode("utf-8"))
+        }
+        if attachment is not None:
+            inputs[SLOT_ATTACHMENT] = attachment
+        if history is not None:
+            inputs[SLOT_HISTORY] = history
         request = WorkflowRequest(
-            service_id=graph.service_ids[0],
-            params={},
-            inputs={
-                SLOT_QUESTION: SlotFile(
-                    "question.txt", "text/plain", text.encode("utf-8")
-                )
-            },
-            stream=None,
+            service_id=graph.service_ids[0], params={}, inputs=inputs, stream=None
         )
         try:
             async with asyncio.timeout(RUN_TIMEOUT_SECONDS):

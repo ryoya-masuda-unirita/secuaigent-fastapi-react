@@ -65,10 +65,14 @@ PROMPT_SEPARATOR = "\n\n"
 TRACE_VALUE_MAX_LENGTH = 4000
 TRACE_TRUNCATED_SUFFIX = "…（以下略）"
 NONE_TEXT = "なし"
+UNKNOWN_TYPE_TEXT = "種類不明"
 PASSED_TEXT = "渡した"
 NOT_PASSED_TEXT = "渡していない"
 CHECKED_BUT_ABSENT_TEXT = "渡す設定（今回の入力にはなし）"
-RAG_ATTACHMENT_TEXT = "渡していない（資料を使って答えるときは送れない）"
+# 移植元の生成AIアダプタも、RAG Context JSON（資料）を使うときはユーザー列のファイルを使わない
+RAG_ATTACHMENT_TEXT = (
+    "渡していない（資料を使って答えるときは、アダプターが添付を使わない）"
+)
 # 受け取った文章をそのまま次に渡すノード
 PASS_THROUGH_TYPES = frozenset({NODE_RETRIEVAL, NODE_BRANCH})
 OPERATOR_TEXTS: Mapping[str, str] = {
@@ -561,12 +565,15 @@ class FlowWorkflow:
         Returns
         -------
         str
-            ファイル名と大きさ。なければ「なし」。
+            ファイル名・種類・大きさ。なければ「なし」。
         """
         attachment = request.inputs.get(SLOT_ATTACHMENT)
         if attachment is None:
             return NONE_TEXT
-        return f"{attachment.filename}（{len(attachment.data)} バイト）"
+        return (
+            f"{attachment.filename}（{attachment.content_type or UNKNOWN_TYPE_TEXT}、"
+            f"{len(attachment.data)} バイト）"
+        )
 
     @staticmethod
     def _slot_text(request: WorkflowRequest, slot_name: str) -> str:
