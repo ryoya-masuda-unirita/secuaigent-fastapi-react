@@ -31,6 +31,7 @@ from generative_ai_core.vector.compensating_constants import (
     LAYER_VECTOR,
     METADATA_COMPENSATING_LAYER,
 )
+from generative_ai_core.vector.schema import embedding_index_name
 
 ROW_ID = "00000000-0000-0000-0000-000000000001"
 ROW_ID_2 = "00000000-0000-0000-0000-000000000002"
@@ -787,6 +788,15 @@ def test_pgroonga_index_name_is_truncated_to_identifier_limit() -> None:
         pgroonga_content_index_name("vector_store")
         == "vector_store_pgroonga_content_idx"
     )
+
+
+def test_hnsw_index_name_is_truncated_to_identifier_limit() -> None:
+    """HNSW の索引名は識別子の上限 63 文字に収まるよう、テーブル名側を削ること"""
+    long_name = "vector_table_name_that_reaches_postgresql_identifier_limit_123"
+    name = embedding_index_name(long_name)
+    assert name == long_name[: 63 - len("_hnsw_idx")] + "_hnsw_idx"
+    assert len(name) == 63
+    assert embedding_index_name("vector_store") == "vector_store_hnsw_idx"
 
 
 def test_jdbc_template_escapes_percent_and_converts_placeholders() -> None:

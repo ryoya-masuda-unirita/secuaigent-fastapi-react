@@ -451,6 +451,28 @@ def vector_schema(environ: Mapping[str, str] | None = None) -> str:
     return safe_identifier(value, VECTOR_SCHEMA_ENV)
 
 
+def suffixed_identifier(table_name: str, suffix: str) -> str:
+    """PostgreSQL の識別子の上限（63 文字）に収まるよう、テーブル名に接尾辞を付ける。
+
+    HNSW 索引（`vector/schema.py`）と PGroonga 索引の名前で同じ切り詰めを使うため、ここにまとめる。
+
+    Parameters
+    ----------
+    table_name : str
+        検証済みのテーブル名。
+    suffix : str
+        接尾辞。
+
+    Returns
+    -------
+    str
+        索引名。63 文字を超える分は、テーブル名側を削る。
+    """
+    if len(table_name) + len(suffix) <= MAX_IDENTIFIER_LENGTH:
+        return table_name + suffix
+    return table_name[: MAX_IDENTIFIER_LENGTH - len(suffix)] + suffix
+
+
 def pgroonga_content_index_name(table_name: str | None) -> str:
     """PGroonga の content インデックス名（移植元 PgVectorPgroongaReadinessResources）。
 
@@ -465,10 +487,7 @@ def pgroonga_content_index_name(table_name: str | None) -> str:
         インデックス名。63 文字を超える分は、テーブル名側を削る。
     """
     table = safe_identifier(table_name, "tableName")
-    if len(table) + len(PGROONGA_CONTENT_INDEX_SUFFIX) <= MAX_IDENTIFIER_LENGTH:
-        return table + PGROONGA_CONTENT_INDEX_SUFFIX
-    keep = MAX_IDENTIFIER_LENGTH - len(PGROONGA_CONTENT_INDEX_SUFFIX)
-    return table[:keep] + PGROONGA_CONTENT_INDEX_SUFFIX
+    return suffixed_identifier(table, PGROONGA_CONTENT_INDEX_SUFFIX)
 
 
 def ensure_age_session(connection: psycopg.Connection[Any]) -> None:
