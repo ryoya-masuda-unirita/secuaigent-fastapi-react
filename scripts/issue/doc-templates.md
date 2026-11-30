@@ -128,4 +128,4 @@
 ## 未確認事項
 ```
 
-スクリーンショットの保存ルールは [naw-pr-workflow](../../naw-pr-workflow/SKILL.md) を参照。
+スクリーンショットの保存ルールは naw-pr-workflow の手順（[Claude Code](../../.claude/skills/naw-pr-workflow/SKILL.md) / [Codex](../../.codex/skills/naw-pr-workflow/SKILL.md)）を参照。

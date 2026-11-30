@@ -71,10 +71,10 @@ gh issue view {番号} --json projectItems --jq '.projectItems | length'
 # 0 の場合は Step 2 が失敗しているので、原因を確認してから再実行する
 
 # Step 3: Issue 開始スクリプトで最新化・ブランチ作成・linked branch 反映・In Progress 移動まで自動化
-bash .claude/skills/naw-issue-workflow/scripts/start_issue.sh issue-{番号}
+bash scripts/issue/start_issue.sh issue-{番号}
 
 # Step 4: docs ディレクトリと 00_チケット内容.md を作成してコミット
-bash .claude/skills/naw-issue-workflow/scripts/scaffold_issue_docs.sh issue-{番号}
+bash scripts/issue/scaffold_issue_docs.sh issue-{番号}
 # 00_チケット内容.md を作成（テンプレート参照）
 git add docs/ && git commit -m "#{番号} issue-{番号} 00_チケット内容.md を作成"
 git push -u origin feature/issue-{番号}
@@ -123,7 +123,7 @@ feature/issue-X
 - `07_gitコミット.md`
 - `08_動作確認.md`
 
-テンプレートと記載ルールは [naw-issue-workflow/references/doc-templates.md](../naw-issue-workflow/references/doc-templates.md) を読むこと（フロントエンド固有の追記は以下）。
+テンプレートと記載ルールは [scripts/issue/doc-templates.md](../../../scripts/issue/doc-templates.md) を読むこと（フロントエンド固有の追記は以下）。
 
 - `02_基本設計.md` の「移植方針」には、`client/.claude/CLAUDE.md` の Angular→React 対応表（NgRx signalStore → TanStack Query/Zustand 等）に沿った変換方針を明記する
 - `03_詳細設計.md` には、参照する Angular テンプレート（`*.component.html`）・移行先の React コンポーネント・使用する Tailwind クラス（`styles.css` のカスタムカラーの移行有無）を具体化する
@@ -182,8 +182,8 @@ code-review 指摘への対応: 🔴 致命的は必ず修正、🟡 注意・�
 [naw-issue-workflow](../naw-issue-workflow/SKILL.md) のスクリプトをそのまま流用する（フロントエンド専用のスクリプトは持たない。ブランチ作成・ドキュメント雛形生成・プロジェクトステータス同期のロジックはバックエンド/フロントエンドで違いがないため）。
 
 ```bash
-bash .claude/skills/naw-issue-workflow/scripts/start_issue.sh issue-12
-bash .claude/skills/naw-issue-workflow/scripts/scaffold_issue_docs.sh issue-12
+bash scripts/issue/start_issue.sh issue-12
+bash scripts/issue/scaffold_issue_docs.sh issue-12
 ```
 
 ## PR / Projects 自動反映

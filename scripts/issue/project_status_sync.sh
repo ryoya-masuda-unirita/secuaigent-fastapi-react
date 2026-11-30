@@ -11,8 +11,8 @@ REPO="${GITHUB_REPOSITORY:-ryoya-masuda-unirita/secuaigent-fastapi-react}"
 usage() {
   cat <<'EOF'
 Usage:
-  bash .claude/skills/naw-issue-workflow/scripts/project_status_sync.sh --issue <number> --status <status>
-  bash .claude/skills/naw-issue-workflow/scripts/project_status_sync.sh --pr <number> --status <status>
+  bash scripts/issue/project_status_sync.sh --issue <number> --status <status>
+  bash scripts/issue/project_status_sync.sh --pr <number> --status <status>
 
 Status:
   Todo

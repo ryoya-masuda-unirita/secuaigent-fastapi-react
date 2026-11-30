@@ -39,7 +39,7 @@ AIはドキュメント作成・設計提案・概念解説・コードレビュ
 
 ### 1. Issue着手・ドキュメント作成（00〜05）
 [naw-frontend-issue-workflow](../naw-frontend-issue-workflow/SKILL.md) と同じ手順・同じテンプレート
-（[doc-templates.md](../naw-issue-workflow/references/doc-templates.md)）で `00_チケット内容.md`〜
+（[doc-templates.md](../../../scripts/issue/doc-templates.md)）で `00_チケット内容.md`〜
 `05_テスト詳細設計.md` を作成する。ただし以下を追加する。
 
 - `01_要件定義.md` に「この対応を通じて学ぶReact概念」の節を追加し、対象Angular実装が使っている

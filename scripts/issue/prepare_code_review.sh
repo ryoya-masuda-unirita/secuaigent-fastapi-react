@@ -4,8 +4,8 @@ set -euo pipefail
 usage() {
   cat <<'EOF'
 Usage:
-  bash .codex/skills/naw-pr-workflow/scripts/prepare_code_review.sh issue-45 [base-branch]
-  bash .codex/skills/naw-pr-workflow/scripts/prepare_code_review.sh issue-45-NAW-1234 [base-branch]
+  bash scripts/issue/prepare_code_review.sh issue-45 [base-branch]
+  bash scripts/issue/prepare_code_review.sh issue-45-NAW-1234 [base-branch]
 
 Outputs:
   ISSUE_DIR=...

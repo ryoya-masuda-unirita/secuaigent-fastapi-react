@@ -218,10 +218,12 @@ src/
 - 用語集（`/glossary` 配下）・データソースは移植元で非表示にした機能のため、ルートもサイドバー項目も作らない
 - i18n 辞書（`public/i18n/ja.json`・`en.json`）は移植元を丸ごと移植済み。**画面の移植でキーを足さない**（移植元にないキーが必要なら、移植元の最新を確認し、辞書ごと移植元に揃える）。React 独自のキーは `AUTH.LOGIN.TENANT_ID_*` だけ
 
-### 画面を足す（未移植の画面を移植する）手順
+### 画面を直す・足す手順
 
-1. `src/routes/index.tsx` で担当画面のパスと import 先（仮ファイル）を確認する。**`routes/index.tsx`・`lib/constants/routes.ts`・`components/layouts/sidebar.tsx`・`lib/constants/layout.ts`・`public/i18n/*` は触らない**
-2. 仮ファイル（例: `src/routes/admin/users/user-list.tsx`）の中身を本物に置き換える。**export 名（例: `AdminUserListPage`）は変えない**（`routes/index.tsx` が名前で遅延読み込みしているため）
+全画面を移植済みで、仮ファイル（`NotPortedPage`）はもうない（#536）。
+
+1. 既存の画面を移植元に合わせて直すときは、`src/routes/index.tsx` で対象のパスと import 先を確認し、その画面のファイル（例: `src/routes/admin/users/user-list.tsx`）だけを直す。**export 名（例: `AdminUserListPage`）は変えない**（`routes/index.tsx` が名前で遅延読み込みしているため）
+2. 移植元に新しい画面（ルート）が増えたときだけ、移植元の `routes.config.ts`・`*.routes.ts` に合わせて、`lib/constants/routes.ts` の `ROUTES`（同じ名前・同じ値）、`routes/index.tsx` の `lazyNamed()` とガード、必要ならサイドバー（`components/layouts/sidebar.tsx`・`lib/constants/layout.ts`）を足す。i18n 辞書は上の「i18n 辞書」の項に従う
 3. 管理画面は `AdminPageShell` で包み、`header` に共通 UI（#278）の `PageHeader` を渡す（移植元の `<app-admin-page-shell [titleKey]="...">` に相当）
 
    ```tsx

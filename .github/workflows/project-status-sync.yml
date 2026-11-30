@@ -23,10 +23,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: 紐づくIssueをReviewへ移動
         env:
+          # PROJECT_PAT の作り方・登録手順は scripts/issue/README.md を参照
           GH_TOKEN: ${{ secrets.PROJECT_PAT }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          bash .codex/skills/naw-issue-workflow/scripts/project_status_sync.sh \
+          bash scripts/issue/project_status_sync.sh \
             --pr "${{ github.event.pull_request.number }}" \
             --status "Review"
 
@@ -38,9 +39,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: 紐づくIssueをDoneへ移動
         env:
+          # PROJECT_PAT の作り方・登録手順は scripts/issue/README.md を参照
           GH_TOKEN: ${{ secrets.PROJECT_PAT }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: |
-          bash .codex/skills/naw-issue-workflow/scripts/project_status_sync.sh \
+          bash scripts/issue/project_status_sync.sh \
             --pr "${{ github.event.pull_request.number }}" \
             --status "Done"
