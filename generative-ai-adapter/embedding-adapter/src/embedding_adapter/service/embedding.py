@@ -1,7 +1,9 @@
-"""埋め込みモデルの作成（移植元 service.EmbeddingSelectorService と service.embedding）。
+"""埋め込みモデルの作成（移植元 service.EmbeddingSelectorService）。
 
 OpenAI・AzureOpenAI・SecuAiGent はどれも core に委譲するため、同じ
-`CoreDelegatingEmbeddingModel` を使う。
+`CoreDelegatingEmbeddingModel` を使う。移植元の service.embedding の
+OpenAIEmbeddingService・AzureOpenAIEmbeddingService は、ここでは選ばれず
+委譲するだけの薄いクラスだったため置かない（#656）。
 """
 
 from embedding_adapter.domain import (
@@ -20,76 +22,6 @@ SUPPORTED_VENDORS = frozenset(
         "Bedrock",  # bedrock-ext
     }
 )
-
-
-class OpenAIEmbeddingService(AbstractEmbeddingModel):
-    """OpenAI の埋め込み。core に委譲する。"""
-
-    def __init__(
-        self,
-        provider: EmbeddingProviderProperties,
-        network: EmbeddingNetworkProperties | None,
-    ) -> None:
-        """委譲先のモデルを作る。
-
-        Parameters
-        ----------
-        provider : EmbeddingProviderProperties
-            プロバイダのプロパティ。
-        network : EmbeddingNetworkProperties | None
-            プロキシ・SSL のプロパティ。
-        """
-        self._delegate = CoreDelegatingEmbeddingModel(provider, network)
-
-    def create_embedding(self, text: str | None) -> list[float]:
-        """テキストを埋め込みベクトルにする。
-
-        Parameters
-        ----------
-        text : str | None
-            テキスト。
-
-        Returns
-        -------
-        list[float]
-            埋め込みベクトル。
-        """
-        return self._delegate.create_embedding(text)
-
-
-class AzureOpenAIEmbeddingService(AbstractEmbeddingModel):
-    """Azure OpenAI の埋め込み。core に委譲する。"""
-
-    def __init__(
-        self,
-        provider: EmbeddingProviderProperties,
-        network: EmbeddingNetworkProperties | None,
-    ) -> None:
-        """委譲先のモデルを作る。
-
-        Parameters
-        ----------
-        provider : EmbeddingProviderProperties
-            プロバイダのプロパティ。
-        network : EmbeddingNetworkProperties | None
-            プロキシ・SSL のプロパティ。
-        """
-        self._delegate = CoreDelegatingEmbeddingModel(provider, network)
-
-    def create_embedding(self, text: str | None) -> list[float]:
-        """テキストを埋め込みベクトルにする。
-
-        Parameters
-        ----------
-        text : str | None
-            テキスト。
-
-        Returns
-        -------
-        list[float]
-            埋め込みベクトル。
-        """
-        return self._delegate.create_embedding(text)
 
 
 class EmbeddingSelectorService:

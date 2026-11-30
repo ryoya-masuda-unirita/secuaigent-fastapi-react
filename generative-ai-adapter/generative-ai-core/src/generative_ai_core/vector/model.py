@@ -149,22 +149,6 @@ class CoreVectorDbPayload:
         """
         return cls(id or "", "", (), "")
 
-    @classmethod
-    def delete_file_unique_id(cls, file_unique_id: str | None) -> "CoreVectorDbPayload":
-        """ファイル ID だけを指定した削除用の内容を作る。
-
-        Parameters
-        ----------
-        file_unique_id : str | None
-            ファイル ID（fileid 列）。
-
-        Returns
-        -------
-        CoreVectorDbPayload
-            削除用の内容。
-        """
-        return cls("", "", (), file_unique_id or "")
-
 
 @dataclass(frozen=True)
 class CoreVectorSearchMatch:

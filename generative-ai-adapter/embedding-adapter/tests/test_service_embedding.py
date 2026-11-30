@@ -1,9 +1,10 @@
 """埋め込みモデルとその設定変換の単体テスト。
 
 移植元 embedding-adapter/src/test の service/EmbeddingSelectorServiceTest、
-service/embedding/（OpenAI・AzureOpenAI の EmbeddingServiceTest）、
 service/core/CoreDelegatingEmbeddingModelTest、
 service/core/EmbeddingCoreConfigurationMapperTest を移したもの。
+service/embedding/（OpenAI・AzureOpenAI の EmbeddingServiceTest）は、対象のクラスを
+置かないため移さない（#656）。
 """
 
 import pytest
@@ -16,11 +17,7 @@ from embedding_adapter.service.core.configuration import (
     resolve_embedding_dimensions,
 )
 from embedding_adapter.service.core.embedding import CoreDelegatingEmbeddingModel
-from embedding_adapter.service.embedding import (
-    AzureOpenAIEmbeddingService,
-    EmbeddingSelectorService,
-    OpenAIEmbeddingService,
-)
+from embedding_adapter.service.embedding import EmbeddingSelectorService
 from generative_ai_core.embedding import (
     CoreEmbeddingRequest,
     CoreEmbeddingResult,
@@ -107,31 +104,6 @@ def test_selector_rejects_unsupported_vendor() -> None:
         )
 
 
-def test_legacy_services_delegate_to_core(monkeypatch: pytest.MonkeyPatch) -> None:
-    """OpenAI・AzureOpenAI の旧サービスが core のモデルに委譲すること"""
-    runtime = CoreEmbeddingRuntime(
-        CoreProviderRuntime.builder()
-        .register(
-            "OpenAI",
-            Capability.EMBEDDING,
-            CoreEmbeddingRequest,
-            lambda request, context: CoreEmbeddingResult.success("", [0.5], "t"),
-        )
-        .build()
-    )
-    delegate = CoreDelegatingEmbeddingModel.from_runtime("OpenAI", None, runtime)
-    open_ai = OpenAIEmbeddingService(
-        _provider("OpenAI", "text-embedding-ada-002"), EmbeddingNetworkProperties()
-    )
-    azure = AzureOpenAIEmbeddingService(
-        _provider("AzureOpenAI", "embedding-model"), EmbeddingNetworkProperties()
-    )
-    monkeypatch.setattr(open_ai, "_delegate", delegate)
-    monkeypatch.setattr(azure, "_delegate", delegate)
-    assert open_ai.create_embedding("x") == [0.5]
-    assert azure.create_embedding("x") == [0.5]
-
-
 def test_secu_ai_gent_access_token_uses_bearer_credential() -> None:
     """SecuAiGent でアクセストークンがあれば Bearer の資格情報になること"""
     credential = _provider("SecuAiGent")
@@ -180,7 +152,7 @@ def test_resolve_embedding_dimensions_uses_default_for_invalid_values() -> None:
 
 
 def test_constructor_accepts_proxy_modes_and_blank_model_name() -> None:
-    """プロキシの各モードと空のモデル名でモデルが作れること"""
+    """プロキシの各モードと空のモデル名でモデルを作っても例外を出さないこと"""
 
     def proxy(mode: int, creds: bool) -> EmbeddingNetworkProperties:
         """プロキシのプロパティを作る。
