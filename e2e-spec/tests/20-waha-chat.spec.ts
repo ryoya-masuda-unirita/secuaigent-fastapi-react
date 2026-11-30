@@ -1,5 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { expect, test } from '../src/fixtures.ts';
 import { ECHO_PROPERTIES, runFixedRag, startAzureMock, startVectorDb, startWaha, WAHA_PORTS, type AzureMock, type VectorDb, type WahaEnv } from '../src/waha-env.ts';
@@ -84,6 +86,19 @@ test.describe('20_Waha!生成AI連携', () => {
         'echo-chat': { outputType: 0, properties: ECHO_PROPERTIES },
       },
     });
+  });
+
+  test('使用中ポートへワークフローを登録しない', async () => {
+    let requests = 0;
+    const other = http.createServer((_req, res) => { requests++; res.writeHead(200).end('[]'); });
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    try {
+      const port = (other.address() as AddressInfo).port;
+      await expect(startWaha({ name: 'collision', port, dbPort: vdb.port, services: {} })).rejects.toThrow();
+      expect(requests).toBe(0);
+    } finally {
+      await new Promise<void>((resolve, reject) => other.close((error) => error ? reject(error) : resolve()));
+    }
   });
 
   test.afterAll(async () => {

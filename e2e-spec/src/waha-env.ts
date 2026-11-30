@@ -266,6 +266,8 @@ export async function startWaha(options: StartWahaOptions): Promise<WahaEnv> {
   const api = await request.newContext({ baseURL: `http://127.0.0.1:${options.port}` });
   const client = new WahaClient(api);
   try {
+    // 自分の子が bind に成功する前に HTTP を送ると、同じポートの別環境に登録してしまう。
+    await waitUntil(async () => logs.includes(`Uvicorn running on http://127.0.0.1:${options.port}`), '', () => logs, child);
     await waitUntil(async () => (await api.get('/admin/workflows')).ok(), '', () => logs, child);
     for (const graph of Object.values(workflows)) {
       const response = await api.post('/admin/workflows', { data: graph });
