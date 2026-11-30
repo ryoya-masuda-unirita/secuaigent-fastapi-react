@@ -9,7 +9,7 @@ import { excelFile, pdfFile, pngFile, unsupportedFile, wordFile, type TestFile }
 import type { SeedUser } from '../src/users.ts';
 
 /**
- * 07_チャット送信（55 項目）。項目書: 25DA61_結合テスト項目書_md/07_チャット送信.md
+ * 07_チャット送信（55 項目）。項目書: e2e-spec/spec-book/07_チャット送信.md
  *
  * 移植元との対応・環境の都合:
  * - 回答の LLM は専用環境のモック（`docker/llm_mock.py`）。質問をそのまま `[echo] <質問>` で返し、受け取ったツール（web 検索）を

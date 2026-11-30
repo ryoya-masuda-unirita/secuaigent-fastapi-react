@@ -13,7 +13,7 @@ import { runSql } from '../src/sql.ts';
 import { pngFile } from '../src/test-files.ts';
 
 /**
- * 11_チャット詳細（77 項目）。項目書: 25DA61_結合テスト項目書_md/11_チャット詳細.md
+ * 11_チャット詳細（77 項目）。項目書: e2e-spec/spec-book/11_チャット詳細.md
  *
  * 移植元との対応・環境の都合:
  * - 回答の LLM は専用環境のモック（`docker/llm_mock.py`）。質問を `[echo] <質問>` で返し、回答のたびに `[mock:call] <通し番号>` を添える。

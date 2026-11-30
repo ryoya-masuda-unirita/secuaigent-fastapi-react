@@ -8,7 +8,7 @@ import type { LoginPage } from '../src/pages/login.page.ts';
 import { createPolicyTenant, deletePolicyTenant, type PolicyTenant } from '../src/pw-tenant.ts';
 
 /**
- * 05_パスワード再設定（38 項目）。項目書: 25DA61_結合テスト項目書_md/05_パスワード再設定.md
+ * 05_パスワード再設定（38 項目）。項目書: e2e-spec/spec-book/05_パスワード再設定.md
  *
  * 移植元との対応:
  * - パスワード設定画面へは、ログイン後にユーザーメニューから進む。初期パスワードのユーザーはログインすると自動でこの画面へ進む

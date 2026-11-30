@@ -28,7 +28,7 @@ import { TRAINING_DATA_PATH, TRAINING_MESSAGES as M, TRAINING_PERIOD_PREFIX } fr
 import { TENANT_ID } from '../src/users.ts';
 
 /**
- * 17_学習データ（47 項目）。項目書: 25DA61_結合テスト項目書_md/17_学習データ.md
+ * 17_学習データ（47 項目）。項目書: e2e-spec/spec-book/17_学習データ.md
  *
  * 移植元との対応:
  * - 専用環境にはローカル API サーバー（Waha! Transformer）が無い。ローカル接続のフォルダでデータの追加・編集・削除・一括同期を

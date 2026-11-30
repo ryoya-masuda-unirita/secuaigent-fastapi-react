@@ -11,7 +11,7 @@ import {
 } from '../src/waha-env.ts';
 
 /**
- * 22_Waha!生成AI検索（2 項目）。項目書: 25DA61_結合テスト項目書_md/22_Waha!生成AI検索.md
+ * 22_Waha!生成AI検索（2 項目）。項目書: e2e-spec/spec-book/22_Waha!生成AI検索.md
  *
  * 項目書は、「一括 学習」を 1 回実行してから、Waha! の検索ジョブを実行して出力ファイルを見る項目。ここでは、このリポジトリの
  * Waha! エミュレーター（waha-emulator/）が埋め込みアダプタ（学習）と検索アダプタ（generative-ai-adapter/retrieval-adapter）を動かすので、

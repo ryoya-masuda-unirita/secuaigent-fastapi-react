@@ -2,7 +2,7 @@
 
 ## 1. Projects を作成する
 
-1. `github.com/<user>/naw-server-fastapi-nextjs` を開く
+1. `github.com/ryoya-masuda-unirita/secuaigent-fastapi-react` を開く（2026-11-25 に `naw-server-fastapi-nextjs` からリネーム）
 2. 「Projects」タブ → 「New project」をクリック
 3. Table ビューでプロジェクトが作成される（テンプレート選択画面は出ない）
 
@@ -25,14 +25,14 @@
 
 「レビュー中」カラムを追加する場合：
 1. ボードの右端「+ Add column」をクリック
-2. カラム名に「In Review」と入力して追加
+2. カラム名に「Review」と入力して追加（`project_status_sync.sh`・`.github/workflows/project-status-sync.yml` はこの名前で探す）
 3. ドラッグで「In Progress」と「Done」の間に移動
 
 ## 3. リポジトリと紐づける
 
 1. Projects の「Settings」（右上の `...` メニュー）を開く
 2. 左メニュー「Manage access」→「Add repository」
-3. `naw-server-fastapi-nextjs` を選択して追加
+3. `secuaigent-fastapi-react` を選択して追加
 
 ## 4. Issue を起票する
 

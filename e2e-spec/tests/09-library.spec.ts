@@ -22,7 +22,7 @@ import { LIBRARY_MESSAGES, LIBRARY_PAGE_SIZE, LibraryPage } from '../src/pages/l
 import { TENANT_ID } from '../src/users.ts';
 
 /**
- * 09_ライブラリ（41 項目）。項目書: 25DA61_結合テスト項目書_md/09_ライブラリ.md
+ * 09_ライブラリ（41 項目）。項目書: e2e-spec/spec-book/09_ライブラリ.md
  *
  * 移植元との対応:
  * - ライブラリはチャットの回答から作る機能。テストのライブラリは API（メッセージ → ライブラリ）で用意し、画面では一覧・編集・削除を操作する

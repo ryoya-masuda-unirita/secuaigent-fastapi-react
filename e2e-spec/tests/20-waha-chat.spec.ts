@@ -5,7 +5,7 @@ import { expect, test } from '../src/fixtures.ts';
 import { ECHO_PROPERTIES, startAzureMock, startWaha, WAHA_PORTS, type AzureMock, type WahaEnv } from '../src/waha-env.ts';
 
 /**
- * 20_Waha!生成AI連携（6 項目）。項目書: 25DA61_結合テスト項目書_md/20_Waha!生成AI連携.md
+ * 20_Waha!生成AI連携（6 項目）。項目書: e2e-spec/spec-book/20_Waha!生成AI連携.md
  *
  * 項目書は、Waha! のジョブ（Windows のファイルを入出力にする）を人が実行して確かめる項目。ここでは、このリポジトリの
  * Waha! エミュレーター（waha-emulator/）が同じ生成AIアダプタ（generative-ai-adapter/）を動かすので、同じジョブを

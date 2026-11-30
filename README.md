@@ -50,6 +50,7 @@ docker exec -i secuaigent-postgres psql -U root -d postgres < onprem/cloud-seed.
 | 移植元の結合テスト項目書どおりに動くか確かめる | [e2e-spec/README.md](./e2e-spec/README.md) |
 | 画面を自動で巡回してバグの疑いを探す | [e2e-explorer/README.md](./e2e-explorer/README.md) |
 | AWS のインフラ（Terraform）・デプロイ | [secuaigent-infra/README.md](./secuaigent-infra/README.md) |
+| Issue・GitHub Projects（ボード）の運用を用意する | [docs/github-projects-setup.md](./docs/github-projects-setup.md) |
 
 コードの置き場所:
 

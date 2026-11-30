@@ -6,7 +6,7 @@ import { PW_RESET_PATH } from '../src/pages/password-reset.page.ts';
 import { SIDEBAR_MESSAGES, SidebarPage } from '../src/pages/sidebar.page.ts';
 
 /**
- * 06_レイアウト（29 項目）。項目書: 25DA61_結合テスト項目書_md/06_レイアウト.md
+ * 06_レイアウト（29 項目）。項目書: e2e-spec/spec-book/06_レイアウト.md
  *
  * 移植元との対応:
  * - 「管理者切替」は画面の文言では「管理者画面に切替」（USER_MENU.SWITCH_TO_ADMIN）。「クレジット確認」は「クレジット利用状況を確認」

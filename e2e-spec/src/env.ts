@@ -7,7 +7,7 @@ export const MODULE_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.u
 export const REPO_ROOT = path.resolve(MODULE_ROOT, '..');
 
 /** 結合テスト項目書（Markdown）のディレクトリ。 */
-export const SPEC_BOOK_DIR = path.join(REPO_ROOT, '25DA61_結合テスト項目書_md');
+export const SPEC_BOOK_DIR = path.join(MODULE_ROOT, 'spec-book');
 
 /** 手元の開発環境（5173/8001）や e2e-explorer（55173/58000）と重ならないポート。 */
 const DEFAULT_FRONTEND_PORT = 55273;

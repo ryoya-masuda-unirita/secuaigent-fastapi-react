@@ -9,7 +9,7 @@ import {
 import { TENANT_NAME_MAX_LENGTH, WORKSPACE_MESSAGES, WorkspacePage } from '../src/pages/workspace.page.ts';
 
 /**
- * 12_ワークスペース設定（16 項目）。項目書: 25DA61_結合テスト項目書_md/12_ワークスペース設定.md
+ * 12_ワークスペース設定（16 項目）。項目書: e2e-spec/spec-book/12_ワークスペース設定.md
  *
  * 移植元との対応:
  * - ワークスペース名はテナント全体で 1 つなので、名前を変えるテストは直列に流し、終わったら元の名前に戻す
