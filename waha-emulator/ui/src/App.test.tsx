@@ -349,7 +349,11 @@ describe('App', () => {
 
     expect(await screen.findByLabelText('回答')).toHaveTextContent('答え');
     expect(mocked.updateWorkflow).toHaveBeenCalledOnce();
-    expect(mocked.runWorkflow).toHaveBeenCalledWith('wf-1', 'こんにちは');
+    expect(mocked.runWorkflow).toHaveBeenCalledWith('wf-1', {
+      question: 'こんにちは',
+      attachment: null,
+      history: [],
+    });
     expect(document.querySelector('[data-node-id="answer"]')).toHaveAttribute(
       'data-status',
       'success',

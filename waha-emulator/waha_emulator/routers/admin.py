@@ -17,6 +17,8 @@ from waha_emulator.studio.service import (
     StudioNotFoundError,
     StudioRunError,
     StudioService,
+    parse_run_attachment,
+    parse_run_history,
 )
 from waha_emulator.studio.validation import GraphError
 from waha_emulator.workflows.registry import WorkflowRegistry
@@ -276,7 +278,9 @@ async def run_workflow(
     graph_id : str
         ワークフローの ID。
     body : Any
-        `{"question": "..."}`。
+        `{"question": "...", "attachment": {...}, "history": [...]}`。`attachment`
+        （`filename`・`contentType`・base64 の `data`）と `history`（`role`・`content`
+        の配列）は省略できる。server-local から呼ばれたときと同じスロットに渡す。
 
     Returns
     -------
@@ -287,13 +291,15 @@ async def run_workflow(
     Raises
     ------
     HTTPException
-        本文が不正・質問が空か長い（400）、ワークフローがない（404）、時間切れ（504）。
+        本文が不正・質問が空か長い・添付ファイルか会話履歴が不正（400）、ワークフローがない（404）、時間切れ（504）。
     """
     question = body.get("question") if isinstance(body, dict) else None
     if not isinstance(question, str):
         raise HTTPException(HTTPStatus.BAD_REQUEST, "question（文字列）が必要です")
     try:
-        return await _service(request).run(graph_id, question)
+        attachment = parse_run_attachment(body.get("attachment"))
+        history = parse_run_history(body.get("history"))
+        return await _service(request).run(graph_id, question, attachment, history)
     except StudioNotFoundError as e:
         raise _not_found() from e
     except StudioRunError as e:

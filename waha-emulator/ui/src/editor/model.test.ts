@@ -15,6 +15,7 @@ import {
   nodeIdsInMessage,
   planConnection,
   removeNodes,
+  runInputReceivers,
   edgeLabel,
   fromFlow,
   isDirty,
@@ -499,5 +500,43 @@ describe('promptPreview', () => {
     expect(promptPreview('直して', '回答の答え', true)).toBe(
       '直して\n\n【元の質問】\n（開始ノードの質問）\n\n【前のノードの出力】\n（回答の答え）',
     );
+  });
+});
+
+describe('runInputReceivers', () => {
+  function llm(id: string, config: { includeAttachment?: boolean; includeHistory?: boolean }) {
+    const n = node(id, 'llm');
+    return { ...n, data: { ...n.data, config: { ...n.data.config, ...config } } };
+  }
+
+  it('添付・会話履歴を渡す生成AI があれば、受け取ると返す', () => {
+    const nodes = [node('start', 'start'), llm('a', { includeAttachment: true, includeHistory: true })];
+
+    expect(runInputReceivers(nodes, [edge('start', 'a')])).toEqual({
+      attachment: true,
+      history: true,
+    });
+  });
+
+  it('チェックがなければ、受け取らないと返す', () => {
+    const nodes = [node('start', 'start'), llm('a', {})];
+
+    expect(runInputReceivers(nodes, [edge('start', 'a')])).toEqual({
+      attachment: false,
+      history: false,
+    });
+  });
+
+  it('資料を使って答える生成AI は、チェックしていても添付を受け取らない', () => {
+    const nodes = [
+      node('start', 'start'),
+      node('ret', 'retrieval'),
+      llm('a', { includeAttachment: true, includeHistory: true }),
+    ];
+
+    expect(runInputReceivers(nodes, [edge('start', 'ret'), edge('ret', 'a')])).toEqual({
+      attachment: false,
+      history: true,
+    });
   });
 });

@@ -12,6 +12,7 @@ import {
   type NodeType,
   type Position,
   type PropertyCatalog,
+  type RunInput,
   type RunResult,
   type WorkflowSummary,
 } from '../api/types';
@@ -266,14 +267,14 @@ export function useEditor() {
 
   /** 試し実行する。未保存の変更があれば、先に保存する（動くのは、保存したもの）。 */
   const run = useCallback(
-    async (question: string) => {
+    async (input: RunInput) => {
       if (!saved || running) return;
       if (dirty && !(await save())) return;
       setRunning(true);
       setRunError(null);
       setRunResult(null);
       try {
-        const result = await api.runWorkflow(saved.id, question);
+        const result = await api.runWorkflow(saved.id, input);
         setRunResult(result);
         if (result.error) {
           const ids = result.steps.filter((s) => s.error).map((s) => s.nodeId);

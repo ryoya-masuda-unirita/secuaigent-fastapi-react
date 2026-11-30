@@ -1,14 +1,37 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
-import type { NodeType, RunResult, RunValue } from '../api/types';
-import { answerOf } from '../editor/answer';
-import { NODE_LABELS } from '../editor/model';
-import { AlertIcon, CheckIcon, CloseIcon, PlayIcon, SpinnerIcon } from './icons';
+import type { HistoryRole, HistoryTurn, NodeType, RunInput, RunResult, RunValue } from '../api/types';
+import { answerOf, imageExplanationsOf } from '../editor/answer';
+import { NODE_LABELS, type RunInputReceivers } from '../editor/model';
+import {
+  AlertIcon,
+  CheckIcon,
+  CloseIcon,
+  PaperclipIcon,
+  PlayIcon,
+  PlusIcon,
+  SpinnerIcon,
+  TrashIcon,
+} from './icons';
 import { NODE_STYLES, tint } from './nodeStyle';
 
 const MAX_QUESTION_LENGTH = 4000;
 /** これより長い値は、たたんで見せる（長い資料・JSON で、一覧が読みにくくならないように）。 */
 const LONG_VALUE_LENGTH = 200;
+/** 試し実行の添付ファイルの上限（エミュレーターの RUN_ATTACHMENT_MAX_BYTES と同じ）。 */
+const BYTES_PER_KB = 1024;
+const MAX_ATTACHMENT_MB = 20;
+const MAX_ATTACHMENT_BYTES = MAX_ATTACHMENT_MB * BYTES_PER_KB * BYTES_PER_KB;
+/** 選べるファイル（移植元のチャット画面が添付できる形式と同じ）。 */
+const ATTACHMENT_ACCEPT = 'image/*,.pdf,.docx,.xlsx,.pptx,.txt,.md,.csv,.xml,.html';
+/** 会話履歴の件数・1 件の長さの上限（エミュレーターと同じ）。 */
+const MAX_HISTORY_TURNS = 50;
+const MAX_HISTORY_CONTENT_LENGTH = 4000;
+const ROLE_LABELS: Record<HistoryRole, string> = { USER: 'ユーザー', ASSISTANT: 'アシスタント' };
+const NO_ATTACHMENT_RECEIVER_TEXT =
+  '添付ファイルを受け取る生成AI ノードがありません。生成AI の「添付ファイルを渡す」をチェックしてください（資料を使って答える生成AI には渡せません）。';
+const NO_HISTORY_RECEIVER_TEXT =
+  '会話履歴を受け取る生成AI ノードがありません。生成AI の「会話履歴を渡す」をチェックしてください。';
 
 interface Props {
   /** 未保存の変更があるとき（試し実行の前に保存する）。 */
@@ -16,10 +39,176 @@ interface Props {
   running: boolean;
   result: RunResult | null;
   error: string | null;
-  onRun: (question: string) => void;
+  /** 添付ファイル・会話履歴を受け取る生成AI ノードがあるか（なければ注意を出す）。 */
+  receivers?: RunInputReceivers;
+  onRun: (input: RunInput) => void;
   onClose: () => void;
   /** 記録のノードを、キャンバスで選ぶ。 */
   onSelectNode: (id: string) => void;
+}
+
+/** ファイルの大きさを、読みやすい単位にする。 */
+function formatBytes(bytes: number): string {
+  if (bytes < BYTES_PER_KB) return `${bytes} B`;
+  if (bytes < BYTES_PER_KB * BYTES_PER_KB) return `${(bytes / BYTES_PER_KB).toFixed(1)} KB`;
+  return `${(bytes / BYTES_PER_KB / BYTES_PER_KB).toFixed(1)} MB`;
+}
+
+const ALL_RECEIVERS: RunInputReceivers = { attachment: true, history: true };
+
+function Notice({ children }: { children: string }) {
+  return (
+    <p className="flex items-start gap-2 rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-200">
+      <AlertIcon size={13} className="mt-0.5 shrink-0" />
+      {children}
+    </p>
+  );
+}
+
+/** 試し実行で送る添付ファイル（1 件）を選ぶ欄。 */
+function AttachmentField({
+  file,
+  onChange,
+}: {
+  file: File | null;
+  onChange: (file: File | null) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [rejected, setRejected] = useState<string | null>(null);
+  const select = (next: File | null) => {
+    setRejected(null);
+    onChange(next);
+  };
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center gap-2">
+        <span className="text-xs font-semibold text-fg">添付ファイル</span>
+        <span className="text-[11px] text-faint">1 件・{MAX_ATTACHMENT_MB} MB まで</span>
+      </div>
+      <input
+        ref={inputRef}
+        type="file"
+        aria-label="試し実行の添付ファイル"
+        accept={ATTACHMENT_ACCEPT}
+        className="hidden"
+        onChange={(event) => {
+          const picked = event.target.files?.[0] ?? null;
+          // 同じファイルを選び直しても onChange が起きるよう、選んだ値を空にしておく
+          event.target.value = '';
+          if (!picked) return;
+          // 送れないファイルは選ばず、前に選んだファイルも外す（どれが送られるか迷わないように）
+          if (picked.size === 0 || picked.size > MAX_ATTACHMENT_BYTES) {
+            onChange(null);
+            setRejected(
+              picked.size === 0
+                ? `${picked.name} は空です。中身のあるファイルを選んでください`
+                : `${picked.name} は ${formatBytes(picked.size)} です。${MAX_ATTACHMENT_MB} MB までのファイルを選んでください`,
+            );
+            return;
+          }
+          select(picked);
+        }}
+      />
+      {file ? (
+        <div className="flex items-center gap-2 rounded-lg border border-line bg-subtle px-3 py-2 text-xs">
+          <PaperclipIcon size={13} className="shrink-0 text-primary" />
+          <span aria-label="選んだ添付ファイル" className="min-w-0 flex-1 truncate text-fg">
+            {file.name}
+            <span className="ml-1.5 text-muted">
+              （{file.type || '種類不明'}、{formatBytes(file.size)}）
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => select(null)}
+            aria-label="添付ファイルを外す"
+            className="rounded p-1 text-muted hover:bg-surface hover:text-fg"
+          >
+            <CloseIcon size={12} />
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-line-strong px-3 py-2 text-xs text-muted hover:border-primary hover:text-primary"
+        >
+          <PaperclipIcon size={13} />
+          ファイルを選ぶ（画像・PDF・Office・テキスト）
+        </button>
+      )}
+      {rejected && (
+        <p role="alert" className="text-xs text-red-600 dark:text-red-300">
+          {rejected}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** 試し実行で送る会話履歴（これより前のやり取り）を書く欄。 */
+function HistoryField({
+  turns,
+  onChange,
+}: {
+  turns: HistoryTurn[];
+  onChange: (turns: HistoryTurn[]) => void;
+}) {
+  const update = (index: number, change: Partial<HistoryTurn>) =>
+    onChange(turns.map((turn, i) => (i === index ? { ...turn, ...change } : turn)));
+  const nextRole: HistoryRole = turns[turns.length - 1]?.role === 'USER' ? 'ASSISTANT' : 'USER';
+  return (
+    // 開閉は利用者に任せる（件数に結び付けると、全部消したときに勝手に閉じる）
+    <details className="group space-y-2">
+      <summary className="cursor-pointer text-xs font-semibold text-fg">
+        会話履歴（{turns.length} 件）
+        <span className="ml-1.5 font-normal text-faint">これより前のやり取り</span>
+      </summary>
+      <ol aria-label="会話履歴" className="mt-2 space-y-2">
+        {turns.map((turn, index) => (
+          <li key={index} className="flex items-start gap-2">
+            <select
+              aria-label={`会話履歴 ${index + 1} の役割`}
+              value={turn.role}
+              onChange={(event) => update(index, { role: event.target.value as HistoryRole })}
+              className="rounded-md border border-line bg-subtle px-1.5 py-1.5 text-xs text-fg"
+            >
+              {(Object.keys(ROLE_LABELS) as HistoryRole[]).map((role) => (
+                <option key={role} value={role}>
+                  {ROLE_LABELS[role]}
+                </option>
+              ))}
+            </select>
+            <textarea
+              aria-label={`会話履歴 ${index + 1} の本文`}
+              value={turn.content}
+              rows={1}
+              maxLength={MAX_HISTORY_CONTENT_LENGTH}
+              onChange={(event) => update(index, { content: event.target.value })}
+              className="min-w-0 flex-1 resize-y rounded-md border border-line bg-subtle px-2 py-1.5 text-xs text-fg focus:border-primary focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => onChange(turns.filter((_, i) => i !== index))}
+              aria-label={`会話履歴 ${index + 1} を消す`}
+              className="rounded p-1.5 text-muted hover:bg-subtle hover:text-red-600"
+            >
+              <TrashIcon size={12} />
+            </button>
+          </li>
+        ))}
+      </ol>
+      <button
+        type="button"
+        disabled={turns.length >= MAX_HISTORY_TURNS}
+        onClick={() => onChange([...turns, { role: nextRole, content: '' }])}
+        className="mt-1 inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-primary hover:bg-subtle disabled:opacity-50"
+      >
+        <PlusIcon size={12} />
+        発言を足す
+      </button>
+    </details>
+  );
 }
 
 function Value({ item }: { item: RunValue }) {
@@ -59,10 +248,24 @@ function TypeIcon({ type }: { type: NodeType }) {
 }
 
 /** 下からせり出す、試し実行のパネル。質問を送り、ノードごとの入力・出力を時系列で見る。 */
-export function RunPanel({ dirty, running, result, error, onRun, onClose, onSelectNode }: Props) {
+export function RunPanel({
+  dirty,
+  running,
+  result,
+  error,
+  receivers = ALL_RECEIVERS,
+  onRun,
+  onClose,
+  onSelectNode,
+}: Props) {
   const [question, setQuestion] = useState('');
+  const [attachment, setAttachment] = useState<File | null>(null);
+  const [history, setHistory] = useState<HistoryTurn[]>([]);
   const disabled = running || question.trim() === '';
   const failure = error ?? result?.error ?? null;
+  const hasHistory = history.some((turn) => turn.content.trim() !== '');
+  const explanations = result?.output != null ? imageExplanationsOf(result.output) : [];
+  const submit = () => onRun({ question, attachment, history });
 
   return (
     <section
@@ -96,15 +299,19 @@ export function RunPanel({ dirty, running, result, error, onRun, onClose, onSele
             onKeyDown={(event) => {
               if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !disabled) {
                 event.preventDefault();
-                onRun(question);
+                submit();
               }
             }}
             className="w-full resize-none rounded-xl border border-line bg-subtle px-3 py-2.5 text-sm text-fg placeholder:text-faint focus:border-primary focus:bg-surface focus:outline-none"
           />
+          <AttachmentField file={attachment} onChange={setAttachment} />
+          {attachment && !receivers.attachment && <Notice>{NO_ATTACHMENT_RECEIVER_TEXT}</Notice>}
+          <HistoryField turns={history} onChange={setHistory} />
+          {hasHistory && !receivers.history && <Notice>{NO_HISTORY_RECEIVER_TEXT}</Notice>}
           <button
             type="button"
             disabled={disabled}
-            onClick={() => onRun(question)}
+            onClick={submit}
             className="inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white shadow-sm hover:bg-primary-hover disabled:opacity-50"
           >
             {running ? <SpinnerIcon size={14} className="animate-spin" /> : <PlayIcon size={13} />}
@@ -136,6 +343,19 @@ export function RunPanel({ dirty, running, result, error, onRun, onClose, onSele
               >
                 {answerOf(result.output)}
               </p>
+              {explanations.length > 0 && (
+                <div aria-label="画像説明" className="mt-2 space-y-1">
+                  <div className="text-xs font-semibold text-fg">
+                    画像説明（{explanations.length} 件）
+                  </div>
+                  {explanations.map((item, index) => (
+                    <Value
+                      key={`${item.sourceHint}-${index}`}
+                      item={{ label: item.sourceHint || `画像 ${index + 1}`, value: item.caption }}
+                    />
+                  ))}
+                </div>
+              )}
               <details className="mt-2 text-xs text-muted">
                 <summary className="cursor-pointer">SecuAiGent に返す出力のすべて</summary>
                 <pre className="mt-1 rounded-md bg-subtle p-2 whitespace-pre-wrap">

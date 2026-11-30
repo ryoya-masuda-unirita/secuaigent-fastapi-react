@@ -152,6 +152,30 @@ export interface RunStep {
   error?: string;
 }
 
+/** 会話履歴の発言の役割（server-local が送る histories.json と同じ）。 */
+export type HistoryRole = 'USER' | 'ASSISTANT';
+
+/** 会話履歴の 1 件。 */
+export interface HistoryTurn {
+  role: HistoryRole;
+  content: string;
+}
+
+/** 試し実行で送るもの。添付ファイル・会話履歴は、server-local から呼ばれたときと同じ形で渡る。 */
+export interface RunInput {
+  question: string;
+  attachment?: File | null;
+  history?: HistoryTurn[];
+}
+
+/** 生成AI の回答の画像説明（IMAGE_EXPLANATION_MODE が 1・2 のとき）。 */
+export interface ImageExplanation {
+  /** 1: 埋め込み画像、2: ページ全体。 */
+  type: number;
+  caption: string;
+  sourceHint: string;
+}
+
 /** 試し実行の結果。ノードが失敗したときは、error と、そこまでの steps が入る。 */
 export interface RunResult {
   output: string | null;

@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { RunResult } from '../api/types';
-import { answerOf } from '../editor/answer';
+import { answerOf, imageExplanationsOf } from '../editor/answer';
 import { RunPanel } from './RunPanel';
 
 const OK_RESULT: RunResult = {
@@ -53,7 +53,7 @@ describe('RunPanel', () => {
     await userEvent.type(screen.getByLabelText('試し実行の質問'), '旅費は？');
     await userEvent.click(screen.getByRole('button', { name: '試し実行' }));
 
-    expect(onRun).toHaveBeenCalledWith('旅費は？');
+    expect(onRun).toHaveBeenCalledWith({ question: '旅費は？', attachment: null, history: [] });
   });
 
   it('未保存の変更があるときは「保存して試し実行」にし、理由を出す', () => {
@@ -147,5 +147,137 @@ describe('RunPanel', () => {
     await userEvent.click(screen.getByRole('button', { name: '試し実行を閉じる' }));
 
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('添付ファイルを選ぶと名前と大きさを出し、試し実行で一緒に送る。外せる', async () => {
+    const { onRun } = setup();
+    const file = new File(['abc'], 'shapes.png', { type: 'image/png' });
+
+    await userEvent.upload(screen.getByLabelText('試し実行の添付ファイル'), file);
+    expect(screen.getByLabelText('選んだ添付ファイル')).toHaveTextContent('shapes.png（image/png、3 B）');
+    await userEvent.type(screen.getByLabelText('試し実行の質問'), '何の絵？');
+    await userEvent.click(screen.getByRole('button', { name: '試し実行' }));
+
+    expect(onRun).toHaveBeenCalledWith({ question: '何の絵？', attachment: file, history: [] });
+    await userEvent.click(screen.getByRole('button', { name: '添付ファイルを外す' }));
+    expect(screen.queryByLabelText('選んだ添付ファイル')).not.toBeInTheDocument();
+  });
+
+  it('20 MB を超えるファイルは選ばず、理由を出す', async () => {
+    setup();
+    const file = new File(['x'], 'big.pdf', { type: 'application/pdf' });
+    Object.defineProperty(file, 'size', { value: 20 * 1024 * 1024 + 1 });
+
+    await userEvent.upload(screen.getByLabelText('試し実行の添付ファイル'), file);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('20 MB までのファイルを選んでください');
+    expect(screen.queryByLabelText('選んだ添付ファイル')).not.toBeInTheDocument();
+  });
+
+  it('送れないファイルを選び直すと、前のファイルも外れる。空のファイルも選ばない', async () => {
+    const { onRun } = setup();
+    const input = screen.getByLabelText('試し実行の添付ファイル');
+
+    await userEvent.upload(input, new File(['abc'], 'a.png', { type: 'image/png' }));
+    await userEvent.upload(input, new File([], 'empty.txt', { type: 'text/plain' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('empty.txt は空です');
+    expect(screen.queryByLabelText('選んだ添付ファイル')).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText('試し実行の質問'), 'x');
+    await userEvent.click(screen.getByRole('button', { name: '試し実行' }));
+    expect(onRun).toHaveBeenCalledWith({ question: 'x', attachment: null, history: [] });
+    // 選び直すと、理由は消える
+    await userEvent.upload(input, new File(['abc'], 'b.png', { type: 'image/png' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('会話履歴を全部消しても、欄は開いたまま', async () => {
+    setup();
+
+    await userEvent.click(screen.getByText(/会話履歴（0 件）/));
+    await userEvent.click(screen.getByRole('button', { name: '発言を足す' }));
+    await userEvent.click(screen.getByRole('button', { name: '会話履歴 1 を消す' }));
+
+    expect(screen.getByText(/会話履歴（0 件）/).closest('details')).toHaveAttribute('open');
+  });
+
+  it('会話履歴の発言を足して書くと、役割と本文を送る。役割は交互に並ぶ', async () => {
+    const { onRun } = setup();
+
+    await userEvent.click(screen.getByText(/会話履歴（0 件）/));
+    await userEvent.click(screen.getByRole('button', { name: '発言を足す' }));
+    await userEvent.click(screen.getByRole('button', { name: '発言を足す' }));
+    await userEvent.type(screen.getByLabelText('会話履歴 1 の本文'), '私は田中です');
+    await userEvent.type(screen.getByLabelText('会話履歴 2 の本文'), 'こんにちは、田中さん');
+    await userEvent.type(screen.getByLabelText('試し実行の質問'), '私の名前は？');
+    await userEvent.click(screen.getByRole('button', { name: '試し実行' }));
+
+    expect(onRun).toHaveBeenCalledWith({
+      question: '私の名前は？',
+      attachment: null,
+      history: [
+        { role: 'USER', content: '私は田中です' },
+        { role: 'ASSISTANT', content: 'こんにちは、田中さん' },
+      ],
+    });
+  });
+
+  it('添付・会話履歴を受け取る生成AI がなければ、注意を出す', async () => {
+    setup({ receivers: { attachment: false, history: false } });
+
+    await userEvent.upload(
+      screen.getByLabelText('試し実行の添付ファイル'),
+      new File(['x'], 'a.txt', { type: 'text/plain' }),
+    );
+    await userEvent.click(screen.getByText(/会話履歴（0 件）/));
+    await userEvent.click(screen.getByRole('button', { name: '発言を足す' }));
+    await userEvent.type(screen.getByLabelText('会話履歴 1 の本文'), 'x');
+
+    expect(screen.getByText(/添付ファイルを受け取る生成AI ノードがありません/)).toBeInTheDocument();
+    expect(screen.getByText(/会話履歴を受け取る生成AI ノードがありません/)).toBeInTheDocument();
+  });
+
+  it('受け取る生成AI があれば、注意を出さない', async () => {
+    setup({ receivers: { attachment: true, history: true } });
+
+    await userEvent.upload(
+      screen.getByLabelText('試し実行の添付ファイル'),
+      new File(['x'], 'a.txt', { type: 'text/plain' }),
+    );
+
+    expect(screen.queryByText(/受け取る生成AI ノードがありません/)).not.toBeInTheDocument();
+  });
+
+  it('回答に画像説明があれば出す', () => {
+    setup({
+      result: {
+        output: JSON.stringify({
+          answer: '赤い円です',
+          imageExplanations: [{ type: 2, caption: '赤い円と青い四角', sourceHint: 'PDFの1ページ目.png' }],
+        }),
+        error: null,
+        steps: [],
+      },
+    });
+
+    expect(screen.getByLabelText('画像説明')).toHaveTextContent(
+      /画像説明（1 件）.*PDFの1ページ目.png: 赤い円と青い四角/s,
+    );
+  });
+});
+
+describe('imageExplanationsOf', () => {
+  it('形の合う画像説明だけを取り出す', () => {
+    const output = JSON.stringify({
+      answer: 'a',
+      imageExplanations: [{ type: 1, caption: 'c', sourceHint: 's' }, { caption: 1 }],
+    });
+
+    expect(imageExplanationsOf(output)).toEqual([{ type: 1, caption: 'c', sourceHint: 's' }]);
+  });
+
+  it('JSON でない・画像説明がないときは空', () => {
+    expect(imageExplanationsOf('本文だけ')).toEqual([]);
+    expect(imageExplanationsOf('{"answer":"a"}')).toEqual([]);
   });
 });

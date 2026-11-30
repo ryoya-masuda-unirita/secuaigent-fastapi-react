@@ -1,3 +1,4 @@
+import base64
 import copy
 import re
 from collections.abc import AsyncIterator
@@ -457,3 +458,138 @@ async def test_run_response_never_contains_the_api_key(
     response = await admin.post(f"{ADMIN}/polish/run", json={"question": "x"})
 
     assert "real-secret" not in response.text
+
+
+def _attachment_flow(*, include_attachment: bool = True) -> dict[str, Any]:
+    """下書きのノードで、添付ファイル・会話履歴を渡す推敲のワークフローを作る。
+
+    Parameters
+    ----------
+    include_attachment : bool
+        下書きのノードの「添付ファイルを渡す」。
+
+    Returns
+    -------
+    dict[str, Any]
+        保存の形の定義。
+    """
+    data = flow_data("polish")
+    data["nodes"][1]["config"].update(
+        includeAttachment=include_attachment, includeHistory=True
+    )
+    return data
+
+
+def _values(step: dict[str, Any], key: str) -> dict[str, str]:
+    """試し実行の記録の 1 ステップから、ラベル → 値を取り出す。
+
+    Parameters
+    ----------
+    step : dict[str, Any]
+        記録の 1 ステップ。
+    key : str
+        `inputs` か `outputs`。
+
+    Returns
+    -------
+    dict[str, str]
+        ラベル → 値。
+    """
+    return {item["label"]: item["value"] for item in step[key]}
+
+
+async def test_run_passes_attachment_and_history_to_llm(
+    admin: httpx.AsyncClient,
+) -> None:
+    """試し実行で送った添付ファイル・会話履歴が、渡す設定の生成AI に渡ること"""
+    await admin.post(ADMIN, json=_attachment_flow())
+    body = {
+        "question": "添付を読んで",
+        "attachment": {
+            "filename": "memo.txt",
+            "contentType": "text/plain",
+            "data": base64.b64encode("予約番号は SK-7731".encode()).decode(),
+        },
+        "history": [
+            {"role": "USER", "content": "こんにちは"},
+            {"role": "ASSISTANT", "content": "ご用件は？"},
+        ],
+    }
+
+    response = await admin.post(f"{ADMIN}/polish/run", json=body)
+
+    assert response.status_code == 200
+    start, draft, polish, _ = response.json()["steps"]
+    assert _values(start, "outputs")["添付ファイル"] == (
+        f"memo.txt（text/plain、{len('予約番号は SK-7731'.encode())} バイト）"
+    )
+    assert _values(start, "outputs")["会話履歴"] == (
+        '[{"role":"USER","content":"こんにちは"},'
+        '{"role":"ASSISTANT","content":"ご用件は？"}]'
+    )
+    assert _values(draft, "inputs")["添付ファイル"] == "渡した"
+    assert _values(draft, "inputs")["会話履歴"] == "渡した"
+    # 渡さない設定のノードには渡らない
+    assert _values(polish, "inputs")["添付ファイル"] == "渡していない"
+
+
+async def test_run_without_attachment_records_none(admin: httpx.AsyncClient) -> None:
+    """添付ファイル・会話履歴を省くと、今までどおり質問だけで動き「なし」と記録すること"""
+    await admin.post(ADMIN, json=_attachment_flow())
+
+    response = await admin.post(
+        f"{ADMIN}/polish/run", json={"question": "x", "attachment": None, "history": []}
+    )
+
+    assert response.status_code == 200
+    start = response.json()["steps"][0]
+    assert _values(start, "outputs")["添付ファイル"] == "なし"
+    assert _values(start, "outputs")["会話履歴"] == "なし"
+
+
+@pytest.mark.parametrize(
+    "attachment",
+    [
+        "memo.txt",
+        {"filename": "a.txt"},
+        {"filename": 1, "data": "eA=="},
+        {"filename": "a.txt", "data": "これは base64 ではない"},
+        {"filename": "a.txt", "data": ""},
+        {"filename": "a.txt", "data": "A" * (28 * 1024 * 1024)},
+    ],
+)
+async def test_run_rejects_invalid_attachment_with_400(
+    admin: httpx.AsyncClient, attachment: object
+) -> None:
+    """形が違う・base64 でない・空・大きすぎる添付ファイルは、動かさずに 400 になること"""
+    await admin.post(ADMIN, json=_attachment_flow())
+
+    response = await admin.post(
+        f"{ADMIN}/polish/run", json={"question": "x", "attachment": attachment}
+    )
+
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize(
+    "history",
+    [
+        {"role": "USER", "content": "x"},
+        [{"role": "SYSTEM", "content": "x"}],
+        [{"role": "USER", "content": 1}],
+        ["こんにちは"],
+        [{"role": "USER", "content": "あ" * 4001}],
+        [{"role": "USER", "content": "x"}] * 51,
+    ],
+)
+async def test_run_rejects_invalid_history_with_400(
+    admin: httpx.AsyncClient, history: object
+) -> None:
+    """配列でない・役割が違う・本文が文字列でない・長すぎる・多すぎる会話履歴は 400 になること"""
+    await admin.post(ADMIN, json=_attachment_flow())
+
+    response = await admin.post(
+        f"{ADMIN}/polish/run", json={"question": "x", "history": history}
+    )
+
+    assert response.status_code == 400
