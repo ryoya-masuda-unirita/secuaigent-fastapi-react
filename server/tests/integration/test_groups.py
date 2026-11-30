@@ -25,8 +25,8 @@ from tests.integration.factories import (
     create_active_subscription,
     create_plan,
     create_tenant,
-    create_user,
 )
+from tests.integration import group_fixtures as _group_fixtures
 
 
 @pytest.fixture
@@ -35,33 +35,13 @@ async def tenant(session: AsyncSession) -> Tenant:
     return await create_tenant(session, "tenant-groups-test", name="Groups Test Tenant")
 
 
-@pytest.fixture
-async def other_user(session: AsyncSession, tenant: Tenant) -> User:
-    """テスト用一般ユーザー（未所属想定）"""
-    return await create_user(session, tenant.id, "other-test", "Other")
+other_user = _group_fixtures.other_user
 
 
-@pytest.fixture
-async def group(session: AsyncSession, tenant: Tenant) -> Group:
-    """テスト用グループ"""
-    g = Group(tenant_id=tenant.id, name="Test Group")
-    session.add(g)
-    await session.commit()
-    await session.refresh(g)
-    return g
+group = _group_fixtures.group
 
 
-@pytest.fixture
-async def group_with_admin_member(
-    session: AsyncSession, tenant: Tenant, group: Group, member_user: User
-) -> Group:
-    """member_userをグループ内管理者として所属させたグループ"""
-    gu = GroupUser(
-        group_id=group.id, tenant_id=tenant.id, user_id=member_user.id, is_admin=True
-    )
-    session.add(gu)
-    await session.commit()
-    return group
+group_with_admin_member = _group_fixtures.group_with_admin_member
 
 
 @pytest.fixture
