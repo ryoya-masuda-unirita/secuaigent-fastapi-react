@@ -55,8 +55,8 @@ curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
 ## 画面で組んだワークフローを、server-local から呼ぶ
 
 1. http://127.0.0.1:18092 を開く。ノードと線でワークフローを組む画面
-2. 「新しいワークフロー」で ID・名前・サービス ID（例: `my-chat`）・ひな形（普通のチャットなど）を選んで作成する。生成AI ノードを選び、右のパネルの「接続先」で VENDOR を `AWS Bedrock（Claude）` にする（URL・モデル名・API キーの `${BEDROCK_API_KEY}` が入る）。指示を書いて `保存` する。線を引けば前のノードの出力が次に渡る（`{{…}}` は書かない）。右上の「試し実行」で、ノードごとの入力・出力を見られる
-3. server-local の `assistantId` に、そのサービス ID を指定して呼ぶ。保存したワークフローは、再起動なしで、そのサービス ID で動く
+2. 「新しいワークフロー」で ID・名前・サービス ID（例: `my-chat`）・ひな形（普通のチャット・下書き → 推敲・RAG チャット・根拠チェック付き RAG）を選んで作成する。キャンバスの左上の「はじめの手順」が、次にやること（接続先・保存・試し実行・SecuAiGent から呼ぶ）を済んだかどうか付きで出す。生成AI ノードを選び、右のパネルの「接続先」で VENDOR を `AWS Bedrock（Claude）` にする（URL・モデル名・API キーの `${BEDROCK_API_KEY}` が入る）。指示を書いて `保存` する。線を引けば前のノードの出力が次に渡る（`{{…}}` は書かない）。右上の「試し実行」で、ノードごとの入力・出力を見られる
+3. server-local の `assistantId` に、そのサービス ID を指定して呼ぶ（クラウドの画面からは、アシスタントの「サービスID」に入れる）。保存したワークフローは、再起動なしで、そのサービス ID で動く。どの定義で動いたかは、画面の「サービス ID を調べる」の最近の呼び出しで分かる
 
 ```bash
 curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
@@ -65,7 +65,7 @@ curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
 ```
 
 - 保存したワークフローは、オンプレの DB（`secuaigent-onprem-db` の `waha` スキーマ）に入る（#644）。エミュレーターを作り直しても残る。`docker compose down -v` は DB の volume も消すので消える。下の「ワークフローの保存先（DB）」
-- 設定ファイル（`WAHA_WORKFLOWS_FILE`）と同じサービス ID を保存すると、保存したほうが優先される。削除すると、設定ファイルの定義に戻る。詳細は [waha-emulator の README](../waha-emulator/README.md#ノードと線で組んだワークフロー管理用-api)
+- 設定ファイル（`WAHA_WORKFLOWS_FILE`）と同じサービス ID を保存すると、保存したほうが優先される。削除すると、設定ファイルの定義に戻る。優先順位とクラウド側との結びつきは下の「[サービス ID とモデルの設定](#サービス-id-とモデルの設定保存場所優先順位結びつき)」
 - エミュレーターを作り直しても（`docker compose up -d --build waha-emulator` など）、画面の再起動は要らない
 - 版 2（`{{…}}` で値を渡す形式。#629 より前に画面で保存したもの）は読み込まれない。画面の一覧に「開けません」と出るので、削除して版 3 で作り直す（消す前の定義は `waha.workflow_history` に残る）
 
@@ -111,6 +111,52 @@ docker exec secuaigent-onprem-db psql -U secuaigent_onprem -d secuaigent_onprem 
 - 別のサイトのページからの書き込み（`Origin` が画面と違うリクエスト）は、画面のサーバー（nginx）が 403 にする
 - `curl` など `Origin` を付けないものは通る
 
+## サービス ID とモデルの設定（保存場所・優先順位・結びつき）
+
+SECURE のアシスタント・学習先フォルダがどのワークフロー・どのモデル（VENDOR・MODEL_NAME）で動くかは、**サービス ID** だけで結びつく（#635・#642）。呼ぶ側（クラウド）と呼ばれる側（エミュレーター）に別々に保存され、どちらの画面からも相手は見えない。**一致しないとエラーにならず、既定のワークフローで動く**。
+
+### 呼ぶ側: クラウド（SecuAiGent）に入れる場所
+
+| 用途 | 画面・項目 | クラウドの DB（`secuaigent-postgres`） |
+|---|---|---|
+| チャット | ワークスペース管理 → アシスタント で、接続サーバー「セキュア」を選ぶと出る「サービスID」 | `assistants_endpoints.model` |
+| 学習 | ワークスペース管理 → 学習データ → 学習先フォルダの「学習データ学習用サービスID」 | `indexes.add` |
+| 同期 | 同「学習データ取得用サービスID」 | `indexes.get` |
+| 削除 | 同「学習データ削除用サービスID」 | `indexes.delete` |
+
+- server-local は、受け取ったサービス ID をそのまま Waha!（エミュレーター）の execute に渡す。server-local の DB（SQLite `/app/data/nawdb.sqlite3`）にはモデルの情報はない
+- クラウドの DB にもモデルの情報はなく、サービス ID しかない
+
+```bash
+docker exec secuaigent-postgres psql -U root -d postgres \
+  -c 'SELECT assistant_id, model FROM assistants_endpoints' \
+  -c 'SELECT id, name, add, get, delete FROM indexes'
+```
+
+### 呼ばれる側: エミュレーターが定義を選ぶ順（上ほど優先）
+
+| 順 | 定義 | 保存場所 | モデルの設定 |
+|---|---|---|---|
+| 1 | エディター（画面・管理用 API で保存したワークフロー） | オンプレの DB `secuaigent-onprem-db` の `waha.workflow_service_ids`（サービス ID）・`waha.workflows.definition`（定義） | 生成AI・検索ノードの `VENDOR`・`MODEL_NAME` |
+| 2 | 設定ファイルの `services` | `WAHA_WORKFLOWS_FILE`（例: `onprem/config/workflows.json` → コンテナ内 `/app/onprem-config/workflows.json`） | 各サービスの `properties`（`retrieval.properties`） |
+| 3 | 設定ファイルのひな形（`kb-learn-*` など） | 同上。末尾がそのまま保存先の名前になる | 同上（`{name}` が末尾に置き換わる） |
+| 4 | 既定 | 設定ファイルの `default`。設定ファイルがなければ `LLM_PROVIDER`（`.env`） | `default.properties`、または `LLM_PROVIDER`・`AZURE_OPENAI_*` |
+
+- 学習・同期（`filepath`・`start` などのパラメータ付き）は、1〜3 に登録がないと既定ではなく失敗になる
+- 同じサービス ID がエディターと設定ファイルの両方にあれば、エディターが使われる（エディターで消すと設定ファイルに戻る）
+- 設定ファイル・`.env` を変えたら `docker compose up -d waha-emulator` で作り直す。エディターの保存は再起動なしで効く
+
+### どれが使われるかを確かめる
+
+- **画面**: http://127.0.0.1:18092 の右上「サービス ID を調べる」（はじめの画面・上部バーのサービス ID のチップからも開く）。サービス ID を入れると、使われる定義（エディター／設定ファイル／ひな形／既定）・定義のある場所・ワークフロー・ノードごとの VENDOR・MODEL_NAME が出る。登録済みのサービス ID の一覧と、server-local からの最近の呼び出し（既定で動いたものは警告の色）も見られる
+- **管理用 API**: `curl -s 'http://127.0.0.1:18091/admin/service-ids/resolve?serviceId=onprem-chat'`（一覧は `/admin/service-ids`、最近の呼び出しは `/admin/executions`）。API キーなどの秘密は返さない
+- **ログ**: 呼ばれるたびに `Execute: …, serviceId=…, source=editor|config|config-template|default`。登録のないサービス ID で既定が動くと WARNING が出る
+
+```bash
+docker compose logs waha-emulator | grep 'not registered'
+# … WARNING - Service ID not registered; running the default workflow: serviceId=typo, default=設定ファイル /app/onprem-config/workflows.json の default
+```
+
 ## クラウド側とつなぐ
 
 1. ルートの compose（backend は 8001）を起動し、SECURE アシスタントの seed を流す。マイグレーションと `server/seed.sql`・デモデータは、compose が自動で流す
@@ -153,7 +199,7 @@ waha-emulator の LLM を、AWS Bedrock（Claude）にする。社内側（waha-
 
 ### Bedrock の設定の注意
 
-- `config/workflows.json` の `default` は、`workflows.json` に書いていないすべてのサービス ID（`onprem-chat` を含む）に使われる。`.gitignore` 済み。キーは `${BEDROCK_API_KEY}` で環境変数から渡す
+- `config/workflows.json` の `default` は、エディターにも `workflows.json` にもないすべてのサービス ID（`onprem-chat` を含む）に使われる（上の「サービス ID とモデルの設定」）。`.gitignore` 済み。キーは `${BEDROCK_API_KEY}` で環境変数から渡す
 - モデル名は、Bedrock で使えるモデル ID（例: `anthropic.claude-haiku-4-5`）。違うと HTTP 400 の失敗になる
 - 回答の生成と埋め込みで、`URL` の**ホストが違う**。API キーは同じものを使える
   - 回答の生成: Bedrock Mantle（`https://bedrock-mantle.<リージョン>.api.aws/anthropic`）

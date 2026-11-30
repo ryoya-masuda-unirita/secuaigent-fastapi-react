@@ -131,6 +131,8 @@ RAG・回答本文だけの出力・Azure OpenAI などを使い分けるとき�
 3. `start`・`end` 付き → 学習データの同期（同上）
 4. それ以外 → 既定のワークフロー（`WAHA_WORKFLOWS_FILE` の `default`。ファイルがなければ `LLM_PROVIDER` から作る）
 
+画面・管理用 API で保存したワークフローは、1 より前に選ぶ。execute のたびに INFO で `Execute: …, source=editor|config|config-template|default|unsupported` を出し、既定で動いたときは WARNING `Service ID not registered; running the default workflow: serviceId=…` を出す（#642）。どのサービス ID がどの定義・モデルで動くかは、下の「サービス ID の解決（管理用 API）」で確かめられる。クラウド側との結びつきのまとめは [onprem/README.md](../onprem/README.md#サービス-id-とモデルの設定保存場所優先順位結びつき)。
+
 ワークフローは**生成AIアダプタを 1 回動かす**。本物の Waha! のジョブと同じ順序（`set_property` → `connect` → `set_column_information` → `set_view_name` → `before_execute` → `write`）で呼ぶ。アダプタが `OUTPUT_DIR/<ビュー名>` に書いた JSON（`{"answer": "...", "filepaths": [], "references": [], "imageExplanations": []}`）が `outputfile` になる。入力スロットは、次のようにアダプタへ渡す。
 
 | 入力 | アダプタへの渡し方 |
@@ -200,6 +202,20 @@ RAG・回答本文だけの出力・Azure OpenAI などを使い分けるとき�
   - 手順は [onprem/README.md](../onprem/README.md) の「学習先フォルダごとに検索の対象を分ける」
 - `VENDOR` に `Bedrock`（Python 版だけ。AWS Bedrock の Claude）も書ける。例は [onprem/config/workflows.bedrock.example.json](../onprem/config/workflows.bedrock.example.json)、手順は [onprem/README.md](../onprem/README.md) の「Bedrock で動かす」（`bedrock-ext`）
 - 例は [config/workflows.example.json](./config/workflows.example.json)（`onprem/` の compose では `config/` が `/app/config` に読み取り専用でマウントされる）
+
+### サービス ID の解決（管理用 API）
+
+サービス ID がチャットで呼ばれたら、どの定義・どのモデルで動くかを返す（#635・#642）。読むだけの API のため、保存先（`WAHA_STUDIO_DIR`・`WAHA_STUDIO_DATABASE_URL`）がなくても載る。API キーなどの秘密は返さない（VENDOR と MODEL_NAME だけ）。
+
+| API | 内容 |
+|---|---|
+| `GET /admin/service-ids/resolve?serviceId=…` | `source`（`editor`・`config`・`config-template`・`default`）、`origin`（定義のある場所）、`workflowId`・`workflowName`、`models`（ノードごとの `node`・`role`・`vendor`・`model`）、`templatePrefix`、`shadowsConfig`（エディターが設定ファイルを隠しているか）、`error`（ひな形の接尾辞が不正など）、`notes`（既定で動く、などの注意）。空の serviceId は 400 |
+| `GET /admin/service-ids` | 登録のあるサービス ID（エディター・設定ファイル）の解決結果、ひな形（`prefix`・`origin`・`models`）、既定の解決結果 |
+| `GET /admin/executions` | server-local から呼ばれた最近の実行（新しい順に 100 件まで。`at`・`serviceId`・`kind`（`chat`・`learning`・`sync`）・`source`・`workflowId`・`workflowName`・`origin`）。メモリに持つため、再起動で消える |
+
+```bash
+curl -s 'http://127.0.0.1:18091/admin/service-ids/resolve?serviceId=my-chat'
+```
 
 ### ノードと線で組んだワークフロー（管理用 API）
 
@@ -303,7 +319,9 @@ curl -X POST http://127.0.0.1:8091/admin/workflows -H 'content-type: application
 `ui/`（React + React Flow）は、管理用 API を使って、ノードと線でワークフローを組む画面（Issue #522・#629・#643）。上部バー・左のパレット・中央のキャンバス・右のサイドパネル・下の試し実行パネルで構成する。ライト／ダークを切り替えられる（右上の月・太陽。最初は OS の設定に合わせ、選んだものを覚える）。フォントは client と同じ（Noto Sans JP・Roboto）。起動手順は「やりたいこと別の手順」の「画面でワークフローを組む」。
 
 - `/admin` は、開発サーバー（または nginx）がエミュレーターへ中継する。エミュレーターに CORS の設定は要らない
-- 作る: 「新しいワークフロー」（はじめの画面、または上部バーの「ワークフロー ▾」）で、ID・名前・サービス ID（SecuAiGent のアシスタントの「サービスID」に同じ値を入れると、このワークフローが呼ばれる）・ひな形（普通のチャット／RAG チャット／根拠チェック付き RAG）を選ぶ
+- 作る: 「新しいワークフロー」（はじめの画面、または上部バーの「ワークフロー ▾」）で、ID・名前・サービス ID（SecuAiGent の「ワークスペース管理 → アシスタント」で接続サーバー「セキュア」を選ぶと出る「サービスID」に同じ値を入れると、このワークフローが呼ばれる。欄の下に書いてある）・ひな形（普通のチャット／下書き → 推敲／RAG チャット／根拠チェック付き RAG）を選ぶ
+- はじめの手順: ワークフローを開くと、キャンバスの左上に「生成AI の接続先を選ぶ（Echo 以外）」「保存する」「試し実行で確かめる」「SecuAiGent から呼ぶ」を、済んだかどうか付きで出す。最後の項目は、保存後に最近の呼び出し（`/admin/executions`）を 5 秒ごとに見て、このワークフローが呼ばれたら済みにする。畳める・閉じられる（閉じたことはブラウザに覚える）
+- サービス ID を調べる: 上部バーの「サービス ID を調べる」・サービス ID のチップ・はじめの画面から開く。サービス ID を入れると、使われる定義（エディター／設定ファイル／設定ファイルのひな形／既定）・定義のある場所・ワークフロー・ノードごとの VENDOR・MODEL_NAME と注意（既定で動く、設定ファイルより優先）を出す。登録済みのサービス ID の一覧（押すと調べる）、最近の呼び出し（既定で動いたものは警告の色）、SecuAiGent 側の入れ場所（画面・項目・DB の列）と定義を選ぶ順も出す
 - 上部バー: ワークフローの切り替え、名前（その場で編集）、保存状態（保存済み／未保存の変更あり／未保存（新規））、サービス ID、検証・試し実行・保存（Ctrl/Cmd + S）
 - ノードを足す: 左のパレット（検索でしぼれる）からドラッグする（クリックでも足せる）。線のない出口の「＋」、線のホバーの「＋」（線の途中に差し込む）、出口から線を引いて何もない所で離す、キャンバスの右クリック、からも足せる
 - 線を引く: ノードの右の点（出口）から、次のノードの左の点（入口）へ引く。線には何が流れるか（「質問」「答え」「はい: 文章」など）と、流れる向き（矢印・動く点線）が出る
