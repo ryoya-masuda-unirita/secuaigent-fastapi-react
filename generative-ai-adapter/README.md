@@ -30,78 +30,58 @@ uv run mypy generative-ai-core && uv run mypy generative-ai-adapter && uv run my
 
 ## Docker で server-local → エミュレーター → アダプタを通して確かめる
 
-起動・停止と、基本の質問の `curl` は [onprem/README.md](../onprem/README.md) に書いてある。server-local・エミュレーター・ベクトルDB をまとめて起動し、接続先・認証キー・ストリームファイルの共有は設定済み。ここには、アダプタの確認に固有のことだけを書く。
+起動・停止と認証の詳細は [onprem/README.md](../onprem/README.md) を参照する。以下はリポジトリのルートから始める例。オンプレの PostgreSQL はワークフローの保存にも使い、エミュレーターには compose の `WAHA_STUDIO_DATABASE_URL` と `WAHA_STUDIO_DB_SCHEMA` が設定されている。
 
 ```bash
 cd onprem
-docker compose up -d --build   # すべて healthy になるまで待つ（docker compose ps）
-
-# 履歴付きの質問（onprem の既定の値: ポート 18090、キー onprem-local-key）
-curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
-  -F 'textData={"assistantId":"onprem-chat","messageId":"m-1","userInput":"こんにちは","historyMessages":[{"type":"USER","content":"前の質問"},{"type":"ASSISTANT","content":"前の回答"}]};type=application/json' \
-  http://localhost:18090/api/messages/content
-# → data:{"type":"reasoning_delta","text":"こんにちは"} … text_delta … message_stop … message_content（LLM が echo のとき、answer が「こんにちは」。Bedrock などに向けているときは、LLM の答えが入る）
-
-# アダプタの動きを見る
-docker compose logs waha-emulator                                # 下の「チャット 1 回の…」のログ
-docker compose exec waha-emulator ls /app/data/stream-output     # 途中経過ファイル（`<応答の message_content の id>.txt`。curl の `messageId` ではない。named volume なのでホストのディレクトリには出ない）
+docker compose up -d --build
+docker compose ps             # 全サービスが healthy になるまで待つ
 ```
 
-サービス ID ごとにアダプタの設定を変える（RAG・回答本文だけの出力・Azure OpenAI など）には、次のようにする。
+エミュレーターのワークフローは DB に保存される。**初回はワークフローを登録する必要がある。** 確認用の Echo チャットを追加するには、http://127.0.0.1:18092 を開き「新しいワークフロー」から「普通のチャット」を選ぶ。ID とサービス ID をともに `adapter-echo` とし、生成AI ノードの接続先を `Echo` にして保存する（既存 ID と重なる場合は別の名前を使う）。開始から生成AI と終了まで実行線をつなぎ、質問・会話履歴・付加情報と回答はそれぞれ対応する入口・出口をデータ線でつなぐ。線のない入力はアダプタに渡らない。ひな形の配線は保存前に確認でき、画面の「試し実行」では各ノードの入出力を見られる。
 
-1. `onprem/.env` に `WAHA_WORKFLOWS_FILE=/app/config/workflows.example.json` を設定する
-2. `docker compose up -d` で作り直す
-3. `assistantId` を次のどちらかにして送る
-   - `echo-rag`: RAG 回答。RAG Context JSON の内容が `context`・`referencePaths` に入る
-   - `echo-plain`: 回答の本文だけを返す設定（出力モード 2）。server-local は回答を JSON として読むためエラーになる。エミュレーターの API を直接呼ぶ確認用
+空の DB にサンプル一式を登録する方法は [onprem/README.md の「まず動かす」](../onprem/README.md#まず動かす) を参照。例には、登録のないチャットを受けるサービス ID `*` と学習・検索の定義が含まれる。既存のサービス ID と競合した項目は取り込まれないため、既存 DB では結果を確認する。版 3 の定義はエミュレーター再起動時に版 4 へ移行される（平文の秘密がある場合の扱いは [waha-emulator/README.md](../waha-emulator/README.md) を参照）。
 
-設定ファイルの形式は [waha-emulator/README.md](../waha-emulator/README.md) の「ワークフローの設定」を参照。
+次は、画面で `adapter-echo` を登録し、既定のポートと認証キーを使う例。メッセージ ID は再利用すると 409 になるため、送信のたびに新しくする。
 
-実際の LLM（Azure OpenAI）に向けるときは、次のどちらかを設定する（項目は `onprem/.env.example` にある）。
+```bash
+# onprem/ で実行。既定以外の認証キーを設定した場合は変更する
+message_id="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+curl -N -H "X-SERVER-AUTH-KEY: onprem-local-key" \
+  -F "textData={\"assistantId\":\"adapter-echo\",\"messageId\":\"${message_id}\",\"userInput\":\"こんにちは\",\"historyMessages\":[{\"type\":\"USER\",\"content\":\"前の質問\"},{\"type\":\"ASSISTANT\",\"content\":\"前の回答\"}]};type=application/json" \
+  http://localhost:18090/api/messages/content
 
-- `onprem/.env` の `LLM_PROVIDER=azure_openai` と `AZURE_OPENAI_*`
-- `WAHA_WORKFLOWS_FILE` の定義の `VENDOR`・`URL`・`API_KEY`（`${環境変数}` で参照）・`MODEL_NAME`
+# ログと、server-local と共有する途中経過ファイルを見る
+docker compose logs waha-emulator
+docker compose exec waha-emulator ls /app/data/stream-output
+```
+
+Echo は質問を回答にする。SSE の `message_content` に結果が入り、途中経過は環境や接続先により異なる。ストリームファイルの名前は応答のメッセージ内容 ID に対応し、リクエストの `messageId` とは別。ファイルは Docker の共有 volume にある。
+
+RAG は「RAG チャット」のひな形で検索 → 生成AI を組み、検索ノードのベクトル DB 接続と学習済みデータを用意する。固定の RAG Context JSON や回答本文だけの出力は、この画面のワークフローでは設定できない。詳細は [waha-emulator/README.md](../waha-emulator/README.md) の「検索 → 生成AI（RAG チャット）」を参照。
+
+Azure OpenAI や Bedrock を使う場合は、生成AI ノードの「接続先」で VENDOR・URL・モデル・API キーを設定する。秘密は DB に平文で保存せず、`onprem/.env` の値を `${AZURE_OPENAI_API_KEY}` や `${BEDROCK_API_KEY}` のように参照する。Azure の URL とデプロイ名も環境変数参照を使える。`onprem/.env` の値を変更したら `onprem/` で `docker compose up -d waha-emulator` を実行してコンテナへ反映し、ワークフローを保存する。具体的な設定例は [onprem/README.md](../onprem/README.md) と [onprem/.env.example](../onprem/.env.example) にある。
 
 ## チャット 1 回でどの部品がどの順に動いたかを見る
 
-エミュレーターは起動時に `LOG_LEVEL=INFO`（既定）で、チャット 1 回の流れを部品ごとのログに出す。ログの `[]` の中が部品（ロガー名）で、上から順に動いた順。
+`LOG_LEVEL=INFO`（既定）で `docker compose logs waha-emulator` を見る。次はログの**形式を示す例**（`…` は省略箇所）で、セッション ID や列・件数は実行ごとに変わる。
 
-- Docker なら `onprem/` で `docker compose logs waha-emulator`（ホスト実行なら標準出力）
-- `LOG_LEVEL=DEBUG` で HTTP の詳細も見られる
-
-server-local から「こんにちは、通しの確認です」（履歴 2 件付き、アシスタント ID `gpt-4o`、Echo）を送ったときの実際のログ（時刻・セッション ID は省略。`←` は説明）:
-
-```
-[waha_emulator.routers.servicerun] Session started                       ← server-local が startsession
-[waha_emulator.routers.servicerun] File uploaded: slot=textdata, ...     ← 入力スロットを受け取る
-[waha_emulator.routers.servicerun] File uploaded: slot=question, ...
-[waha_emulator.routers.servicerun] File uploaded: slot=history, ...
-[waha_emulator.routers.servicerun] Execute: serviceId=gpt-4o, workflow=GenerativeAiWorkflow, params={'streamfilepath': '/app/data/stream-output/….txt'}
-                                                                         ← serviceId で選ばれたワークフロー
-[waha_emulator.workflows.generative_ai] workflow generative-ai: serviceId=gpt-4o, outputType=0, vendor=Echo, model=echo, columns=[(0, 'CHAR'), (0, 'FILE'), (4, 'FILE')], properties=[…]
-                                                                         ← スロット → アダプタの列・プロパティ（値は出さない）
-[generative_ai_adapter.app] beforeExecute: vendor=Echo, textData=True, textDataFailure=False, tools=0, ...
-                                                                         ← textData・tools の解決
-[generative_ai_adapter.controller] controller ready: provider=Echo, model=echo, outputType=0, tools=0
-[generative_ai_adapter.app] write: route=chat, outputType=0              ← 通常チャット（outputType 0・2）か RAG か
-[generative_ai_adapter.request_schema_factory] filePath: null / 履歴ファイルのfilePath: …/histories.json
-                                                                         ← 列 → メッセージ（添付なし・履歴あり）
-[generative_ai_adapter.reasoning_output_sink] reasoning output opened    ← 途中経過ファイル（プロパティ 42）を追記で開く
-[generative_ai_adapter.controller] executeLLM: messages=3                ← 履歴 2 + 質問 1
-[generative_ai_core.chat.runtime] core chat: provider=Echo, messages=3, tools=0, outputMode=RETRIEVAL_ANSWER_JSON
-[generative_ai_core.provider.clients.echo] echo chat: answerChars=13     ← プロバイダ（Azure なら provider request/response のログ）
-[generative_ai_core.chat.runtime] core chat finished: answerPresent=True, answerChars=13, referenceIds=[]
-[generative_ai_adapter.controller] output written: chars=80              ← 出力ファイル（RetrievalAnswer の JSON）を書く
-[generative_ai_adapter.reasoning_output_sink] reasoning output closed: deltas=2
-[waha_emulator.jobs] Job succeeded                                       ← outputfile を保存し、ストリームに completed を書く
-[waha_emulator.routers.servicerun] Session ended                         ← server-local が endsession
+```text
+[waha_emulator.servicerun.router] Session started: sessionId=…
+[waha_emulator.servicerun.router] File uploaded: sessionId=…, slot=question, …
+[waha_emulator.servicerun.router] Execute: sessionId=…, serviceId=adapter-echo, kind=chat, source=exact, pattern=adapter-echo, workflowId=adapter-echo, params=…
+[waha_emulator.studio.nodes.llm] node llm: serviceId=adapter-echo, vendor=Echo, model=echo, outputType=0, columns=…, properties=…
+[generative_ai_adapter.app] beforeExecute: vendor=Echo, …
+[generative_ai_adapter.controller] controller ready: provider=Echo, model=echo, outputType=0, …
+[generative_ai_adapter.app] write: route=chat, outputType=0
+[generative_ai_adapter.controller] executeLLM: messages=…
+[generative_ai_core.chat.runtime] core chat: provider=Echo, messages=…, tools=…, outputMode=…
+[generative_ai_adapter.controller] output written: chars=…
+[waha_emulator.servicerun.jobs] Job succeeded: sessionId=…, serviceId=adapter-echo
+[waha_emulator.servicerun.router] Session ended: sessionId=…
 ```
 
-- RAG では `write: route=rag` の後に、次のログが続く
-  - `executeLLMWithContext: messages=…, contexts=…` と `core rag: …`
-  - SecuAiGent・OpenAI・Azure では、プロバイダが回答 1 回と検証 1 回の計 2 回呼ばれるログ（`purpose=rag-answer`・`rag-validation`）
-  - 入力不足のときは `RAG input deficiency: …` が出て、core は呼ばれない
-- 途中経過ファイル（推論の差分）は、server-local の `data/stream-output/<メッセージ ID>.txt` で見られる（`data:{"type":"reasoning_delta",…}` の行と、最後の `completed`）
+`node llm` は、接続された入力をアダプタの列とプロパティに割り当てた結果を記録する。RAG の場合は、その前に `waha_emulator.studio.nodes.retrieval` の `node retrieval` が出て、生成AI の `outputType=1`・`write: route=rag`・`executeLLMWithContext` が続く。入力不足では `RAG input deficiency` が出る。途中経過の `reasoning_delta` や完了イベントは SSE／共有 volume のファイルでも確認できる。
 
 ## 実 DB での確認
 
