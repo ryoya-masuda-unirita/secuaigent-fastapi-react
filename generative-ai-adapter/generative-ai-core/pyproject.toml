@@ -1,5 +1,5 @@
 [project]
-name = "naw-generative-ai-core"
+name = "secuaigent-generative-ai-core"
 version = "0.1.0"
 description = "移植元 generative-ai-core の Python 移植。Waha! に依存しない chat・provider・network・media・embedding・vector・graphrag の共通 runtime"
 requires-python = ">=3.12"

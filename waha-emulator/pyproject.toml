@@ -1,5 +1,5 @@
 [project]
-name = "naw-waha-emulator"
+name = "secuaigent-waha-emulator"
 version = "0.1.0"
 description = "Waha!（servicerun API）のエミュレーター。server-local から SECURE アシスタントのチャットを通しで動かすための代わりのサービス"
 requires-python = ">=3.12"
@@ -9,24 +9,23 @@ dependencies = [
     "pydantic-settings>=2.6.0",
     "python-multipart>=0.0.12",
     # 生成AIアダプタ・検索アダプタ（ルートの generative-ai-adapter/ の uv ワークスペース。core も一緒に入る）
-    "naw-generative-ai-adapter",
-    "naw-retrieval-adapter",
+    "secuaigent-generative-ai-adapter",
+    "secuaigent-retrieval-adapter",
     # 埋め込みアダプタ（同じワークスペース。ベクトルDB への登録・削除）
-    "naw-embedding-adapter",
+    "secuaigent-embedding-adapter",
     # 画面で組んだワークフローの保存先を DB にするとき（#644）。core 経由でも入るが、直接使うため明示する
     "psycopg[binary]>=3.2.0",
 ]
 
 [tool.uv.sources]
-naw-generative-ai-adapter = { path = "../generative-ai-adapter/generative-ai-adapter", editable = true }
-naw-retrieval-adapter = { path = "../generative-ai-adapter/retrieval-adapter", editable = true }
-naw-embedding-adapter = { path = "../generative-ai-adapter/embedding-adapter", editable = true }
+secuaigent-generative-ai-adapter = { path = "../generative-ai-adapter/generative-ai-adapter", editable = true }
+secuaigent-retrieval-adapter = { path = "../generative-ai-adapter/retrieval-adapter", editable = true }
+secuaigent-embedding-adapter = { path = "../generative-ai-adapter/embedding-adapter", editable = true }
 
 [dependency-groups]
 dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
-    "pytest-cov>=6.0.0",
     "ruff>=0.8.0",
     "mypy>=1.13.0",
     "httpx>=0.27.0",

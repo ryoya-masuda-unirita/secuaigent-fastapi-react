@@ -228,7 +228,8 @@ RAG チャットは「検索 → 生成AI」の順に 2 つのアダプタを動
 
 - クエリの埋め込みは、プロパティ 30（OpenAI・AzureOpenAI・SecuAiGent）の埋め込み API。**Python 版だけ** `99`（Echo）は、HTTP なしの擬似ベクトル（文字 2-gram のハッシュ。同じ文章は同じベクトル）で、キーなしで動かせる
 - 動かして理解する手順（Docker の `onprem/secuaigent-onprem-db` を使う）と、チャット 1 回のログの読み方は [docs/issue-299/08_動作確認.md](../docs/issue-299/08_動作確認.md) と [waha-emulator/README.md](../waha-emulator/README.md)
-- 実 DB の確認用テスト（通常は skip。`onprem/secuaigent-onprem-db` と同じ構成の DB が必要）: `NAW_RETRIEVAL_REAL_DB=127.0.0.1:15432 uv run pytest generative-ai-core/tests/test_retrieval_real_postgres.py`
+- 実 DB の確認用テスト（通常は skip。`onprem/secuaigent-onprem-db` と同じ構成の DB が必要）: `SECUAIGENT_RETRIEVAL_REAL_DB=127.0.0.1:15432 uv run pytest generative-ai-core/tests/test_retrieval_real_postgres.py`
+- 旧設定の `NAW_RETRIEVAL_REAL_DB` も使用できる。両方が設定されている場合は `SECUAIGENT_RETRIEVAL_REAL_DB` を使う。
 
 ## Apache Tika の呼び方（移植元との違い）
 

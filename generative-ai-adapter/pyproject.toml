@@ -1,19 +1,18 @@
 [project]
-name = "naw-generative-ai-adapter-workspace"
+name = "secuaigent-generative-ai-adapter-workspace"
 version = "0.1.0"
 description = "移植元 generative-ai-adapter（Java）の Python 移植。core と各アダプタをまとめる uv ワークスペース"
 requires-python = ">=3.12"
 dependencies = [
-    "naw-generative-ai-core",
-    "naw-generative-ai-adapter",
-    "naw-retrieval-adapter",
-    "naw-embedding-adapter",
+    "secuaigent-generative-ai-core",
+    "secuaigent-generative-ai-adapter",
+    "secuaigent-retrieval-adapter",
+    "secuaigent-embedding-adapter",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=8.3.0",
-    "pytest-cov>=6.0.0",
     "ruff>=0.8.0",
     "mypy>=1.13.0",
     # テストでは HTTP をモックする（実際の LLM には接続しない）
@@ -34,10 +33,10 @@ members = [
 ]
 
 [tool.uv.sources]
-naw-generative-ai-core = { workspace = true }
-naw-generative-ai-adapter = { workspace = true }
-naw-retrieval-adapter = { workspace = true }
-naw-embedding-adapter = { workspace = true }
+secuaigent-generative-ai-core = { workspace = true }
+secuaigent-generative-ai-adapter = { workspace = true }
+secuaigent-retrieval-adapter = { workspace = true }
+secuaigent-embedding-adapter = { workspace = true }
 
 [tool.pytest.ini_options]
 testpaths = [

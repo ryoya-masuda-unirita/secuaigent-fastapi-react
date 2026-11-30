@@ -1,7 +1,7 @@
 FROM python:3.12-slim
 
 # ビルドコンテキストはリポジトリのルート（onprem/docker-compose.yml の build.context）。
-# エミュレーターは生成AIアダプタ・検索アダプタ（generative-ai-adapter/）をパス依存で使うため、
+# エミュレーターは生成AI・検索・埋め込みアダプタ（generative-ai-adapter/）をパス依存で使うため、
 # uv.lock の相対パス（../generative-ai-adapter/...）が解決できる位置に並べて置く
 WORKDIR /app/waha-emulator
 

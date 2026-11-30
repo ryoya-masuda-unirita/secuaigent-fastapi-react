@@ -129,7 +129,7 @@ def create_app(
                 # （終了を待つ）なので、イベントループを止めないよう別スレッドで行う
                 await asyncio.to_thread(shutdown_tika)
 
-    app = FastAPI(title="naw-waha-emulator", lifespan=lifespan)
+    app = FastAPI(title="secuaigent-waha-emulator", lifespan=lifespan)
     app.state.settings = settings
     app.state.session_store = session_store
     app.state.studio = studio
