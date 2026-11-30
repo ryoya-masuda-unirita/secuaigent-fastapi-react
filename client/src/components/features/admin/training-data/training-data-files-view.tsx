@@ -1,3 +1,4 @@
+import { PADDING_DEFAULT, PADDING_SELECTED, PERIOD_OPTIONS, DIALOG_WIDTHS, ADD_DIALOG_WIDTH, defaultEditValues, nameWithoutExtension } from './training-data-files-config';
 import { useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/shared/button';
@@ -5,7 +6,7 @@ import { CircularLoading } from '@/components/shared/circular-loading';
 import { cx } from '@/components/shared/class-names';
 import { Dialog } from '@/components/shared/dialog';
 import { SvgIcon } from '@/components/shared/icons/svg-icon';
-import type { PeriodChange, PeriodOption } from '@/components/shared/period-filter-utils';
+import type { PeriodChange } from '@/components/shared/period-filter-utils';
 import {
   downloadTrainingFile,
   useAddTrainingFiles,
@@ -33,45 +34,6 @@ import {
   type AddFileRow,
   type EditFileValues,
 } from './training-data-validation';
-
-/** 一覧のモバイルでの下の余白。固定の操作バーに隠れないよう、選択中は高くする（移植元のホストクラス） */
-const PADDING_DEFAULT = 'pb-38';
-const PADDING_SELECTED = 'pb-55';
-
-const PERIOD_OPTIONS: PeriodOption[] = [
-  { value: '', label: 'LEARNING_DATA.ALL_PERIODS' },
-  { value: 'today', label: 'COMMON.PERIOD_FILTER.TODAY' },
-  { value: '7days', label: 'COMMON.PERIOD_FILTER.PAST_7_DAYS' },
-  { value: '30days', label: 'COMMON.PERIOD_FILTER.PAST_30_DAYS' },
-  { value: 'custom', label: 'COMMON.PERIOD_FILTER.SPECIFY_PERIOD' },
-];
-
-/** 移植元のダイアログの幅。ローカル接続とクラウド接続で指定の書き方が違う */
-const DIALOG_WIDTHS = {
-  LOCAL: {
-    edit: 'min(800px, 90vw)',
-    deleteOne: 'min(800px, 90vw)',
-    deleteMany: 'min(550px, 90vw)',
-  },
-  SAAS_GLOBAL: {
-    edit: 'min(800px, calc(100vw - 32px))',
-    deleteOne: 'min(550px, calc(100vw - 32px))',
-    deleteMany: 'min(550px, calc(100vw - 32px))',
-  },
-} as const;
-const ADD_DIALOG_WIDTH = 'min(1200px, 90vw)';
-
-function defaultEditValues(file?: TrainingDataFile): EditFileValues {
-  return {
-    displayName: file?.displayName || '',
-    reference: file?.reference || '',
-    chunkSize: file?.chunkSize || DEFAULT_CHUNK_SIZE_PRESET,
-  };
-}
-
-function nameWithoutExtension(fileName: string): string {
-  return fileName.replace(/\.[^/.]+$/, '');
-}
 
 /** 編集ダイアログでファイルを選ぶ前の状態（取り消したときに戻す） */
 interface BeforeFileSelection {

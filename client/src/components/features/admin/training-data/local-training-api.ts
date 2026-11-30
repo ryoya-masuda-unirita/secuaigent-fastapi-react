@@ -1,10 +1,10 @@
+import { resolveLocalServer, type LocalServerTarget } from './local-training-connection';
 import i18n from 'i18next';
 import { useToastStore } from '@/components/shared/toast-store';
 import {
   ApiError,
   apiClient,
   resolveTenantId,
-  type ApiRequestOptions,
   type QueryParams,
 } from '@/lib/api-client';
 import { API_PATHS } from '@/lib/constants/api-paths';
@@ -15,7 +15,6 @@ import type {
   FeedbackLearningFile,
   LearningRequestDispatch,
   LocalLearningConnection,
-  LocalServerEndpoint,
   TrainingDataApiItem,
   TrainingDataFileApiResponse,
   TrainingDataFileFilter,
@@ -25,7 +24,6 @@ import { normalizeTrainingDataFileListBody, type FileRow } from './training-data
 import { NotifiedError } from './local-server-call';
 import { toSplitLength } from './training-data-chunk-size';
 import {
-  buildLocalServerUrl,
   toLocalFileListParams,
   toLocalFormData,
 } from './local-training-api-helper';
@@ -36,57 +34,12 @@ import {
 // ファイル操作を断るため、フォルダの接続先（LOCAL_SERVER）の URL に直接送る。
 // ローカル用サーバーは Waha! のジョブで学習するため、フォルダに登録したサービス名も一緒に送る。
 
-/** ローカル用サーバーの API キーを送るヘッダー */
-const LOCAL_SERVER_AUTH_HEADER = 'X-Server-Auth-Key';
-
 /** ローカルのファイルを更新するときに送る項目（移植元 `UpdateFileDto`） */
 export interface LocalFileUpdate {
   displayName?: string;
   reference?: string;
   /** 画面の値（プリセットのキーか数値）。送るときに `splitLength` の数値にする */
   splitLength?: string;
-}
-
-/** 接続先の URL と、ローカル用サーバーへ付ける認証ヘッダー */
-interface LocalServerTarget {
-  url: (path: string) => string;
-  options: ApiRequestOptions;
-  /** 送り先の接続先。操作の途中で変わっていないかを比べる */
-  connection: LocalLearningConnection;
-}
-
-/**
- * フォルダの接続先（URL と API キー）を、操作のたびにクラウドの API から取る。
- * 取り置かないのは、接続先を変えた直後に古い値で送らないため。
- * 取れないときは、クラウドにもローカル用サーバーにも送らず失敗させる。
- */
-async function resolveLocalServer(folder: TrainingDataApiItem): Promise<LocalServerTarget> {
-  const endpointId = folder.localServerEndpointId;
-  if (!endpointId) {
-    throw new Error('ローカルの学習先フォルダに接続先が登録されていません');
-  }
-  const server = await apiClient.get<Partial<LocalServerEndpoint>>(
-    API_PATHS.LOCAL_SERVER.ENDPOINT(endpointId),
-  );
-  if (!server.endpoint || !server.apiKey) {
-    throw new Error('ローカル用サーバーの URL または API キーを取得できませんでした');
-  }
-  const { endpoint, apiKey } = server;
-  const base = new URL(buildLocalServerUrl(endpoint, '.'));
-  return {
-    connection: {
-      endpointId,
-      url: base.origin + base.pathname,
-      add: folder.add,
-      delete: folder.delete,
-    },
-    url: (path) => buildLocalServerUrl(endpoint, path),
-    options: {
-      headers: { [LOCAL_SERVER_AUTH_HEADER]: apiKey },
-      // ローカル用サーバーの 401（API キーの誤りなど）で、クラウドのログインを切らない
-      skipSessionInvalidation: true,
-    },
-  };
 }
 
 /** 移植元 `LocalTrainingApiService.listFiles` */

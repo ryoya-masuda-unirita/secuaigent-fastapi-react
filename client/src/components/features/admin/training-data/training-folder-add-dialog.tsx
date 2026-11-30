@@ -1,3 +1,4 @@
+import { validateFolderFields } from './training-folder-form';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/shared/button';
@@ -6,7 +7,6 @@ import { Dialog } from '@/components/shared/dialog';
 import { FormInput } from '@/components/shared/form-input';
 import { FormRadio } from '@/components/shared/form-radio';
 import { FormSelect } from '@/components/shared/form-select';
-import { FormTextarea } from '@/components/shared/form-textarea';
 import { SvgIcon } from '@/components/shared/icons/svg-icon';
 import type { SelectOption } from '@/components/shared/types';
 import {
@@ -19,10 +19,7 @@ import { scrollToFirstFormError } from '@/lib/utils/scroll-to-error';
 import type { TrainingDataFilter } from '@/types/training-data.types';
 import { buildIndexPayload, type TrainingFolderType } from './training-folder-form';
 import { validateText } from './training-data-validation';
-
-/** 移植元 `openCreateModal` のフォームの Validators */
-const NAME_MAX_LENGTH = 255;
-const DESCRIPTION_MAX_LENGTH = 1000;
+import { TrainingFolderDescriptionField, TrainingFolderNameField } from './training-folder-form-fields';
 
 /** 移植元 `dialog.open` の `width: '800px', maxWidth: '90vw'` */
 const DIALOG_WIDTH = 'min(800px, 90vw)';
@@ -98,8 +95,7 @@ export function TrainingFolderAddDialog({ filter, onClose }: TrainingFolderAddDi
   // サービス ID は、クラウドのときだけ必須でない。最初（未選択）とローカルでは必須
   const isLocalOnlyRequired = server !== 'SAAS_GLOBAL';
   const errors: Record<FieldName, FieldErrors | null> = {
-    name: validateText(name, NAME_MAX_LENGTH, true),
-    description: validateText(description, DESCRIPTION_MAX_LENGTH, false),
+    ...validateFolderFields(name, description),
     endpointId: validateText(endpointId, null, isLocalOnlyRequired),
     fetchId: validateText(fetchId, null, isLocalOnlyRequired),
     deleteId: validateText(deleteId, null, isLocalOnlyRequired),
@@ -247,13 +243,11 @@ export function TrainingFolderAddDialog({ filter, onClose }: TrainingFolderAddDi
             </div>
           )}
 
-          <FormInput
+          <TrainingFolderNameField
             id="create-folder-name"
-            label={t('LEARNING_DATA.FOLDER_NAME_LABEL')}
-            placeholder={t('LEARNING_DATA.FOLDER_NAME_PLACEHOLDER')}
             value={name}
             error={fieldError('name')}
-            dataTestid="admin-training-data-name-input"
+            testid="admin-training-data-name-input"
             onValueChange={setName}
           />
 
@@ -285,13 +279,8 @@ export function TrainingFolderAddDialog({ filter, onClose }: TrainingFolderAddDi
             </div>
           )}
 
-          <FormTextarea
-            textareaId="create-folder-description"
-            label={t('LEARNING_DATA.FOLDER_DESC_LABEL')}
-            badgeText={t('COMMON.OPTIONAL')}
-            placeholder={t('LEARNING_DATA.FOLDER_DESC_PLACEHOLDER')}
-            rows={4}
-            areaHeight={144}
+          <TrainingFolderDescriptionField
+            id="create-folder-description"
             value={description}
             error={fieldError('description')}
             onValueChange={setDescription}

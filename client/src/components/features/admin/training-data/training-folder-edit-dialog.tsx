@@ -1,3 +1,4 @@
+import { validateFolderFields } from './training-folder-form';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/shared/button';
@@ -6,18 +7,14 @@ import { Dialog } from '@/components/shared/dialog';
 import { FormInput } from '@/components/shared/form-input';
 import { FormRadio } from '@/components/shared/form-radio';
 import { FormSelect } from '@/components/shared/form-select';
-import { FormTextarea } from '@/components/shared/form-textarea';
 import { SvgIcon } from '@/components/shared/icons/svg-icon';
 import type { SelectOption } from '@/components/shared/types';
 import { listAllGroupIds, loadEndpointsForType } from '@/hooks/use-training-data';
 import { resolveControlError } from '@/lib/utils/form-errors';
 import type { TrainingDataApiItem } from '@/types/training-data.types';
 import { validateText } from './training-data-validation';
+import { TrainingFolderDescriptionField, TrainingFolderNameField } from './training-folder-form-fields';
 import { buildIndexPayload, type CreateIndexPayload } from './training-folder-form';
-
-/** 移植元 `openEditModal` のフォームの Validators */
-const NAME_MAX_LENGTH = 255;
-const DESCRIPTION_MAX_LENGTH = 1000;
 
 /** 移植元 `dialog.open` の `width: '800px', maxWidth: '90vw'` */
 const DIALOG_WIDTH = 'min(800px, 90vw)';
@@ -94,8 +91,7 @@ export function TrainingFolderEditDialog({ data, onSubmit, onClose }: TrainingFo
 
   // クラウド接続では接続先の入力欄がないため、必須にしない（接続サーバーは編集画面で変更できない）
   const errors: Record<FieldName, ReturnType<typeof validateText>> = {
-    name: validateText(name, NAME_MAX_LENGTH, true),
-    description: validateText(description, DESCRIPTION_MAX_LENGTH, false),
+    ...validateFolderFields(name, description),
     endpointId: validateText(endpointId, null, isLocal),
   };
   const isFormValid = Object.values(errors).every((error) => error === null);
@@ -212,13 +208,11 @@ export function TrainingFolderEditDialog({ data, onSubmit, onClose }: TrainingFo
             </div>
           )}
 
-          <FormInput
+          <TrainingFolderNameField
             id="edit-folder-name"
-            label={t('LEARNING_DATA.FOLDER_NAME_LABEL')}
-            placeholder={t('LEARNING_DATA.FOLDER_NAME_PLACEHOLDER')}
             value={name}
             error={fieldError('name')}
-            dataTestid="admin-training-data-edit-folder-name"
+            testid="admin-training-data-edit-folder-name"
             onValueChange={setName}
           />
 
@@ -249,13 +243,8 @@ export function TrainingFolderEditDialog({ data, onSubmit, onClose }: TrainingFo
             </div>
           )}
 
-          <FormTextarea
-            textareaId="edit-folder-description"
-            label={t('LEARNING_DATA.FOLDER_DESC_LABEL')}
-            badgeText={t('COMMON.OPTIONAL')}
-            placeholder={t('LEARNING_DATA.FOLDER_DESC_PLACEHOLDER')}
-            rows={4}
-            areaHeight={144}
+          <TrainingFolderDescriptionField
+            id="edit-folder-description"
             value={description}
             error={fieldError('description')}
             onValueChange={setDescription}
