@@ -284,35 +284,6 @@ class PgVectorStoreClient:
         ]
 
     @staticmethod
-    async def ensure_table(endpoint: str, api_key: str, tenant_id: str) -> None:
-        """拡張・表・索引がなければ作る。
-
-        Parameters
-        ----------
-        endpoint : str
-            接続先の URL。
-        api_key : str
-            パスワード。
-        tenant_id : str
-            テナントの ID。
-
-        Raises
-        ------
-        HTTPException
-            接続・作成に失敗したとき（400）。
-        """
-        connection = await _connect(endpoint, api_key)
-        try:
-            await PgVectorStoreClient._create_table(connection, tenant_id)
-        except (OSError, asyncpg.PostgresError) as error:
-            logger.error("ベクトルDBの表の作成に失敗しました: %s", type(error).__name__)
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST, detail=CONNECTION_FAILED_DETAIL
-            ) from None
-        finally:
-            await connection.close()
-
-    @staticmethod
     async def _create_table(connection: asyncpg.Connection, tenant_id: str) -> None:
         """拡張・表・索引を、なければ作る（接続を受け取る）。
 

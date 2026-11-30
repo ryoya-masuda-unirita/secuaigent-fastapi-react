@@ -253,14 +253,16 @@ class TestWrite:
 
         connect.assert_not_awaited()
 
-    async def test_ensure_table_runs_creation_statements(self) -> None:
-        """ensure_table が、拡張・表・索引の作成を実行すること"""
+    async def test_add_rows_creates_table_when_missing(self) -> None:
+        """表がないときの保存が、拡張・表・索引を作ってから行を保存すること"""
         connection = _connection()
+        row = VectorRow(uuid.uuid4(), "file-1", None, "内容", VECTOR)
 
         with _patch_connect(connection):
-            await PgVectorStoreClient.ensure_table(ENDPOINT, PASSWORD, "tenant-1")
+            await PgVectorStoreClient.add_rows(ENDPOINT, PASSWORD, "tenant-1", [row])
 
         assert connection.execute.await_count == 5
+        connection.executemany.assert_awaited_once()
 
     async def test_delete_by_file_id_returns_deleted_count(self) -> None:
         """ファイルの ID で削除し、削除した行数を返すこと"""
@@ -303,9 +305,10 @@ class TestWrite:
     async def test_creation_runs_in_transaction_with_advisory_lock(self) -> None:
         """表の作成が、トランザクションの中で、アドバイザリロックを取ってから行われること"""
         connection = _connection()
+        row = VectorRow(uuid.uuid4(), "file-1", None, "内容", VECTOR)
 
         with _patch_connect(connection):
-            await PgVectorStoreClient.ensure_table(ENDPOINT, PASSWORD, "tenant-1")
+            await PgVectorStoreClient.add_rows(ENDPOINT, PASSWORD, "tenant-1", [row])
 
         connection.transaction.assert_called_once()
         first = connection.execute.await_args_list[0].args
@@ -315,9 +318,10 @@ class TestWrite:
     async def test_index_names_fit_identifier_limit_for_long_tenant_ids(self) -> None:
         """長いテナント ID でも、表名・索引名が 63 文字以内であること"""
         connection = _connection()
+        row = VectorRow(uuid.uuid4(), "file-1", None, "内容", VECTOR)
 
         with _patch_connect(connection):
-            await PgVectorStoreClient.ensure_table(ENDPOINT, PASSWORD, "x" * 200)
+            await PgVectorStoreClient.add_rows(ENDPOINT, PASSWORD, "x" * 200, [row])
 
         names = [
             match

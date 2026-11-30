@@ -134,48 +134,6 @@ class AssistantRepository:
         return list(result.scalars().all())
 
     @staticmethod
-    async def create(assistant: Assistant, session: AsyncSession) -> Assistant:
-        """アシスタントを新規作成する。
-
-        Parameters
-        ----------
-        assistant : Assistant
-            作成するアシスタント。
-        session : AsyncSession
-            非同期DBセッション。
-
-        Returns
-        -------
-        Assistant
-            作成したアシスタント。
-        """
-        session.add(assistant)
-        await session.commit()
-        await session.refresh(assistant)
-        return assistant
-
-    @staticmethod
-    async def update(assistant: Assistant, session: AsyncSession) -> Assistant:
-        """アシスタントを更新する。
-
-        Parameters
-        ----------
-        assistant : Assistant
-            更新するアシスタント。
-        session : AsyncSession
-            非同期DBセッション。
-
-        Returns
-        -------
-        Assistant
-            更新後のアシスタント。
-        """
-        session.add(assistant)
-        await session.commit()
-        await session.refresh(assistant)
-        return assistant
-
-    @staticmethod
     async def delete(assistant: Assistant, session: AsyncSession) -> None:
         """アシスタントを削除する。
 

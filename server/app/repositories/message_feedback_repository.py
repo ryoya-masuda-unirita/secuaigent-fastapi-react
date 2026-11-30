@@ -75,20 +75,6 @@ class MessageFeedbackRepository:
         return result.scalars().first()
 
     @staticmethod
-    async def find_by_ids_and_tenant_id(
-        feedback_ids: list[str], tenant_id: str, session: AsyncSession
-    ) -> list[MessageFeedback]:
-        """フィードバックID一覧とテナントIDでフィードバック一覧を取得する。"""
-        if not feedback_ids:
-            return []
-        stmt = select(MessageFeedback).where(
-            MessageFeedback.id.in_(feedback_ids),
-            MessageFeedback.tenant_id == tenant_id,
-        )
-        result = await session.execute(stmt)
-        return list(result.scalars().all())
-
-    @staticmethod
     async def find_by_tenant_id_and_message_id(
         tenant_id: str, message_id: str, session: AsyncSession
     ) -> MessageFeedback | None:
