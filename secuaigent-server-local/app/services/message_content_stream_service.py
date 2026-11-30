@@ -45,7 +45,12 @@ from app.schemas.sse import (
     to_sse,
 )
 from app.services import library_content_service
-from app.services.message_content_service import save_attachment_files, validate_target
+from app.services.message_content_service import (
+    add_new_message_content,
+    ensure_message_id_available,
+    save_attachment_files,
+    validate_target,
+)
 from app.services.stream.tail_reader import (
     StreamFileTailReader,
     TerminalType,
@@ -265,6 +270,8 @@ class MessageContentStreamService:
             生成の対象が指定されていない場合。
         EntityNotFoundError
             指定したメッセージ内容 ID のレコードがない場合。
+        ResponseStatusError
+            新しい質問のメッセージ ID が登録済みの場合（409）。
         """
         validate_target(command)
         message_id = command.message_id
@@ -281,6 +288,7 @@ class MessageContentStreamService:
             content.status = MessageContentStatus.OK.value
             content.touch()
         else:
+            await ensure_message_id_available(session, message_id or "")
             content_id = await create_unique_id(
                 lambda c: message_content_repository.exists_by_id(session, c)
             )
@@ -291,8 +299,7 @@ class MessageContentStreamService:
                 question=command.user_input or "",
                 answer="",
             )
-            session.add(content)
-            await session.flush()
+            await add_new_message_content(session, content)
             await save_attachment_files(session, content.id, command.attachment_files)
         # ストリームファイルの作成に失敗したら仮レコードも残さないよう、コミット前に作る
         # （message_id は一意のため、残ると同じ messageId で再試行できなくなる）

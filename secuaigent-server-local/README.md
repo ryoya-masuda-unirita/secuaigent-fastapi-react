@@ -86,6 +86,9 @@ SSE（`POST /api/messages/content`）では、Waha! がストリームファイ�
   - 質問の対象未指定、追加学習の指定不備、学習ファイルの未添付、不正な日付
   - 学習ファイルの `name` / `userId` の未指定。移植元では Waha! への登録後に、DB の NOT NULL 制約で失敗する
   - `name` は必ず失敗するため、Waha! を呼ぶ前に返す。`userId` は移植元で更新されない列なので、新しくファイルを作るときだけ（Waha! の処理の後に）確かめる
+- 新しい質問（`messageContentId` なし）で登録済みの `messageId` を送ると、409（`{"timestamp","status","error","path"}`）を返す（#637）
+  - 移植元は確かめずに登録し、`message_id` の一意制約違反で 500 になる（ログにスタックが出る）
+  - `POST /api/messages/content`・`/content/stream`・`/content/sync` のどれも、Waha! を呼ぶ前に返す。同時に送られて登録時に制約違反になったときも 409 にする。ログは警告 1 行（`messageId` を含む）だけ
 - 必須ヘッダー・パラメーターの欠落は、FastAPI 既定の 422 ではなく、Spring と同じ 400（`{"timestamp","status","error","path"}`）で返す
 - 学習ファイルの表示名検索は、H2 の `LIKE` と同じく、大文字小文字を区別する部分一致
 - 学習ファイルの登録・差し替え・削除は、Waha! のジョブ（数分かかることがある）をすべて終えてから、DB を短いトランザクションで更新する（#251）
