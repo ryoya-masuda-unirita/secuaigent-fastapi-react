@@ -122,7 +122,8 @@ function Editor() {
           <Palette onAdd={addFromPalette} />
           <div className="flex min-w-0 flex-1 flex-col">
             <main className="relative min-h-0 flex-1">
-              <div className="pointer-events-none absolute top-3 left-3 z-10">
+              {/* 全体表示でノードは縦の中ほどに来るため、重ならないよう左下に置く */}
+              <div className="pointer-events-none absolute bottom-3 left-3 z-10">
                 <GettingStarted
                   key={openId}
                   workflowId={openId}
@@ -132,6 +133,7 @@ function Editor() {
                   isNew={editor.isNew}
                   ranOk={editor.runResult !== null && editor.runResult.error === null}
                   onShowServiceId={(serviceId) => setInspecting(serviceId)}
+                  compact={runOpen}
                 />
               </div>
               <Canvas

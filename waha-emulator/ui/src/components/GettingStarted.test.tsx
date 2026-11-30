@@ -145,6 +145,13 @@ describe('GettingStarted', () => {
     expect(screen.queryByText('保存する')).not.toBeInTheDocument();
   });
 
+  it('compact のときは、畳んで出す', () => {
+    setup({ compact: true });
+
+    expect(screen.getByText('0/4')).toBeInTheDocument();
+    expect(screen.queryByText('保存する')).not.toBeInTheDocument();
+  });
+
   it('呼び出しの記録を読めないときは、理由を出す', async () => {
     mocked.listExecutions.mockRejectedValue(new Error('接続できません'));
     setup({ dirty: false, isNew: false });

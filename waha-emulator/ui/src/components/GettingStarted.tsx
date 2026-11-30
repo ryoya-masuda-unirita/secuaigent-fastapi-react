@@ -20,6 +20,8 @@ interface Props {
   ranOk: boolean;
   /** 「入れる場所を見る」（サービス ID を調べるダイアログ）。 */
   onShowServiceId: (serviceId: string) => void;
+  /** キャンバスが低いとき（試し実行のパネルを開いているとき）は、畳んで出す。 */
+  compact?: boolean;
 }
 
 function readHidden(): boolean {
@@ -48,9 +50,10 @@ export function GettingStarted({
   isNew,
   ranOk,
   onShowServiceId,
+  compact = false,
 }: Props) {
   const [hidden, setHidden] = useState(readHidden);
-  const [collapsed, setCollapsed] = useState(false);
+  const [userCollapsed, setCollapsed] = useState(false);
   const [called, setCalled] = useState(false);
   const [pollError, setPollError] = useState<string | null>(null);
   const saved = !dirty && !isNew;
@@ -78,6 +81,7 @@ export function GettingStarted({
   }, [hidden, saved, called, workflowId, serviceIds]);
 
   if (hidden) return null;
+  const collapsed = userCollapsed || compact;
 
   const serviceId = serviceIds[0] ?? '';
   const steps = [
@@ -108,7 +112,7 @@ export function GettingStarted({
       <div className="flex items-center gap-2 px-3 py-2">
         <button
           type="button"
-          onClick={() => setCollapsed((value) => !value)}
+          onClick={() => setCollapsed(!collapsed)}
           aria-expanded={!collapsed}
           className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-semibold text-fg"
         >
