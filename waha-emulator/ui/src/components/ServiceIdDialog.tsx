@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
 import { listExecutions, listServiceIds, resolveServiceId } from '../api/client';
 import type { Execution, Resolution, ServiceIdList } from '../api/types';
@@ -51,11 +51,13 @@ function ResolutionCard({ resolution }: { resolution: Resolution }) {
         <code className="font-mono text-sm font-semibold text-fg">{resolution.serviceId}</code>
         <span className="text-xs text-muted">で呼ぶと</span>
         <SourceBadge source={resolution.source} />
-        <span className="text-xs text-muted">の定義で動きます</span>
+        <span className="text-xs text-muted">
+          {resolution.error ? 'に当てはまりますが、呼ぶと失敗します' : 'の定義で動きます'}
+        </span>
       </div>
       <dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-1.5 text-xs">
         <dt className="text-muted">定義のある場所</dt>
-        <dd className="break-all text-fg">{resolution.origin ?? '（不明）'}</dd>
+        <dd className="break-all text-fg">{resolution.origin ?? '（なし）'}</dd>
         {resolution.workflowName && (
           <>
             <dt className="text-muted">ワークフロー</dt>
@@ -165,9 +167,15 @@ export function ServiceIdDialog({ initialServiceId = '', onClose }: Props) {
   const [executions, setExecutions] = useState<Execution[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
+  // 最後に頼んだ調べものの番号。応答が順不同で届いても、最後のものだけを出す
+  const latestLookup = useRef(0);
+
   const inspect = useCallback(async (serviceId: string) => {
+    const ticket = ++latestLookup.current;
     const value = serviceId.trim();
     if (!value) {
+      setResolution(null);
+      setResolving(false);
       setResolveError('サービス ID を入れてください');
       return;
     }
@@ -175,12 +183,14 @@ export function ServiceIdDialog({ initialServiceId = '', onClose }: Props) {
     setResolving(true);
     setResolveError(null);
     try {
-      setResolution(await resolveServiceId(value));
+      const result = await resolveServiceId(value);
+      if (ticket === latestLookup.current) setResolution(result);
     } catch (error) {
+      if (ticket !== latestLookup.current) return;
       setResolution(null);
       setResolveError(errorText(error));
     } finally {
-      setResolving(false);
+      if (ticket === latestLookup.current) setResolving(false);
     }
   }, []);
 
@@ -208,15 +218,18 @@ export function ServiceIdDialog({ initialServiceId = '', onClose }: Props) {
         if (active) setLoadError(errorText(error));
       });
     if (initialServiceId) {
+      // 応答の前に一覧などで別のサービス ID を調べたら、こちらの応答は捨てる
+      const ticket = ++latestLookup.current;
+      const isLatest = () => active && ticket === latestLookup.current;
       resolveServiceId(initialServiceId)
         .then((result) => {
-          if (active) setResolution(result);
+          if (isLatest()) setResolution(result);
         })
         .catch((error: unknown) => {
-          if (active) setResolveError(errorText(error));
+          if (isLatest()) setResolveError(errorText(error));
         })
         .finally(() => {
-          if (active) setResolving(false);
+          if (isLatest()) setResolving(false);
         });
     }
     return () => {

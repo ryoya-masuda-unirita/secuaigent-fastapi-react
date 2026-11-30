@@ -63,7 +63,7 @@ export const RESOLUTION_ORDER: readonly {
 }[] = [
   {
     source: 'editor',
-    text: 'この画面で保存したワークフロー（オンプレの DB の waha スキーマ）',
+    text: 'この画面で保存したワークフロー（保存先はオンプレの DB か JSON。調べた結果の「定義のある場所」に出る）',
   },
   { source: 'config', text: '設定ファイル（WAHA_WORKFLOWS_FILE）の services' },
   {

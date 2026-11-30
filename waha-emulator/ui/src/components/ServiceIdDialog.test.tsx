@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -118,10 +118,31 @@ describe('ServiceIdDialog', () => {
     ).toBeInTheDocument();
   });
 
-  it('空のまま調べると、理由を出して API を呼ばない', async () => {
-    render(<ServiceIdDialog onClose={vi.fn()} />);
+  it('先に頼んだ調べものの応答が後から届いても、最後に調べたものを出す', async () => {
+    let finishFirst: (value: Resolution) => void = () => {};
+    mocked.resolveServiceId
+      .mockImplementationOnce(() => new Promise((resolve) => (finishFirst = resolve)))
+      .mockImplementationOnce(() => Promise.resolve(EDITOR));
+    render(<ServiceIdDialog initialServiceId="typo" onClose={vi.fn()} />);
+    const list = await screen.findByRole('region', { name: '登録済みのサービス ID' });
 
+    await userEvent.click(within(list).getByRole('button', { name: /my-chat/ }));
+    finishFirst({ ...DEFAULT, serviceId: 'typo' });
+
+    const card = await screen.findByRole('region', { name: '調べた結果' });
+    await waitFor(() => expect(within(card).getByText('my-chat')).toBeInTheDocument());
+    expect(within(card).queryByText('typo')).not.toBeInTheDocument();
+  });
+
+  it('空のまま調べると、前の結果を消し、理由を出して API を呼ばない', async () => {
+    render(<ServiceIdDialog initialServiceId="my-chat" onClose={vi.fn()} />);
+    await screen.findByRole('region', { name: '調べた結果' });
+    mocked.resolveServiceId.mockClear();
+
+    await userEvent.clear(screen.getByLabelText('調べるサービス ID'));
     await userEvent.click(screen.getByRole('button', { name: '調べる' }));
+
+    expect(screen.queryByRole('region', { name: '調べた結果' })).not.toBeInTheDocument();
 
     expect(screen.getByRole('alert')).toHaveTextContent('サービス ID を入れてください');
     expect(mocked.resolveServiceId).not.toHaveBeenCalled();
@@ -165,6 +186,23 @@ describe('ServiceIdDialog', () => {
     expect(within(binding).getByText(/学習データ学習用サービスID/)).toBeInTheDocument();
     expect(within(binding).getByText('DB: indexes.add')).toBeInTheDocument();
     expect(within(binding).getByText(/WAHA_WORKFLOWS_FILE/)).toBeInTheDocument();
+  });
+
+  it('呼んでも動かない理由があれば、失敗すると出す', async () => {
+    mocked.resolveServiceId.mockResolvedValue(
+      resolution({
+        serviceId: 'kb-learn-HR',
+        source: 'config-template',
+        origin: null,
+        templatePrefix: 'kb-learn-',
+        error: 'サービス ID の接尾辞が不正です',
+      }),
+    );
+    render(<ServiceIdDialog initialServiceId="kb-learn-HR" onClose={vi.fn()} />);
+
+    const card = await screen.findByRole('region', { name: '調べた結果' });
+    expect(within(card).getByText('に当てはまりますが、呼ぶと失敗します')).toBeInTheDocument();
+    expect(within(card).getByRole('alert')).toHaveTextContent('サービス ID の接尾辞が不正です');
   });
 
   it('一覧が読めないときは、理由を出す', async () => {

@@ -64,6 +64,7 @@ describe('hasRealLlm', () => {
     expect(hasRealLlm(nodesWithVendor('Bedrock'))).toBe(true);
     expect(hasRealLlm(nodesWithVendor('Echo'))).toBe(false);
     expect(hasRealLlm(nodesWithVendor('99'))).toBe(false);
+    expect(hasRealLlm(nodesWithVendor('${LLM_VENDOR}'))).toBe(false);
   });
 });
 

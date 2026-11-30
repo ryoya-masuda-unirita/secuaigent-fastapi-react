@@ -15,7 +15,8 @@ export function hasRealLlm(nodes: FlowNode[]): boolean {
     llms.length > 0 &&
     llms.every((node) => {
       const vendor = node.data.config.properties?.VENDOR ?? '';
-      return vendor !== '' && !ECHO_VENDORS.has(vendor.toLowerCase());
+      // `${…}` の参照は、展開すると Echo かもしれないため、選んだことにしない
+      return vendor !== '' && !vendor.includes('${') && !ECHO_VENDORS.has(vendor.toLowerCase());
     })
   );
 }
