@@ -40,6 +40,31 @@ async def exists_by_id(session: AsyncSession, content_id: str) -> bool:
     return await session.get(MessageContent, content_id) is not None
 
 
+async def exists_by_message_id(session: AsyncSession, message_id: str) -> bool:
+    """指定したメッセージ ID のメッセージ内容が登録済みかを判定する。
+
+    メッセージ ID は一意のため、新しい質問を登録する前に重複を確かめるために使う。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+    message_id : str
+        メッセージ ID。
+
+    Returns
+    -------
+    bool
+        登録済みなら True。
+    """
+    result = await session.execute(
+        select(MessageContent.id)
+        .where(MessageContent.message_id == message_id)
+        .limit(1)
+    )
+    return result.first() is not None
+
+
 async def file_exists_by_id(session: AsyncSession, file_id: str) -> bool:
     """指定した ID の添付ファイルが登録済みかを判定する。
 

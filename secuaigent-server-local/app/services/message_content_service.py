@@ -1,10 +1,12 @@
 import logging
+from http import HTTPStatus
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.waha_client import SLOT_OUTPUT, WahaClient
-from app.core.errors import BadRequestError, EntityNotFoundError
+from app.core.errors import BadRequestError, EntityNotFoundError, ResponseStatusError
 from app.core.ids import create_unique_id
 from app.models import MessageContent, MessageContentFile, MessageContentStatus
 from app.repositories import message_content_repository
@@ -23,6 +25,87 @@ logger = logging.getLogger(__name__)
 # 添付ファイルの Content-Type が不明な場合の値（type 列は NOT NULL のため）
 UNKNOWN_CONTENT_TYPE = "application/octet-stream"
 UNKNOWN_FILENAME = ""
+# 重複した messageId の 409 の理由（ログ用。応答本文は Spring 既定の形で、理由は出さない）
+DUPLICATE_MESSAGE_ID_MESSAGE = (
+    "同じメッセージ ID のメッセージ内容がすでに登録されています"
+)
+
+
+def _duplicate_message_id_error(message_id: str) -> ResponseStatusError:
+    """重複した messageId を警告ログに出し、409 の例外を作る。
+
+    呼び出し側の要求の誤りのため、スタックは出さず警告 1 行にする。
+
+    Parameters
+    ----------
+    message_id : str
+        重複したメッセージ ID。
+
+    Returns
+    -------
+    ResponseStatusError
+        ステータス 409 の例外。
+    """
+    logger.warning("%s: messageId=%s", DUPLICATE_MESSAGE_ID_MESSAGE, message_id)
+    return ResponseStatusError(HTTPStatus.CONFLICT, DUPLICATE_MESSAGE_ID_MESSAGE)
+
+
+async def ensure_message_id_available(session: AsyncSession, message_id: str) -> None:
+    """新しい質問のメッセージ ID が未登録であることを確かめる。
+
+    メッセージ ID は一意のため、登録済みなら保存できない。移植元は確かめずに登録して
+    一意制約違反の 500 になるが、ここでは Waha! を呼ぶ前に 409 で返す（#637）。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+    message_id : str
+        新しく登録するメッセージ ID。
+
+    Raises
+    ------
+    ResponseStatusError
+        同じメッセージ ID のメッセージ内容が登録済みの場合（409）。
+    """
+    if await message_content_repository.exists_by_message_id(session, message_id):
+        raise _duplicate_message_id_error(message_id)
+
+
+async def add_new_message_content(
+    session: AsyncSession, content: MessageContent
+) -> None:
+    """新しいメッセージ内容をセッションに追加し、DB へ書き出す（コミットはしない）。
+
+    事前の確認のあとに、同じメッセージ ID のリクエストが先に登録した場合（同時送信）は
+    一意制約違反になる。そのときは変更を取り消し、メッセージ ID の重複と確かめられれば
+    409 にする。別の原因の制約違反は、そのまま伝える。
+
+    Parameters
+    ----------
+    session : AsyncSession
+        DB セッション。
+    content : MessageContent
+        登録するメッセージ内容。
+
+    Raises
+    ------
+    ResponseStatusError
+        同じメッセージ ID のメッセージ内容が登録済みの場合（409）。
+    IntegrityError
+        メッセージ ID の重複以外の制約違反の場合。
+    """
+    session.add(content)
+    try:
+        await session.flush()
+    except IntegrityError:
+        await session.rollback()
+        if await message_content_repository.exists_by_message_id(
+            session, content.message_id
+        ):
+            # 要求の誤りなので、制約違反の例外（スタック）はつながない
+            raise _duplicate_message_id_error(content.message_id) from None
+        raise
 
 
 def validate_target(command: CreateMessageContentCommand) -> None:
@@ -121,6 +204,8 @@ async def post_message_content(
         生成の対象が指定されていない場合。
     EntityNotFoundError
         指定したメッセージ内容 ID のレコードがない場合。
+    ResponseStatusError
+        新しい質問のメッセージ ID が登録済みの場合（409）。Waha! は呼ばない。
     ExternalServiceError
         Waha! のセッションの開始または終了に失敗した場合。
     """
@@ -134,6 +219,9 @@ async def post_message_content(
         if existing is None:
             raise EntityNotFoundError("対象データが見つかりません")
         message_id = existing.message_id
+    else:
+        # 保存できない回答のために Waha! のジョブを走らせないよう、先に確かめる
+        await ensure_message_id_available(session, message_id or "")
 
     answer_text: str | None
     context: str | None = None
@@ -187,8 +275,7 @@ async def post_message_content(
         context=context,
     )
     content.set_reference_file_paths(reference_paths)
-    session.add(content)
-    await session.flush()
+    await add_new_message_content(session, content)
     files = await save_attachment_files(session, content.id, command.attachment_files)
     await session.commit()
     return create_message_content_response(content, files)
