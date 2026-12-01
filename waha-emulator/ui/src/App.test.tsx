@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -33,7 +33,7 @@ const mocked = vi.mocked(api);
 function migrated(graph: GraphData): GraphData {
   return {
     ...graph,
-    version: 4,
+    version: 5,
     nodes: graph.nodes.map((node) => ({ ...node, config: cleanPortConfig(node.type, node.config ?? {}) })),
     edges: graph.edges.map((edge) => ({ ...edge, kind: 'control' })),
   };
@@ -95,7 +95,7 @@ async function pickFromBar(name: RegExp) {
 const saveState = () => screen.getByText(/保存済み|未保存/, { selector: 'span' });
 
 describe('App', () => {
-  it('旧版を開くとデータ線へ変換し、保存まで未保存として扱う', async () => {
+  it('旧版を開くと入力参照へ変換し、保存まで未保存として扱う', async () => {
     const legacy = newGraph('wf-1', '社内QA', ['assistant-1']);
     mocked.getWorkflow.mockResolvedValueOnce(legacy);
     render(<App />);
@@ -104,7 +104,7 @@ describe('App', () => {
     expect(saveState()).toHaveTextContent('未保存');
     await userEvent.click(screen.getByRole('button', { name: '保存' }));
     await screen.findByText('保存しました');
-    expect(mocked.updateWorkflow.mock.calls[0][1].version).toBe(4);
+    expect(mocked.updateWorkflow.mock.calls[0][1].version).toBe(5);
     expect(saveState()).toHaveTextContent('保存済み');
   });
   it('はじめは、使い方と一覧を出し、選ぶと開く', async () => {
@@ -118,6 +118,23 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'assistant-1' })).toBeInTheDocument();
     expect(saveState()).toHaveTextContent('保存済み');
     expect(screen.getByRole('complementary', { name: 'ノードのパレット' })).toBeInTheDocument();
+  });
+
+  it('入力元を選ぶと線を描かずに版5のノードへ保存する', async () => {
+    render(<App />);
+    await openFirst();
+    fireEvent.click(screen.getByTestId('node-llm'));
+    const panel = screen.getByRole('complementary', { name: 'プロパティ' });
+    await userEvent.selectOptions(within(panel).getByRole('combobox', { name: '文章' }),
+      within(panel).getAllByRole('option', { name: '開始 → 質問' })[0]);
+    await userEvent.click(screen.getByRole('button', { name: '保存' }));
+    await screen.findByText('保存しました');
+    const definition = mocked.updateWorkflow.mock.calls[0][1];
+    expect(definition.edges).toHaveLength(2);
+    expect(definition.edges.every((edge) => edge.kind === 'control')).toBe(true);
+    expect(definition.nodes.find((node) => node.type === 'llm')?.inputs).toEqual({
+      text: { nodeId: 'start', portId: 'question' },
+    });
   });
 
   it('名前を変えると未保存になり、保存で、検証してから更新する', async () => {
@@ -237,7 +254,7 @@ describe('App', () => {
     expect(legacyTemplate.nodes.find((node) => node.id === 'end-ok')?.config).not.toHaveProperty('fixedText');
     const created = mocked.createWorkflow.mock.calls[0][0];
     expect(created).toEqual(
-      expect.objectContaining({ id: 'wf-rag', name: 'RAG', serviceIds: ['svc-rag'], version: 4 }),
+      expect.objectContaining({ id: 'wf-rag', name: 'RAG', serviceIds: ['svc-rag'], version: 5 }),
     );
     expect(created.nodes.map((n) => n.type)).toEqual([
       'start',

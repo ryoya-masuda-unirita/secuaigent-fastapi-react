@@ -458,7 +458,7 @@ def test_mask_secrets_by_name_suffix_and_full_reference() -> None:
     assert draft["config"]["properties"]["MAX_TOKENS"] == "1024"
 
 
-@pytest.mark.parametrize("version", [1, 2, 5])
+@pytest.mark.parametrize("version", [1, 2, 6])
 def test_service_rejects_unsupported_version(version: int) -> None:
     """対応外の version（読み込みをやめた版 1・版 2 を含む）を弾くこと。"""
     data = flow_data("polish")

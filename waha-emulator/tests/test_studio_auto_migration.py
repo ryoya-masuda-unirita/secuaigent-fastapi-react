@@ -26,13 +26,13 @@ async def test_load_migrates_once_and_preserves_identity_and_execution() -> None
     store.write("wf-1", original)
     service = _service(store)
     service.load()
-    assert store.data["wf-1"]["version"] == 4
+    assert store.data["wf-1"]["version"] == 5
     assert store.data["wf-1"]["serviceIds"] == original["serviceIds"]
     assert store.history == [
         ("wf-1", ChangeAction.CREATE),
         ("wf-1", ChangeAction.UPDATE),
     ]
-    assert service.get("wf-1")["version"] == 4
+    assert service.get("wf-1")["version"] == 5
     assert isinstance(service.resolve("my-service", WorkflowKind.CHAT)[0], FlowWorkflow)
     assert (await service.run("wf-1", RunInputs(question="質問")))["error"] is None
     _service(store).load()
@@ -63,7 +63,7 @@ def test_conflicting_update_is_reloaded_and_not_overwritten() -> None:
     store = _ConcurrentUpdateStore(flow_data("wf-1", service_ids=["old-service"]))
     service = _service(store)
     service.load()
-    assert store.data["wf-1"]["version"] == 4
+    assert store.data["wf-1"]["version"] == 5
     assert store.data["wf-1"]["name"] == "別の利用者が更新"
     assert store.data["wf-1"]["serviceIds"] == ["new-service"]
     assert isinstance(
@@ -106,7 +106,7 @@ def test_plaintext_secret_is_not_copied_to_history_or_exposed(
     assert store.data["wf-1"] == original
     assert not store.history
     displayed = service.get("wf-1")
-    assert displayed["version"] == 4
+    assert displayed["version"] == 5
     assert displayed["nodes"][1]["config"]["properties"]["API_KEY"] == "********"
     assert "private-legacy-key" not in caplog.text
     assert "migration not persisted" in caplog.text
@@ -115,7 +115,7 @@ def test_plaintext_secret_is_not_copied_to_history_or_exposed(
     monkeypatch.setenv("OPENAI_API_KEY", "test-only-key")
     displayed["nodes"][1]["config"]["properties"]["API_KEY"] = "${OPENAI_API_KEY}"
     service.update("wf-1", displayed)
-    assert store.data["wf-1"]["version"] == 4
+    assert store.data["wf-1"]["version"] == 5
     assert (
         store.data["wf-1"]["nodes"][1]["config"]["properties"]["API_KEY"]
         == "${OPENAI_API_KEY}"
@@ -137,5 +137,46 @@ async def test_api_exposes_pending_migration_without_exposing_secret() -> None:
         assert "環境変数" in listed.json()[0]["migrationWarning"]
         assert "private-legacy-key" not in listed.text
         fetched = await client.get("/admin/workflows/wf-1")
-        assert fetched.json()["version"] == 4
+        assert fetched.json()["version"] == 5
         assert "private-legacy-key" not in fetched.text
+
+
+async def test_v4_edges_migrate_to_v5_inputs_without_changing_execution() -> None:
+    """版4の線は同じ入力参照になり、実行結果が変わらない。"""
+    from waha_emulator.studio.flow_migration import migrate_to_v5, migrate_v3
+
+    old = migrate_v3(flow_data("wf-1"))
+    store = MemoryStore()
+    service = _service(store)
+    service.create(old)
+    baseline = await service.run("wf-1", RunInputs(question="質問"))
+    migrated = migrate_to_v5(old)
+    assert migrated["version"] == 5
+    assert all(edge["kind"] == "control" for edge in migrated["edges"])
+    for edge in old["edges"]:
+        if edge["kind"] == "data":
+            target = next(
+                node for node in migrated["nodes"] if node["id"] == edge["target"]
+            )
+            assert target["inputs"][edge["targetHandle"]] == {
+                "nodeId": edge["source"],
+                "portId": edge["sourceHandle"],
+            }
+    restarted = _service(store)
+    restarted.load()
+    assert store.data["wf-1"] == migrated
+    assert await restarted.run("wf-1", RunInputs(question="質問")) == baseline
+
+
+def test_v5_rejects_input_reference_to_deleted_node() -> None:
+    """削除後に残った参照は、別のノードに付け替えず拒否する。"""
+    from waha_emulator.studio.flow import parse_flow
+    from waha_emulator.studio.flow_migration import migrate_to_v5
+    from waha_emulator.studio.validation import GraphError
+
+    definition = migrate_to_v5(flow_data("wf-1"))
+    next(node for node in definition["nodes"] if node["type"] == "llm")["inputs"] = {
+        "text": {"nodeId": "deleted", "portId": "answer"},
+    }
+    with pytest.raises(GraphError, match="ノードが存在しません"):
+        parse_flow(definition)

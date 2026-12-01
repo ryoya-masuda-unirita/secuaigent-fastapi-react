@@ -269,7 +269,7 @@ export function removeNodes(
   );
   return {
     nodes: nodes.filter((n) => !removable.has(n.id)),
-    edges: edges.filter((e) => !removable.has(e.source) && !removable.has(e.target)),
+    edges: edges.filter((e) => (!isControlEdge(e) || !removable.has(e.source)) && !removable.has(e.target)),
     blocked: removable.size < ids.length,
   };
 }

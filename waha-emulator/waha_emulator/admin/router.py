@@ -11,13 +11,13 @@
 """
 
 from http import HTTPStatus
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 
 from waha_emulator.servicerun.executions import ExecutionLog
 from waha_emulator.studio.catalog import property_catalog
-from waha_emulator.studio.flow_migration import migrate_v3
+from waha_emulator.studio.flow_migration import migrate_to_v5, migrate_v3
 from waha_emulator.studio.service import (
     StudioConflictError,
     StudioNotFoundError,
@@ -179,18 +179,22 @@ def validate_workflow(request: Request, body: DefinitionBody) -> dict[str, bool]
 
 
 @router.post("/migrate")
-def migrate_workflow(body: DefinitionBody) -> dict[str, Any]:
-    """旧版の定義を保存せずに版 4 へ変換する。
+def migrate_workflow(
+    body: DefinitionBody, target_version: Literal["4", "5"] = "4"
+) -> dict[str, Any]:
+    """旧版の定義を保存せずに指定版へ変換する。
 
     Parameters
     ----------
     body : Any
-        版 3 のワークフロー。
+        版 3 または版 4 のワークフロー。
+    target_version : Literal["4", "5"]
+        移行先の版。
 
     Returns
     -------
     dict[str, Any]
-        版 4 のワークフロー。
+        変換したワークフロー。
 
     Raises
     ------
@@ -202,7 +206,7 @@ def migrate_workflow(body: DefinitionBody) -> dict[str, Any]:
             HTTPStatus.BAD_REQUEST, "ワークフローの定義はオブジェクトにしてください"
         )
     try:
-        return migrate_v3(body)
+        return migrate_to_v5(body) if target_version == "5" else migrate_v3(body)
     except GraphError as e:
         raise _bad_request(e) from e
 

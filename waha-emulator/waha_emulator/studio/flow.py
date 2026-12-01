@@ -393,6 +393,11 @@ def parse_flow(data: Any) -> FlowDefinition:
     """
     if not isinstance(data, dict):
         raise GraphError("ワークフローの定義はオブジェクトにしてください")
+    if type(data.get("version")) is int and data["version"] == 5:
+        from waha_emulator.studio.flow_migration import inputs_as_edges
+        from waha_emulator.studio.flow_v4 import parse_flow_v4
+
+        return parse_flow_v4(inputs_as_edges(data))
     if type(data.get("version")) is int and data["version"] == 4:
         # 版 4 の解析はこのモジュールの型も使うため、実行時に読み込む。
         from waha_emulator.studio.flow_v4 import parse_flow_v4
@@ -404,9 +409,7 @@ def parse_flow(data: Any) -> FlowDefinition:
     version = data.get("version")
     # 3.0 や True を、3 として通さない（bool は int の仲間のため、型で確かめる）
     if type(version) is not int or version != FLOW_VERSION:
-        raise GraphError(
-            "未対応の version です。版 3 または版 4 の定義を使ってください"
-        )
+        raise GraphError("未対応の version です。版 3・4・5 の定義を使ってください")
     flow_id = data.get("id")
     if not isinstance(flow_id, str) or GRAPH_ID_PATTERN.fullmatch(flow_id) is None:
         raise GraphError("id は英小文字・数字・-・_ の 1〜64 文字にしてください")
