@@ -14,9 +14,9 @@ from scripts.import_legacy_workflows import (
     workflow_id,
 )
 from tests.fake_store import MemoryStore
-from waha_emulator.studio.flow import compile_flow, parse_flow
-from waha_emulator.studio.service import StudioService
-from waha_emulator.studio.service_ids import WorkflowKind
+from waha_emulator.workflows.flow import compile_flow, parse_flow
+from waha_emulator.workflows.service import StudioService
+from waha_emulator.workflows.service_ids import WorkflowKind
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_DIRS = (

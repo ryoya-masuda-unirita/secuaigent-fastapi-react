@@ -8,7 +8,7 @@
 from collections.abc import Mapping
 from typing import Any
 
-from waha_emulator.studio.context import (
+from waha_emulator.workflows.context import (
     NodeContext,
     NodeResult,
     NodeSpec,
@@ -16,7 +16,7 @@ from waha_emulator.studio.context import (
     WorkflowError,
     item,
 )
-from waha_emulator.studio.validation import GraphError, text_value
+from waha_emulator.workflows.validation import GraphError, text_value
 
 TYPE = "branch"
 CONFIG_KEYS = frozenset({"operator", "value", "source"})

@@ -1,3 +1,4 @@
+import { portId } from './editor/ports';
 import { ReactFlowProvider, useReactFlow } from '@xyflow/react';
 import { useCallback, useEffect, useState } from 'react';
 
@@ -139,7 +140,7 @@ function Editor() {
               <Canvas
                 graphId={openId}
                 nodes={editor.nodes}
-                edges={editor.edges}
+                edges={editor.edges.filter((edge) => portId(edge.targetHandle) === null)}
                 colorMode={theme}
                 showMinimap={!runOpen}
                 statuses={editor.statuses}
@@ -180,6 +181,8 @@ function Editor() {
               catalog={editor.catalog}
               onLabelChange={editor.updateNodeLabel}
               onConfigChange={editor.updateNodeConfig}
+              onConnectInput={editor.connect}
+              onClearInput={editor.clearInput}
               onDelete={editor.deleteNode}
               onClose={() => editor.selectNode(null)}
             />

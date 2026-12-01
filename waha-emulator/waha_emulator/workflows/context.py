@@ -24,7 +24,7 @@ from waha_emulator.servicerun.stream_file import (
 )
 
 if TYPE_CHECKING:
-    from waha_emulator.studio.flow import FlowDefinition, FlowNode
+    from waha_emulator.workflows.flow import FlowDefinition, FlowNode
 
 # 試し実行で見せる値の長さの上限（画面が長い資料で埋まらないように）
 TRACE_VALUE_MAX_LENGTH = 4000

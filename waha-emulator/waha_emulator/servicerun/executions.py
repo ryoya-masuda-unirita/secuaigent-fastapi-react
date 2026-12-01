@@ -9,7 +9,7 @@ from collections import deque
 from datetime import UTC, datetime
 from typing import Any
 
-from waha_emulator.studio.service_ids import Resolution, WorkflowKind
+from waha_emulator.workflows.service_ids import Resolution, WorkflowKind
 
 # 最近の呼び出しを覚えておく数（検証用の道具のため、メモリに上限付きで持つ）
 EXECUTION_LOG_SIZE = 100

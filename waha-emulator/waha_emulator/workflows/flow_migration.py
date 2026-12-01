@@ -3,9 +3,9 @@
 from copy import deepcopy
 from typing import Any
 
-from waha_emulator.studio.flow import parse_flow
-from waha_emulator.studio.service_ids import WorkflowKind
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.flow import parse_flow
+from waha_emulator.workflows.service_ids import WorkflowKind
+from waha_emulator.workflows.validation import GraphError
 
 
 def migrate_v3(data: dict[str, Any]) -> dict[str, Any]:
@@ -110,4 +110,61 @@ def migrate_v3(data: dict[str, Any]) -> dict[str, Any]:
                 connect(start, "history", node.id, "history")
             if node.config.get("includeAttachment") and retrieval is None:
                 connect(start, "attachment", node.id, "attachment")
+    return result
+
+
+def inputs_as_edges(data: dict[str, Any]) -> dict[str, Any]:
+    """版5の入力参照を既存の接続検証に渡す形式に変換する。"""
+    nodes, edges = data.get("nodes"), data.get("edges")
+    if not isinstance(nodes, list) or not isinstance(edges, list):
+        raise GraphError("nodes と edges は配列にしてください")
+    if any(
+        not isinstance(edge, dict) or edge.get("kind") != "control" for edge in edges
+    ):
+        raise GraphError("版5の edges には実行線だけを指定してください")
+    result = {**data, "version": 4, "nodes": [], "edges": list(edges)}
+    for node in nodes:
+        if not isinstance(node, dict):
+            raise GraphError("ノードはオブジェクトにしてください")
+        inputs = node.get("inputs", {})
+        if not isinstance(inputs, dict):
+            raise GraphError("inputs はオブジェクトにしてください")
+        result["nodes"].append(
+            {key: value for key, value in node.items() if key != "inputs"}
+        )
+        for port, ref in inputs.items():
+            if not isinstance(ref, dict) or ref.keys() != {"nodeId", "portId"}:
+                raise GraphError("入力参照には nodeId と portId が必要です")
+            result["edges"].append(
+                {
+                    "kind": "data",
+                    "source": ref["nodeId"],
+                    "sourceHandle": ref["portId"],
+                    "target": node.get("id"),
+                    "targetHandle": port,
+                }
+            )
+    return result
+
+
+def migrate_to_v5(data: dict[str, Any]) -> dict[str, Any]:
+    """版3・4の入力を保存済みの接続と同じ意味の参照へ変換する。"""
+    if data.get("version") == 3:
+        data = migrate_v3(data)
+    parse_flow(data)
+    if data["version"] != 4:
+        raise GraphError("移行できるのは版3・4の定義です")
+    result = deepcopy(data)
+    result["version"] = 5
+    nodes = {node["id"]: node for node in result["nodes"]}
+    result["edges"] = []
+    for edge in data["edges"]:
+        if edge["kind"] == "control":
+            result["edges"].append(dict(edge))
+        else:
+            nodes[edge["target"]].setdefault("inputs", {})[edge["targetHandle"]] = {
+                "nodeId": edge["source"],
+                "portId": edge["sourceHandle"],
+            }
+    parse_flow(result)
     return result

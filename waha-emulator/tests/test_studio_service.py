@@ -15,10 +15,10 @@ from tests.studio_support import (
     rag_check_flow_data,
 )
 from waha_emulator.errors import EmulatorError
-from waha_emulator.studio.context import RuntimeDeps, Workflow
-from waha_emulator.studio.db_store import ChangeAction
-from waha_emulator.studio.engine import FlowWorkflow
-from waha_emulator.studio.service import (
+from waha_emulator.workflows.context import RuntimeDeps, Workflow
+from waha_emulator.workflows.db_store import ChangeAction
+from waha_emulator.workflows.engine import FlowWorkflow
+from waha_emulator.workflows.service import (
     MASK,
     FailingWorkflow,
     RunInputs,
@@ -28,8 +28,8 @@ from waha_emulator.studio.service import (
     StudioService,
     mask_secrets,
 )
-from waha_emulator.studio.service_ids import MatchSource, WorkflowKind
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.service_ids import MatchSource, WorkflowKind
+from waha_emulator.workflows.validation import GraphError
 
 ECHO_WITH_SECRET = {
     "VENDOR": "Echo",
@@ -458,7 +458,7 @@ def test_mask_secrets_by_name_suffix_and_full_reference() -> None:
     assert draft["config"]["properties"]["MAX_TOKENS"] == "1024"
 
 
-@pytest.mark.parametrize("version", [1, 2, 5])
+@pytest.mark.parametrize("version", [1, 2, 6])
 def test_service_rejects_unsupported_version(version: int) -> None:
     """対応外の version（読み込みをやめた版 1・版 2 を含む）を弾くこと。"""
     data = flow_data("polish")

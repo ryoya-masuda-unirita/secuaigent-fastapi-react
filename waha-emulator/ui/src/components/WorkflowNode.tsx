@@ -15,7 +15,7 @@ import {
 } from '../editor/model';
 import { AlertIcon, CheckIcon, CloseIcon, LockIcon, PlusIcon, SpinnerIcon } from './icons';
 import { NODE_STYLES, tint } from './nodeStyle';
-import { dataHandle, inputPorts, outputPorts, portId } from '../editor/ports';
+import { inputPorts, outputPorts, portId } from '../editor/ports';
 
 const STATUS_LABELS: Record<NodeStatus, string> = {
   running: '実行中',
@@ -197,14 +197,12 @@ export function WorkflowNode({ id, data, selected }: NodeProps<FlowNode>) {
           const fixed = data.nodeType === 'end' && data.config.fixedText != null;
           return (
             <div key={`in-${port.id}`} className={`relative py-1 pl-2 ${disabled || fixed ? 'text-faint' : 'text-muted'}`} title={disabled ? '検索資料と添付ファイルは同時に使えません' : fixed ? '固定文を返すため入力は使いません' : port.description}>
-              <Handle id={dataHandle(port.id)} type="target" position={Position.Left} style={{ left: -13 }} isConnectable={!disabled && !fixed} className="wf-handle" aria-label={`入力: ${port.label}`} />
               <strong>入力: {port.label}</strong><span className="block text-[10px]">{disabled ? '資料と添付は同時に使えません' : port.description}</span>
             </div>
           );
         })}
         {outputPorts(data.nodeType, kind).map((port) => (
           <div key={`out-${port.id}`} className="relative py-1 pr-2 text-right text-muted" title={port.description}>
-            <Handle id={dataHandle(port.id)} type="source" position={Position.Right} style={{ right: -13 }} className="wf-handle" aria-label={`出力: ${port.label}`} />
             <strong>出力: {port.label}</strong><span className="block text-[10px]">{port.description}</span>
           </div>
         ))}

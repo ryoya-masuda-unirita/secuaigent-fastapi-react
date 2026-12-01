@@ -2,17 +2,17 @@
 
 from typing import Any
 
-from waha_emulator.studio.flow import (
+from waha_emulator.workflows.flow import (
     ROOT_KEYS,
     FlowDataEdge,
     FlowDefinition,
     _edge,
     _node,
 )
-from waha_emulator.studio.flow_ports import validate_data_edges
-from waha_emulator.studio.flow_validation import _check_structure, _flow_kind
-from waha_emulator.studio.service_ids import WorkflowKind, check_service_ids
-from waha_emulator.studio.validation import (
+from waha_emulator.workflows.flow_ports import validate_data_edges
+from waha_emulator.workflows.flow_validation import _check_structure, _flow_kind
+from waha_emulator.workflows.service_ids import WorkflowKind, check_service_ids
+from waha_emulator.workflows.validation import (
     GRAPH_ID_PATTERN,
     MAX_NAME_LENGTH,
     GraphError,

@@ -19,6 +19,9 @@ from generative_ai_adapter.vendor import VENDOR_MAP
 from retrieval_adapter.constants import VENDOR_NAMES, RetrievalPropertyIds
 
 from waha_emulator.errors import EmulatorError
+from waha_emulator.nodes.embedding import OPERATION_LABELS, EmbeddingPlan
+from waha_emulator.nodes.llm import LlmPlan
+from waha_emulator.nodes.retrieval import RetrievalPlan
 from waha_emulator.servicerun.sessions import (
     SLOT_ATTACHMENT,
     SLOT_FILE,
@@ -26,21 +29,18 @@ from waha_emulator.servicerun.sessions import (
     SLOT_QUESTION,
     SlotFile,
 )
-from waha_emulator.studio import secrets as _secrets
-from waha_emulator.studio.context import (
+from waha_emulator.workflows import secrets as _secrets
+from waha_emulator.workflows.context import (
     RuntimeDeps,
     Workflow,
     WorkflowError,
     WorkflowRequest,
 )
-from waha_emulator.studio.db_store import ServiceIdConflictError, WorkflowStore
-from waha_emulator.studio.engine import FlowWorkflow
-from waha_emulator.studio.flow import FlowDefinition, compile_flow, parse_flow
-from waha_emulator.studio.flow_migration import migrate_v3
-from waha_emulator.studio.nodes.embedding import OPERATION_LABELS, EmbeddingPlan
-from waha_emulator.studio.nodes.llm import LlmPlan
-from waha_emulator.studio.nodes.retrieval import RetrievalPlan
-from waha_emulator.studio.service_ids import (
+from waha_emulator.workflows.db_store import ServiceIdConflictError, WorkflowStore
+from waha_emulator.workflows.engine import FlowWorkflow
+from waha_emulator.workflows.flow import FlowDefinition, compile_flow, parse_flow
+from waha_emulator.workflows.flow_migration import migrate_to_v5
+from waha_emulator.workflows.service_ids import (
     CATCH_ALL,
     KIND_LABELS,
     UNREGISTERED_MESSAGE,
@@ -54,7 +54,7 @@ from waha_emulator.studio.service_ids import (
     match_service_id,
     wildcard_prefix,
 )
-from waha_emulator.studio.validation import GRAPH_ID_PATTERN, GraphError
+from waha_emulator.workflows.validation import GRAPH_ID_PATTERN, GraphError
 
 logger = logging.getLogger(__name__)
 
@@ -542,8 +542,12 @@ class StudioService:
     ) -> tuple[FlowDefinition, dict[str, Any], dict[str, Any]] | None:
         """版3を検証して比較更新し、競合時は現在の定義からやり直す。"""
         for _ in range(MIGRATION_ATTEMPTS):
-            old = data if isinstance(data, dict) and data.get("version") == 3 else None
-            current = migrate_v3(old) if old is not None else data
+            old = (
+                data
+                if isinstance(data, dict) and data.get("version") in (3, 4)
+                else None
+            )
+            current = migrate_to_v5(old) if old is not None else data
             graph, plans = self._build(current)
             if graph.id != graph_id:
                 raise GraphError(
@@ -555,7 +559,7 @@ class StudioService:
                     self._migration_pending.discard(graph_id)
                 return graph, current, plans
             if find_plaintext_secrets(old):
-                # 既存の秘密を再び履歴に保存しない。実行と画面は版4にし、
+                # 既存の秘密を再び履歴に保存しない。実行と画面は新版にし、
                 # 保存先は利用者が接続情報を修正するまで変更しない。
                 logger.warning(
                     "Workflow migration not persisted: id=%s, plaintext secret exists",

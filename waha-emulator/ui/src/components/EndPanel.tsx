@@ -31,7 +31,7 @@ export function EndPanel(props: NodePanelProps) {
             value={config.fixedText != null ? 'fixed' : 'wired'}
             onChange={(event) => change({ fixedText: event.target.value === 'fixed' ? (config.fixedText ?? '') : null })}
           >
-            <option value="wired">線でつないだ文章</option>
+            <option value="wired">入力元で選んだ文章</option>
             <option value="fixed">決まった文</option>
           </select>
         </label>

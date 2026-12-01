@@ -20,7 +20,7 @@ const STEPS = [
   {
     Icon: SparklesIcon,
     title: 'ノードをつなぐ',
-    text: '実行の線で順序を決め、渡したい出力と入力を線でつなぐ',
+    text: '実行の線で順序を決め、使う値は各ノードの「入力元」で選ぶ',
   },
   {
     Icon: SearchIcon,

@@ -16,12 +16,12 @@ from tests.studio_support import (
     flow_data,
     rag_check_flow_data,
 )
-from waha_emulator.studio.flow import compile_flow, parse_flow
-from waha_emulator.studio.nodes.embedding import EmbeddingPlan
-from waha_emulator.studio.nodes.llm import LlmPlan
-from waha_emulator.studio.nodes.retrieval import RetrievalPlan
-from waha_emulator.studio.service_ids import WorkflowKind
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.nodes.embedding import EmbeddingPlan
+from waha_emulator.nodes.llm import LlmPlan
+from waha_emulator.nodes.retrieval import RetrievalPlan
+from waha_emulator.workflows.flow import compile_flow, parse_flow
+from waha_emulator.workflows.service_ids import WorkflowKind
+from waha_emulator.workflows.validation import GraphError
 
 RAG_OUTPUT_TYPE = 1
 

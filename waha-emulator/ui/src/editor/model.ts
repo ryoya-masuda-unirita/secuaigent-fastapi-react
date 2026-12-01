@@ -175,7 +175,16 @@ export function toFlow(graph: GraphData): { nodes: FlowNode[]; edges: Edge[] } {
       config: withDefaults(node.type, structuredClone(node.config ?? {})),
     },
   }));
-  return { nodes, edges: graph.edges.map(edgeOf) };
+  const edges = graph.edges.map(edgeOf);
+  for (const node of graph.nodes) {
+    for (const [input, source] of Object.entries(node.inputs ?? {})) {
+      edges.push(edgeFromGraph({
+        kind: 'data', source: source.nodeId, sourceHandle: source.portId,
+        target: node.id, targetHandle: input,
+      }));
+    }
+  }
+  return { nodes, edges };
 }
 
 export function fromFlow(
@@ -183,6 +192,7 @@ export function fromFlow(
   nodes: FlowNode[],
   edges: Edge[],
 ): GraphData {
+  const portEdges = base.version === 4 || base.version === 5 ? edges.map(edgeToGraph) : [];
   return {
     version: base.version ?? GRAPH_VERSION,
     id: base.id,
@@ -198,10 +208,18 @@ export function fromFlow(
         name: label,
         // 動かしたときの小数で、未保存の判定が揺れないよう、整数にそろえる
         position: { x: Math.round(node.position.x), y: Math.round(node.position.y) },
-        config: base.version === 4 ? cleanPortConfig(nodeType, config) : cleanConfig(nodeType, config, valid),
+        ...(base.version === 5 ? {
+          inputs: Object.fromEntries(portEdges.flatMap((edge) =>
+            edge.kind === 'data' && edge.target === node.id && edge.targetHandle && edge.sourceHandle
+              ? [[edge.targetHandle, { nodeId: edge.source, portId: edge.sourceHandle }]]
+              : [],
+          )),
+        } : {}),
+        config: base.version === 4 || base.version === 5 ? cleanPortConfig(nodeType, config) : cleanConfig(nodeType, config, valid),
       };
     }),
-    edges: base.version === 4 ? edges.map(edgeToGraph) : edges.map((edge) => ({
+    edges: base.version === 5 ? portEdges.filter((edge) => edge.kind === 'control')
+      : base.version === 4 ? portEdges : edges.map((edge) => ({
       source: edge.source,
       target: edge.target,
       ...(edge.sourceHandle === 'true' || edge.sourceHandle === 'false'

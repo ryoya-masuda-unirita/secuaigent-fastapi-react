@@ -1,9 +1,10 @@
-import type { Edge } from '@xyflow/react';
+import type { Connection, Edge } from '@xyflow/react';
 import type { NodeConfig, PropertyCatalog } from '../api/types';
 import { NODE_DESCRIPTIONS, NODE_LABELS, START_UNDELETABLE_REASON, type FlowNode } from '../editor/model';
 import { CloseIcon, LockIcon, TrashIcon } from './icons';
 import { NODE_STYLES, tint } from './nodeStyle';
 import { NodePanels } from './NodePanels';
+import { NodeInputs } from './NodeInputs';
 
 interface Props {
   node: FlowNode | null;
@@ -12,6 +13,8 @@ interface Props {
   catalog: PropertyCatalog | null;
   onLabelChange: (id: string, label: string) => void;
   onConfigChange: (id: string, patch: Partial<NodeConfig>) => void;
+  onConnectInput?: (connection: Connection) => unknown;
+  onClearInput?: (id: string, input: string) => void;
   onDelete?: (id: string) => void;
   onClose?: () => void;
 }
@@ -24,6 +27,8 @@ export function PropertyPanel({
   catalog,
   onLabelChange,
   onConfigChange,
+  onConnectInput,
+  onClearInput,
   onDelete,
   onClose,
 }: Props) {
@@ -105,6 +110,7 @@ export function PropertyPanel({
       <p className="px-5 pb-4 text-xs leading-relaxed text-muted">{NODE_DESCRIPTIONS[nodeType]}</p>
 
       <div className="flex-1 overflow-y-auto pb-6">
+        {onConnectInput && onClearInput && <NodeInputs node={node} nodes={nodes} edges={edges} onConnect={onConnectInput} onClear={onClearInput} />}
         <NodePanels node={node} nodes={nodes} edges={edges} catalog={catalog} onConfigChange={onConfigChange} />
       </div>
     </aside>

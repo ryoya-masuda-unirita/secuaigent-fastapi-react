@@ -26,7 +26,7 @@ from tests.fake_store import MemoryStore
 from tests.studio_support import catch_all_echo_flow
 from waha_emulator.config import Settings
 from waha_emulator.main import create_app
-from waha_emulator.studio.db_store import WorkflowStore
+from waha_emulator.workflows.db_store import WorkflowStore
 
 AUTH_KEY = "waha-key"
 API = "/WahaServer/servicerun/api"

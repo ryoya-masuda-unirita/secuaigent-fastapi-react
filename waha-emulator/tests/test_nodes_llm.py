@@ -22,17 +22,7 @@ from tests.conftest import (
     wait_for_result,
 )
 from tests.studio_support import ECHO_PROPERTIES, catch_all_echo_flow, chat_flow_data
-from waha_emulator.servicerun.sessions import (
-    SLOT_ATTACHMENT,
-    SLOT_HISTORY,
-    SLOT_QUESTION,
-    SLOT_TEXTDATA,
-    SlotFile,
-)
-from waha_emulator.servicerun.stream_file import StreamFileError
-from waha_emulator.studio.context import WorkflowError, WorkflowRequest
-from waha_emulator.studio.flow import FlowNode
-from waha_emulator.studio.nodes.llm import (
+from waha_emulator.nodes.llm import (
     ADAPTER_FAILED_PREFIX,
     INDEX_HISTORY,
     INDEX_RAG_JSON,
@@ -44,7 +34,17 @@ from waha_emulator.studio.nodes.llm import (
     compile_plan,
     generate,
 )
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.servicerun.sessions import (
+    SLOT_ATTACHMENT,
+    SLOT_HISTORY,
+    SLOT_QUESTION,
+    SLOT_TEXTDATA,
+    SlotFile,
+)
+from waha_emulator.servicerun.stream_file import StreamFileError
+from waha_emulator.workflows.context import WorkflowError, WorkflowRequest
+from waha_emulator.workflows.flow import FlowNode
+from waha_emulator.workflows.validation import GraphError
 
 QUESTION = "出張旅費の申請方法は？"
 AZURE_URL = "https://example.openai.azure.com"

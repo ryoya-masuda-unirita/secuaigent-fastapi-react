@@ -43,7 +43,7 @@ from generative_ai_core.graphrag.bootstrap import (
 from generative_ai_core.vector.target import vector_schema
 
 from waha_emulator.servicerun.sessions import SLOT_FILE, SlotFile
-from waha_emulator.studio.context import (
+from waha_emulator.workflows.context import (
     NodeContext,
     NodeOutput,
     NodeResult,
@@ -53,12 +53,12 @@ from waha_emulator.studio.context import (
     WorkflowRequest,
     item,
 )
-from waha_emulator.studio.properties import EMBEDDING, parse_properties
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.properties import EMBEDDING, parse_properties
+from waha_emulator.workflows.validation import GraphError
 
 if TYPE_CHECKING:
     # flow.py がノードの一覧を読むため、実行時には読まない（循環を避ける）
-    from waha_emulator.studio.flow import FlowNode
+    from waha_emulator.workflows.flow import FlowNode
 
 TYPE = "embedding"
 CONFIG_KEYS = frozenset(

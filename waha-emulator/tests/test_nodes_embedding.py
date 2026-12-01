@@ -23,11 +23,8 @@ from embedding_adapter.domain import Embedding, VectorDBConfig
 from embedding_adapter.model import AbstractEmbeddingModel, AbstractVectorStoreService
 
 from tests.studio_support import embedding_flow_data
-from waha_emulator.servicerun.sessions import SlotFile
-from waha_emulator.studio.context import WorkflowError, WorkflowRequest
-from waha_emulator.studio.flow import FlowNode
-from waha_emulator.studio.nodes import embedding as embedding_node
-from waha_emulator.studio.nodes.embedding import (
+from waha_emulator.nodes import embedding as embedding_node
+from waha_emulator.nodes.embedding import (
     EmbeddingPlan,
     EmbeddingRunner,
     compile_plan,
@@ -35,7 +32,10 @@ from waha_emulator.studio.nodes.embedding import (
     parse_adapter_tsv,
     parse_config,
 )
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.servicerun.sessions import SlotFile
+from waha_emulator.workflows.context import WorkflowError, WorkflowRequest
+from waha_emulator.workflows.flow import FlowNode
+from waha_emulator.workflows.validation import GraphError
 
 ECHO_PROPERTIES = {
     "VENDOR": "Echo",

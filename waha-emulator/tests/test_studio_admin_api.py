@@ -29,7 +29,7 @@ from tests.studio_support import (
 )
 from tests.test_studio_engine import SequenceProvider
 from waha_emulator.main import create_app
-from waha_emulator.studio.catalog import env_var_names
+from waha_emulator.workflows.catalog import env_var_names
 
 ADMIN = "/admin/workflows"
 
@@ -1069,7 +1069,7 @@ async def test_execute_runs_saved_rag_check_flow_for_both_branches() -> None:
 
 def test_catalog_embedding_vendors_keep_tenant_id() -> None:
     """埋め込みのどの VENDOR にもテナント ID の欄があること（VENDOR を替えても外れず、削除で使える）"""
-    from waha_emulator.studio.catalog import property_catalog
+    from waha_emulator.workflows.catalog import property_catalog
 
     vendors = property_catalog()["vendors"]["embedding"]
 
@@ -1098,7 +1098,7 @@ async def test_invalid_node_type_returns_bad_request(
     admin: httpx.AsyncClient, invalid_type: Any
 ) -> None:
     """不正なノード型は処理を壊さず 400 で拒否する。"""
-    from waha_emulator.studio.flow_migration import migrate_v3
+    from waha_emulator.workflows.flow_migration import migrate_v3
 
     for graph in (flow_data("wf-invalid"), migrate_v3(flow_data("wf-invalid"))):
         graph["nodes"][0]["type"] = invalid_type

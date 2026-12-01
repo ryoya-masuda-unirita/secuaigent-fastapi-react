@@ -5,7 +5,7 @@ import json
 from dataclasses import asdict
 from pathlib import Path
 
-from waha_emulator.studio.nodes import NODES
+from waha_emulator.nodes import NODES
 
 OUTPUT = Path(__file__).resolve().parents[1] / "ui/src/editor/ports.generated.json"
 

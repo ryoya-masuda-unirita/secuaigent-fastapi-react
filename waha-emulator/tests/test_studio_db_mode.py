@@ -8,14 +8,14 @@ import pytest
 
 from tests.fake_store import MemoryStore
 from tests.studio_support import RETRIEVAL_PROPERTIES, flow_data
-from waha_emulator.studio.db_store import ChangeAction
-from waha_emulator.studio.service import (
+from waha_emulator.workflows.db_store import ChangeAction
+from waha_emulator.workflows.service import (
     MASK,
     StudioConflictError,
     StudioService,
     find_plaintext_secrets,
 )
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.validation import GraphError
 
 PLAINTEXT_KEY = "sk-plain-secret-value"
 BEDROCK_PROPERTIES = {

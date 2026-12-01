@@ -6,9 +6,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from waha_emulator.studio.context import WorkflowRequest
-from waha_emulator.studio.flow import compile_flow, parse_flow
-from waha_emulator.studio.nodes.retrieval import retrieve
+from waha_emulator.nodes.retrieval import retrieve
+from waha_emulator.workflows.context import WorkflowRequest
+from waha_emulator.workflows.flow import compile_flow, parse_flow
 
 
 def main() -> None:

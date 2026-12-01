@@ -49,6 +49,7 @@ export interface NodeConfig {
 }
 
 export interface GraphNodeData {
+  inputs?: Record<string, { nodeId: string; portId: string }>;
   id: string;
   type: NodeType;
   name?: string;

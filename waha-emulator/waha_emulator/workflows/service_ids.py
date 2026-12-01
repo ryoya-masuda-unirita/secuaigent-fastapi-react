@@ -21,7 +21,7 @@ from enum import StrEnum
 from typing import Any
 
 from waha_emulator.servicerun.sessions import SLOT_FILE, SLOT_QUESTION, SlotFile
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.validation import GraphError
 
 WILDCARD = "*"
 CATCH_ALL = WILDCARD

@@ -2,8 +2,8 @@
 
 import pytest
 
-from waha_emulator.studio.flow_ports import validate_data_edges
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.flow_ports import validate_data_edges
+from waha_emulator.workflows.validation import GraphError
 
 NODES = {
     "start": "start",

@@ -11,6 +11,12 @@ from tests.conftest import ScriptedProvider
 from tests.retrieval_fakes import FakeSearchClient
 from tests.retrieval_fakes import runtime_factory as _runtime_factory
 from tests.studio_support import ECHO_PROPERTIES, flow_data, rag_check_flow_data
+from waha_emulator.nodes.branch import evaluate as _evaluate
+from waha_emulator.nodes.llm import compose_prompt
+from waha_emulator.nodes.retrieval import (
+    OUTPUT_MISSING_MESSAGE as RETRIEVAL_OUTPUT_MISSING_MESSAGE,
+)
+from waha_emulator.nodes.retrieval import VIEW_NAME
 from waha_emulator.servicerun.sessions import (
     SLOT_ATTACHMENT,
     SLOT_HISTORY,
@@ -18,15 +24,9 @@ from waha_emulator.servicerun.sessions import (
     SLOT_TEXTDATA,
     SlotFile,
 )
-from waha_emulator.studio.context import RuntimeDeps, WorkflowError, WorkflowRequest
-from waha_emulator.studio.engine import FlowWorkflow
-from waha_emulator.studio.flow import compile_flow, parse_flow
-from waha_emulator.studio.nodes.branch import evaluate as _evaluate
-from waha_emulator.studio.nodes.llm import compose_prompt
-from waha_emulator.studio.nodes.retrieval import (
-    OUTPUT_MISSING_MESSAGE as RETRIEVAL_OUTPUT_MISSING_MESSAGE,
-)
-from waha_emulator.studio.nodes.retrieval import VIEW_NAME
+from waha_emulator.workflows.context import RuntimeDeps, WorkflowError, WorkflowRequest
+from waha_emulator.workflows.engine import FlowWorkflow
+from waha_emulator.workflows.flow import compile_flow, parse_flow
 
 ECHO = dict(ECHO_PROPERTIES)
 QUESTION = "出張旅費の精算期限は？"
@@ -612,7 +612,7 @@ async def test_run_retrieval_without_output_names_retrieval_node(
         """
 
     monkeypatch.setattr(
-        "waha_emulator.studio.nodes.retrieval.run_adapter",
+        "waha_emulator.nodes.retrieval.run_adapter",
         write_nothing,
     )
     provider = SequenceProvider(answers=["a", "b"])
@@ -646,7 +646,7 @@ async def test_run_retrieval_with_unreadable_output_names_retrieval_node(
         (Path(output_dir) / VIEW_NAME).write_text("{}", encoding="utf-8")
 
     monkeypatch.setattr(
-        "waha_emulator.studio.nodes.retrieval.run_adapter",
+        "waha_emulator.nodes.retrieval.run_adapter",
         write_broken_output,
     )
     provider = SequenceProvider(answers=["a", "b"])
