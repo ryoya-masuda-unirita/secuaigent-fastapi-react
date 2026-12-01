@@ -3,38 +3,8 @@
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from waha_emulator.studio.nodes import NODES
 from waha_emulator.studio.validation import GraphError
-
-OUTPUT_PORTS: Mapping[str, Mapping[str, str]] = {
-    "start": {
-        "question": "text",
-        "attachment": "file",
-        "history": "history",
-        "textData": "textData",
-        "file": "file",
-        "parameters": "parameters",
-    },
-    "llm": {"answer": "text"},
-    "retrieval": {"text": "text", "documents": "documents"},
-    "branch": {"true": "text", "false": "text"},
-    "embedding": {"result": "result"},
-    "end": {},
-}
-INPUT_PORTS: Mapping[str, Mapping[str, str]] = {
-    "start": {},
-    "llm": {
-        "text": "text",
-        "question": "text",
-        "attachment": "file",
-        "history": "history",
-        "textData": "textData",
-        "documents": "documents",
-    },
-    "retrieval": {"text": "text", "textData": "textData"},
-    "branch": {"text": "text"},
-    "embedding": {"file": "file", "parameters": "parameters"},
-    "end": {"text": "text", "result": "result"},
-}
 
 
 def validate_data_edges(
@@ -59,16 +29,23 @@ def validate_data_edges(
             raise GraphError("データ線のノードと入出力は文字列で指定してください")
         if source not in nodes or target not in nodes:
             raise GraphError("データ線のノードが存在しません")
-        source_type = OUTPUT_PORTS[nodes[source]].get(output)
-        target_type = INPUT_PORTS[nodes[target]].get(input_port)
+        source_type = next(
+            (port.type for port in NODES[nodes[source]].outputs if port.id == output),
+            None,
+        )
+        target_type = next(
+            (
+                port.type
+                for port in NODES[nodes[target]].inputs
+                if port.id == input_port
+            ),
+            None,
+        )
         if source_type is None or target_type is None or source_type != target_type:
             raise GraphError("接続する入出力の種類が一致しません")
-        if (
-            nodes[target] == "llm"
-            and input_port == "question"
-            and (nodes[source] != "start" or output != "question")
-        ):
-            raise GraphError("元の質問には開始ノードの質問だけを接続できます")
+        validate_source = NODES[nodes[target]].validate_input_source
+        if validate_source is not None:
+            validate_source(input_port, nodes[source], output)
         if (target, input_port) in occupied:
             raise GraphError("同じ入口には複数の線を接続できません")
         occupied.add((target, input_port))
@@ -90,8 +67,8 @@ def validate_data_edges(
         ):
             raise GraphError("条件分岐の実行されない出口は接続できません")
     for node_id, node_type in nodes.items():
-        if (
-            node_type == "llm"
-            and {(node_id, "documents"), (node_id, "attachment")} <= occupied
-        ):
-            raise GraphError("検索資料を使う生成AIには添付ファイルを接続できません")
+        validate_inputs = NODES[node_type].validate_inputs
+        if validate_inputs is not None:
+            validate_inputs(
+                frozenset(port for target, port in occupied if target == node_id)
+            )

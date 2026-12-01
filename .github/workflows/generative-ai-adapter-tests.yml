@@ -92,6 +92,8 @@ jobs:
       - name: 依存関係をインストール
         run: uv sync --locked
 
+      - name: ノードのポート定義を照合
+        run: uv run python -m scripts.generate_node_ports --check
       - name: テストを実行
         run: uv run pytest -q
 

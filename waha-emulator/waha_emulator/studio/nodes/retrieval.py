@@ -36,6 +36,7 @@ from waha_emulator.studio.context import (
     NodeContext,
     NodeResult,
     NodeSpec,
+    PortSpec,
     WorkflowError,
     WorkflowRequest,
     item,
@@ -376,6 +377,14 @@ async def run(ctx: NodeContext) -> NodeResult:
 
 
 SPEC = NodeSpec(
+    inputs=(
+        PortSpec("text", "検索する文章", "text", "資料を探すための文章"),
+        PortSpec("textData", "付加情報", "textData", "検索に渡す付加情報"),
+    ),
+    outputs=(
+        PortSpec("text", "文章", "text", "受け取った文章"),
+        PortSpec("documents", "資料", "documents", "検索で見つかった資料"),
+    ),
     type=TYPE,
     config_keys=CONFIG_KEYS,
     parse_config=parse_config,

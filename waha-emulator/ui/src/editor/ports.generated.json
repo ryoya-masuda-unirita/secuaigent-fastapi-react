@@ -1,0 +1,186 @@
+{
+  "start": {
+    "inputs": [],
+    "outputs": [
+      {
+        "id": "question",
+        "label": "質問",
+        "type": "text",
+        "description": "チャットに入力された質問"
+      },
+      {
+        "id": "attachment",
+        "label": "添付ファイル",
+        "type": "file",
+        "description": "チャットで添付した先頭のファイル"
+      },
+      {
+        "id": "history",
+        "label": "会話履歴",
+        "type": "history",
+        "description": "同じルームの過去のやり取り"
+      },
+      {
+        "id": "textData",
+        "label": "付加情報",
+        "type": "textData",
+        "description": "ライブラリ作成やツールなどの設定"
+      },
+      {
+        "id": "file",
+        "label": "ファイル",
+        "type": "file",
+        "description": "学習するファイル、または削除対象の ID"
+      },
+      {
+        "id": "parameters",
+        "label": "パラメータ",
+        "type": "parameters",
+        "description": "学習・同期のパラメータ"
+      }
+    ]
+  },
+  "llm": {
+    "inputs": [
+      {
+        "id": "text",
+        "label": "文章",
+        "type": "text",
+        "description": "指示と合わせて生成AI に送る文章"
+      },
+      {
+        "id": "question",
+        "label": "元の質問",
+        "type": "text",
+        "description": "受け取った文章に加えて送る元の質問"
+      },
+      {
+        "id": "attachment",
+        "label": "添付ファイル",
+        "type": "file",
+        "description": "生成AI に渡すファイル"
+      },
+      {
+        "id": "history",
+        "label": "会話履歴",
+        "type": "history",
+        "description": "生成AI に渡す過去のやり取り"
+      },
+      {
+        "id": "textData",
+        "label": "付加情報",
+        "type": "textData",
+        "description": "生成AI に渡すライブラリやツールの設定"
+      },
+      {
+        "id": "documents",
+        "label": "資料",
+        "type": "documents",
+        "description": "検索で見つけた引用資料"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "answer",
+        "label": "答え",
+        "type": "text",
+        "description": "生成AI が作った答え"
+      }
+    ]
+  },
+  "retrieval": {
+    "inputs": [
+      {
+        "id": "text",
+        "label": "検索する文章",
+        "type": "text",
+        "description": "資料を探すための文章"
+      },
+      {
+        "id": "textData",
+        "label": "付加情報",
+        "type": "textData",
+        "description": "検索に渡す付加情報"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "text",
+        "label": "文章",
+        "type": "text",
+        "description": "受け取った文章"
+      },
+      {
+        "id": "documents",
+        "label": "資料",
+        "type": "documents",
+        "description": "検索で見つかった資料"
+      }
+    ]
+  },
+  "branch": {
+    "inputs": [
+      {
+        "id": "text",
+        "label": "判定する文章",
+        "type": "text",
+        "description": "条件と比べる文章"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "true",
+        "label": "はい",
+        "type": "text",
+        "description": "条件に合った文章"
+      },
+      {
+        "id": "false",
+        "label": "いいえ",
+        "type": "text",
+        "description": "条件に合わなかった文章"
+      }
+    ]
+  },
+  "embedding": {
+    "inputs": [
+      {
+        "id": "file",
+        "label": "ファイル",
+        "type": "file",
+        "description": "学習ファイルや削除対象"
+      },
+      {
+        "id": "parameters",
+        "label": "パラメータ",
+        "type": "parameters",
+        "description": "学習・同期の設定"
+      }
+    ],
+    "outputs": [
+      {
+        "id": "result",
+        "label": "操作結果",
+        "type": "result",
+        "description": "学習・同期・削除の結果"
+      }
+    ]
+  },
+  "end": {
+    "inputs": [
+      {
+        "id": "text",
+        "label": "回答する文章",
+        "type": "text",
+        "description": "回答として返す文章"
+      },
+      {
+        "id": "result",
+        "label": "操作結果",
+        "type": "result",
+        "description": "学習・同期・削除の結果"
+      }
+    ],
+    "outputs": []
+  }
+}

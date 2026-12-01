@@ -329,6 +329,16 @@ def item(label: str, value: str) -> dict[str, str]:
 
 
 @dataclass(frozen=True)
+class PortSpec:
+    """ワークフローのデータポートの公開仕様。"""
+
+    id: str
+    label: str
+    type: str
+    description: str
+
+
+@dataclass(frozen=True)
 class NodeSpec:
     """ノードの種類 1 つの決まりと処理（`nodes/<種類>.py` が 1 つずつ持つ）。
 
@@ -354,6 +364,10 @@ class NodeSpec:
     run: Callable[[NodeContext], Awaitable[NodeResult]]
     compile: Callable[["FlowNode", Mapping[str, str]], Any] | None = None
     accepts_source: bool = True
+    inputs: tuple[PortSpec, ...] = ()
+    outputs: tuple[PortSpec, ...] = ()
+    validate_input_source: Callable[[str, str, str], None] | None = None
+    validate_inputs: Callable[[frozenset[str]], None] | None = None
 
 
 def write_text_data(request: WorkflowRequest, job_dir: Path) -> Path | None:

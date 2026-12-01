@@ -463,3 +463,10 @@ uv run mypy
 - `server/`・`secuaigent-server-local/` とは独立したプロジェクトで、コードは共有しない（テストだけ `secuaigent-server-local/` を読み込む）。生成AIアダプタだけは `../generative-ai-adapter/generative-ai-adapter` をパス依存で使う（core も一緒に入る）
 - 経緯: 土台は Issue #274、アダプタの差し込みは #298（生成AIアダプタ。通常チャットと RAG 回答）・#300（埋め込みアダプタ。ベクトルDB は PostgreSQL + pgvector）・#299（検索アダプタ。RAG の前段に差し込める）。ワークフローを「ノードを線でつないだもの」（DB 保存）だけにしたのは #653（#627・#652）。設計は [docs/issue-274](../docs/issue-274/)・[docs/issue-298](../docs/issue-298/)・[docs/issue-653](../docs/issue-653/)
 - 管理用 API を作り変える前の状態には、タグ `waha-emulator-before-studio` で戻せる
+
+
+### ノード仕様の変更・追加
+
+`waha_emulator/studio/nodes/` の各モジュールに、設定の検証・ポート・実行をまとめた `SPEC` がある。新しい種類はここで定義し、`nodes/__init__.py` の `NODES` に登録する。グラフの保存や実行順は共通側が担当する。
+
+ポートを変更したら、このディレクトリで `uv run python -m scripts.generate_node_ports` を実行し、生成された JSON を含めてコミットする。オンプレの Compose では UI と API を同じソースからビルドするため、UI はこの生成物を使用する。CI は `--check` で差分を検出する。

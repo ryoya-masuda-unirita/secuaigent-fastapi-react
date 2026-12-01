@@ -48,6 +48,7 @@ from waha_emulator.studio.context import (
     NodeOutput,
     NodeResult,
     NodeSpec,
+    PortSpec,
     WorkflowError,
     WorkflowRequest,
     item,
@@ -1011,6 +1012,11 @@ async def run(ctx: NodeContext) -> NodeResult:
 
 
 SPEC = NodeSpec(
+    inputs=(
+        PortSpec("file", "ファイル", "file", "学習ファイルや削除対象"),
+        PortSpec("parameters", "パラメータ", "parameters", "学習・同期の設定"),
+    ),
+    outputs=(PortSpec("result", "操作結果", "result", "学習・同期・削除の結果"),),
     type=TYPE,
     config_keys=CONFIG_KEYS,
     parse_config=parse_config,
