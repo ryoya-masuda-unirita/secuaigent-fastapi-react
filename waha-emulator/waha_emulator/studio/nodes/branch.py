@@ -12,6 +12,7 @@ from waha_emulator.studio.context import (
     NodeContext,
     NodeResult,
     NodeSpec,
+    PortSpec,
     WorkflowError,
     item,
 )
@@ -127,4 +128,14 @@ async def run(ctx: NodeContext) -> NodeResult:
     return NodeResult(given, handle=HANDLE_TRUE if matched else HANDLE_FALSE)
 
 
-SPEC = NodeSpec(type=TYPE, config_keys=CONFIG_KEYS, parse_config=parse_config, run=run)
+SPEC = NodeSpec(
+    inputs=(PortSpec("text", "判定する文章", "text", "条件と比べる文章"),),
+    outputs=(
+        PortSpec("true", "はい", "text", "条件に合った文章"),
+        PortSpec("false", "いいえ", "text", "条件に合わなかった文章"),
+    ),
+    type=TYPE,
+    config_keys=CONFIG_KEYS,
+    parse_config=parse_config,
+    run=run,
+)

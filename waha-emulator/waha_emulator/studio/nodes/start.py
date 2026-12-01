@@ -21,6 +21,7 @@ from waha_emulator.studio.context import (
     NodeOutput,
     NodeResult,
     NodeSpec,
+    PortSpec,
     WorkflowError,
     WorkflowRequest,
     decode_slot,
@@ -157,6 +158,18 @@ async def run(ctx: NodeContext) -> NodeResult:
 
 
 SPEC = NodeSpec(
+    outputs=(
+        PortSpec("question", "質問", "text", "チャットに入力された質問"),
+        PortSpec(
+            "attachment", "添付ファイル", "file", "チャットで添付した先頭のファイル"
+        ),
+        PortSpec("history", "会話履歴", "history", "同じルームの過去のやり取り"),
+        PortSpec(
+            "textData", "付加情報", "textData", "ライブラリ作成やツールなどの設定"
+        ),
+        PortSpec("file", "ファイル", "file", "学習するファイル、または削除対象の ID"),
+        PortSpec("parameters", "パラメータ", "parameters", "学習・同期のパラメータ"),
+    ),
     type=TYPE,
     config_keys=CONFIG_KEYS,
     parse_config=parse_config,

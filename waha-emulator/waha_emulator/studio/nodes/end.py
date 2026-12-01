@@ -12,7 +12,13 @@
 import json
 from typing import Any
 
-from waha_emulator.studio.context import NodeContext, NodeResult, NodeSpec, item
+from waha_emulator.studio.context import (
+    NodeContext,
+    NodeResult,
+    NodeSpec,
+    PortSpec,
+    item,
+)
 from waha_emulator.studio.validation import GraphError, text_value
 
 TYPE = "end"
@@ -92,4 +98,13 @@ async def run(ctx: NodeContext) -> NodeResult:
     return NodeResult(given, final=output)
 
 
-SPEC = NodeSpec(type=TYPE, config_keys=CONFIG_KEYS, parse_config=parse_config, run=run)
+SPEC = NodeSpec(
+    inputs=(
+        PortSpec("text", "回答する文章", "text", "回答として返す文章"),
+        PortSpec("result", "操作結果", "result", "学習・同期・削除の結果"),
+    ),
+    type=TYPE,
+    config_keys=CONFIG_KEYS,
+    parse_config=parse_config,
+    run=run,
+)

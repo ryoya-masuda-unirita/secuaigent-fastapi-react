@@ -50,6 +50,7 @@ from waha_emulator.studio.context import (
     NodeContext,
     NodeResult,
     NodeSpec,
+    PortSpec,
     WorkflowError,
     WorkflowRequest,
     item,
@@ -625,7 +626,30 @@ async def run(ctx: NodeContext) -> NodeResult:
     return NodeResult(replace(given, text=answer, raw=raw))
 
 
+def _validate_source(input_port: str, source_type: str, output: str) -> None:
+    if input_port == "question" and (source_type, output) != ("start", "question"):
+        raise GraphError("元の質問には開始ノードの質問だけを接続できます")
+
+
+def _validate_inputs(inputs: frozenset[str]) -> None:
+    if {"documents", "attachment"} <= inputs:
+        raise GraphError("検索資料を使う生成AIには添付ファイルを接続できません")
+
+
 SPEC = NodeSpec(
+    validate_input_source=_validate_source,
+    validate_inputs=_validate_inputs,
+    inputs=(
+        PortSpec("text", "文章", "text", "指示と合わせて生成AI に送る文章"),
+        PortSpec("question", "元の質問", "text", "受け取った文章に加えて送る元の質問"),
+        PortSpec("attachment", "添付ファイル", "file", "生成AI に渡すファイル"),
+        PortSpec("history", "会話履歴", "history", "生成AI に渡す過去のやり取り"),
+        PortSpec(
+            "textData", "付加情報", "textData", "生成AI に渡すライブラリやツールの設定"
+        ),
+        PortSpec("documents", "資料", "documents", "検索で見つけた引用資料"),
+    ),
+    outputs=(PortSpec("answer", "答え", "text", "生成AI が作った答え"),),
     type=TYPE,
     config_keys=CONFIG_KEYS,
     parse_config=parse_config,
