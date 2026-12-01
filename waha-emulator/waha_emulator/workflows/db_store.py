@@ -20,7 +20,7 @@ import psycopg
 from psycopg import sql
 from psycopg.types.json import Jsonb
 
-from waha_emulator.studio.validation import GRAPH_ID_PATTERN
+from waha_emulator.workflows.validation import GRAPH_ID_PATTERN
 
 logger = logging.getLogger(__name__)
 

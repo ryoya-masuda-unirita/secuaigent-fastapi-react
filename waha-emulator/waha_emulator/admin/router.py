@@ -16,16 +16,16 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 
 from waha_emulator.servicerun.executions import ExecutionLog
-from waha_emulator.studio.catalog import property_catalog
-from waha_emulator.studio.flow_migration import migrate_to_v5, migrate_v3
-from waha_emulator.studio.service import (
+from waha_emulator.workflows.catalog import property_catalog
+from waha_emulator.workflows.flow_migration import migrate_to_v5, migrate_v3
+from waha_emulator.workflows.service import (
     StudioConflictError,
     StudioNotFoundError,
     StudioRunError,
     StudioService,
     parse_run_inputs,
 )
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.validation import GraphError
 
 ADMIN_PATH = "/admin/workflows"
 NOT_FOUND_MESSAGE = "ワークフローがありません"

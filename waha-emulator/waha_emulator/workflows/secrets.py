@@ -5,7 +5,7 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.validation import GraphError
 
 MASK = "********"
 # 名前がこれらで終わるプロパティの値は、応答で伏せる（`MAX_TOKENS` のような設定値は伏せない）

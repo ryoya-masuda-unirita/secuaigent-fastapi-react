@@ -34,7 +34,7 @@ from tests.studio_support import (
     embedding_flow_data,
 )
 from waha_emulator.main import create_app as create_emulator_app
-from waha_emulator.studio.db_store import WorkflowStore
+from waha_emulator.workflows.db_store import WorkflowStore
 
 SERVER_AUTH_HEADERS = {"X-SERVER-AUTH-KEY": "server-key"}
 WAHA_BASE_URL = "http://waha.test/"

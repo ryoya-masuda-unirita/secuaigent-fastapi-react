@@ -14,21 +14,21 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from waha_emulator.studio import flow_validation as _flow_validation
-from waha_emulator.studio.flow_validation import (
+from waha_emulator.nodes import NODES
+from waha_emulator.nodes.branch import HANDLES as BRANCH_HANDLES
+from waha_emulator.workflows import flow_validation as _flow_validation
+from waha_emulator.workflows.flow_validation import (
     _check_sources,
     _check_structure,
     _flow_kind,
 )
-from waha_emulator.studio.nodes import NODES
-from waha_emulator.studio.nodes.branch import HANDLES as BRANCH_HANDLES
-from waha_emulator.studio.properties import substitute_name, uses_placeholder
-from waha_emulator.studio.service_ids import (
+from waha_emulator.workflows.properties import substitute_name, uses_placeholder
+from waha_emulator.workflows.service_ids import (
     SAMPLE_SUFFIX,
     WorkflowKind,
     check_service_ids,
 )
-from waha_emulator.studio.validation import (
+from waha_emulator.workflows.validation import (
     GRAPH_ID_PATTERN,
     MAX_NAME_LENGTH,
     GraphError,
@@ -394,13 +394,13 @@ def parse_flow(data: Any) -> FlowDefinition:
     if not isinstance(data, dict):
         raise GraphError("ワークフローの定義はオブジェクトにしてください")
     if type(data.get("version")) is int and data["version"] == 5:
-        from waha_emulator.studio.flow_migration import inputs_as_edges
-        from waha_emulator.studio.flow_v4 import parse_flow_v4
+        from waha_emulator.workflows.flow_migration import inputs_as_edges
+        from waha_emulator.workflows.flow_v4 import parse_flow_v4
 
         return parse_flow_v4(inputs_as_edges(data))
     if type(data.get("version")) is int and data["version"] == 4:
         # 版 4 の解析はこのモジュールの型も使うため、実行時に読み込む。
-        from waha_emulator.studio.flow_v4 import parse_flow_v4
+        from waha_emulator.workflows.flow_v4 import parse_flow_v4
 
         return parse_flow_v4(data)
     unknown = set(data) - ROOT_KEYS

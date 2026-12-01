@@ -2,7 +2,7 @@ import base64
 
 import pytest
 
-from waha_emulator.studio.service import (
+from waha_emulator.workflows.service import (
     RUN_ATTACHMENT_MAX_BYTES,
     StudioRunError,
     parse_run_attachment,

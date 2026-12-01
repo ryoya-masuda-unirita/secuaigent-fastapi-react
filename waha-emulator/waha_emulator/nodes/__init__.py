@@ -12,8 +12,8 @@
 
 from collections.abc import Mapping
 
-from waha_emulator.studio.context import NodeSpec
-from waha_emulator.studio.nodes import branch, embedding, end, llm, retrieval, start
+from waha_emulator.nodes import branch, embedding, end, llm, retrieval, start
+from waha_emulator.workflows.context import NodeSpec
 
 NODES: Mapping[str, NodeSpec] = {
     spec.type: spec

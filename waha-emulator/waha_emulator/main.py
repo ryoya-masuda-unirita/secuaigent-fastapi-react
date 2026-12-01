@@ -4,7 +4,8 @@
 |---|---|
 | `servicerun/` | Waha! の servicerun API（server-local が呼ぶ） |
 | `admin/` | 管理用 API（ワークフローエディターの画面が呼ぶ） |
-| `studio/` | ワークフロー（DB への保存・ノードを線でつないだワークフローの実行） |
+| `workflows/` | ワークフローの定義・保存・移行・実行 |
+| `nodes/` | 個別ノードの設定・入出力・処理 |
 """
 
 import asyncio
@@ -26,9 +27,9 @@ from waha_emulator.errors import register_exception_handlers
 from waha_emulator.servicerun import router as servicerun
 from waha_emulator.servicerun.executions import ExecutionLog
 from waha_emulator.servicerun.sessions import SessionStore
-from waha_emulator.studio.context import RuntimeDeps
-from waha_emulator.studio.db_store import DbGraphStore, WorkflowStore
-from waha_emulator.studio.service import StudioService
+from waha_emulator.workflows.context import RuntimeDeps
+from waha_emulator.workflows.db_store import DbGraphStore, WorkflowStore
+from waha_emulator.workflows.service import StudioService
 
 # httpx（生成AIアダプタが LLM を呼ぶのに使う）は INFO でリクエストの URL を
 # ログに出すため抑える

@@ -45,7 +45,7 @@ from waha_emulator.servicerun.sessions import (
     SlotFile,
 )
 from waha_emulator.servicerun.stream_file import resolve_allowed
-from waha_emulator.studio.context import (
+from waha_emulator.workflows.context import (
     NONE_TEXT,
     NodeContext,
     NodeResult,
@@ -56,12 +56,12 @@ from waha_emulator.studio.context import (
     item,
     write_text_data,
 )
-from waha_emulator.studio.properties import GENERATIVE_AI, parse_properties
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.properties import GENERATIVE_AI, parse_properties
+from waha_emulator.workflows.validation import GraphError
 
 if TYPE_CHECKING:
     # flow.py がノードの一覧を読むため、実行時には読まない（循環を避ける）
-    from waha_emulator.studio.flow import FlowNode
+    from waha_emulator.workflows.flow import FlowNode
 
 logger = logging.getLogger(__name__)
 

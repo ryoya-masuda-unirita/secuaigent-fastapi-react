@@ -12,13 +12,14 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from waha_emulator.nodes import NODES, start
 from waha_emulator.servicerun.sessions import (
     SLOT_ATTACHMENT,
     SLOT_FILE,
     SLOT_HISTORY,
     SLOT_TEXTDATA,
 )
-from waha_emulator.studio.context import (
+from waha_emulator.workflows.context import (
     NodeContext,
     NodeOutput,
     RunState,
@@ -28,9 +29,8 @@ from waha_emulator.studio.context import (
     WorkflowError,
     WorkflowRequest,
 )
-from waha_emulator.studio.flow import NODE_END, FlowDefinition, FlowNode
-from waha_emulator.studio.nodes import NODES, start
-from waha_emulator.studio.service_ids import WorkflowKind
+from waha_emulator.workflows.flow import NODE_END, FlowDefinition, FlowNode
+from waha_emulator.workflows.service_ids import WorkflowKind
 
 NO_END_MESSAGE = "終了ノードに着く前に、線がなくなりました"
 RUN_DIR_PREFIX = "waha-flow-"

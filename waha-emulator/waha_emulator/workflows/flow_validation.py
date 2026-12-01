@@ -5,12 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from waha_emulator.studio.nodes.branch import HANDLES as BRANCH_HANDLES
-from waha_emulator.studio.service_ids import WorkflowKind
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.nodes.branch import HANDLES as BRANCH_HANDLES
+from waha_emulator.workflows.service_ids import WorkflowKind
+from waha_emulator.workflows.validation import GraphError
 
 if TYPE_CHECKING:
-    from waha_emulator.studio.flow import FlowEdge, FlowNode
+    from waha_emulator.workflows.flow import FlowEdge, FlowNode
 
 NODE_START = "start"
 NODE_LLM = "llm"

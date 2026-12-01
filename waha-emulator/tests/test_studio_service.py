@@ -15,10 +15,10 @@ from tests.studio_support import (
     rag_check_flow_data,
 )
 from waha_emulator.errors import EmulatorError
-from waha_emulator.studio.context import RuntimeDeps, Workflow
-from waha_emulator.studio.db_store import ChangeAction
-from waha_emulator.studio.engine import FlowWorkflow
-from waha_emulator.studio.service import (
+from waha_emulator.workflows.context import RuntimeDeps, Workflow
+from waha_emulator.workflows.db_store import ChangeAction
+from waha_emulator.workflows.engine import FlowWorkflow
+from waha_emulator.workflows.service import (
     MASK,
     FailingWorkflow,
     RunInputs,
@@ -28,8 +28,8 @@ from waha_emulator.studio.service import (
     StudioService,
     mask_secrets,
 )
-from waha_emulator.studio.service_ids import MatchSource, WorkflowKind
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.service_ids import MatchSource, WorkflowKind
+from waha_emulator.workflows.validation import GraphError
 
 ECHO_WITH_SECRET = {
     "VENDOR": "Echo",

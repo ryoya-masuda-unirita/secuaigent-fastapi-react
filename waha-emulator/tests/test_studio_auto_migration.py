@@ -9,10 +9,10 @@ import pytest
 
 from tests.fake_store import MemoryStore
 from tests.studio_support import flow_data
-from waha_emulator.studio.db_store import ChangeAction
-from waha_emulator.studio.engine import FlowWorkflow
-from waha_emulator.studio.service import RunInputs, StudioService
-from waha_emulator.studio.service_ids import WorkflowKind
+from waha_emulator.workflows.db_store import ChangeAction
+from waha_emulator.workflows.engine import FlowWorkflow
+from waha_emulator.workflows.service import RunInputs, StudioService
+from waha_emulator.workflows.service_ids import WorkflowKind
 
 
 def _service(store: MemoryStore) -> StudioService:
@@ -143,7 +143,7 @@ async def test_api_exposes_pending_migration_without_exposing_secret() -> None:
 
 async def test_v4_edges_migrate_to_v5_inputs_without_changing_execution() -> None:
     """版4の線は同じ入力参照になり、実行結果が変わらない。"""
-    from waha_emulator.studio.flow_migration import migrate_to_v5, migrate_v3
+    from waha_emulator.workflows.flow_migration import migrate_to_v5, migrate_v3
 
     old = migrate_v3(flow_data("wf-1"))
     store = MemoryStore()
@@ -170,9 +170,9 @@ async def test_v4_edges_migrate_to_v5_inputs_without_changing_execution() -> Non
 
 def test_v5_rejects_input_reference_to_deleted_node() -> None:
     """削除後に残った参照は、別のノードに付け替えず拒否する。"""
-    from waha_emulator.studio.flow import parse_flow
-    from waha_emulator.studio.flow_migration import migrate_to_v5
-    from waha_emulator.studio.validation import GraphError
+    from waha_emulator.workflows.flow import parse_flow
+    from waha_emulator.workflows.flow_migration import migrate_to_v5
+    from waha_emulator.workflows.validation import GraphError
 
     definition = migrate_to_v5(flow_data("wf-1"))
     next(node for node in definition["nodes"] if node["type"] == "llm")["inputs"] = {

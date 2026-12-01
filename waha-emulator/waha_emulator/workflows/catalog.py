@@ -10,12 +10,12 @@ from generative_ai_core.property_ids import EMBEDDING_VENDOR_NAMES, VDB_VENDOR_N
 from generative_ai_core.provider.model import CoreProviderId
 from retrieval_adapter.constants import RetrievalPropertyIds
 
-from waha_emulator.studio.properties import (
+from waha_emulator.workflows.properties import (
     EMBEDDING_RESERVED,
     GENERATIVE_AI_RESERVED,
     RETRIEVAL_RESERVED,
 )
-from waha_emulator.studio.secrets import is_secret_name
+from waha_emulator.workflows.secrets import is_secret_name
 
 # 画面の「環境変数から選ぶ」に出す名前の末尾。接続の設定に使いそうなものだけに絞る
 # （エミュレーターの内部の設定（WAHA_* の URL など）や、ベースイメージの GPG_KEY まで並べないため）

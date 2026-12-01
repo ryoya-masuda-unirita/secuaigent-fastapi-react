@@ -28,7 +28,7 @@ from retrieval_adapter.constants import (
     RetrievalPropertyIds,
 )
 
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.validation import GraphError
 
 # エミュレーターがジョブごとに決めるため、ノードに書けない名前
 GENERATIVE_AI_RESERVED = frozenset(

@@ -18,7 +18,7 @@ from waha_emulator.servicerun.sessions import (
     SlotFile,
 )
 from waha_emulator.servicerun.stream_file import StreamFile, StreamFileError
-from waha_emulator.studio.context import Workflow, WorkflowError, WorkflowRequest
+from waha_emulator.workflows.context import Workflow, WorkflowError, WorkflowRequest
 
 logger = logging.getLogger(__name__)
 

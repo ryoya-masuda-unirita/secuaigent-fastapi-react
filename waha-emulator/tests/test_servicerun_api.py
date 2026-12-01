@@ -19,8 +19,8 @@ from tests.conftest import (
     wait_until_received,
 )
 from tests.studio_support import embedding_flow_data
+from waha_emulator.nodes.llm import ADAPTER_FAILED_PREFIX
 from waha_emulator.servicerun.stream_file import StreamFile
-from waha_emulator.studio.nodes.llm import ADAPTER_FAILED_PREFIX
 
 # Echo の受け皿（tests.studio_support.catch_all_echo_flow）の生成AI ノードの名前
 CHAT_NODE_PREFIX = "ノード「回答」: "

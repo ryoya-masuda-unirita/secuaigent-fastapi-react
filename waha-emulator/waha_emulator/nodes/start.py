@@ -15,7 +15,7 @@ from waha_emulator.servicerun.sessions import (
     SLOT_QUESTION,
     SLOT_TEXTDATA,
 )
-from waha_emulator.studio.context import (
+from waha_emulator.workflows.context import (
     NONE_TEXT,
     NodeContext,
     NodeOutput,

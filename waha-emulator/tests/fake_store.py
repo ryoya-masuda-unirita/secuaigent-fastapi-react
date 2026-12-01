@@ -4,7 +4,7 @@ import copy
 import json
 from typing import Any
 
-from waha_emulator.studio.db_store import ChangeAction, ServiceIdConflictError
+from waha_emulator.workflows.db_store import ChangeAction, ServiceIdConflictError
 
 
 class MemoryStore:

@@ -18,13 +18,13 @@ from tests.studio_support import (
 from waha_emulator.errors import EmulatorError
 from waha_emulator.servicerun.executions import ExecutionLog
 from waha_emulator.servicerun.sessions import SLOT_FILE, SLOT_QUESTION, SlotFile
-from waha_emulator.studio.engine import FlowWorkflow
-from waha_emulator.studio.service import (
+from waha_emulator.workflows.engine import FlowWorkflow
+from waha_emulator.workflows.service import (
     MAX_SUFFIX_WORKFLOWS,
     FailingWorkflow,
     StudioService,
 )
-from waha_emulator.studio.service_ids import (
+from waha_emulator.workflows.service_ids import (
     CATCH_ALL_WARNING,
     INVALID_SUFFIX_MESSAGE,
     UNREGISTERED_NOTE,
@@ -36,7 +36,7 @@ from waha_emulator.studio.service_ids import (
     check_suffix,
     match_service_id,
 )
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.validation import GraphError
 
 ENVIRON = {VDB_PASSWORD_ENV: "password"}
 SLOT = SlotFile("x.txt", "text/plain", b"x")

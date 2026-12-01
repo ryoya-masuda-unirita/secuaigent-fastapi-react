@@ -17,8 +17,8 @@ from waha_emulator.errors import EmulatorError
 from waha_emulator.servicerun.executions import ExecutionLog
 from waha_emulator.servicerun.jobs import start_job
 from waha_emulator.servicerun.sessions import INPUT_SLOTS, SessionStore, SlotFile
-from waha_emulator.studio.service import StudioService
-from waha_emulator.studio.service_ids import MatchSource, call_kind
+from waha_emulator.workflows.service import StudioService
+from waha_emulator.workflows.service_ids import MatchSource, call_kind
 
 logger = logging.getLogger(__name__)
 

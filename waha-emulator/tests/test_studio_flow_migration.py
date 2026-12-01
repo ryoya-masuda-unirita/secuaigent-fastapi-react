@@ -6,8 +6,8 @@ from typing import Any
 import pytest
 
 from tests.studio_support import chat_flow_data, embedding_flow_data, flow_data
-from waha_emulator.studio.flow_migration import migrate_v3
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.flow_migration import migrate_v3
+from waha_emulator.workflows.validation import GraphError
 
 
 def data_edges(result: dict[str, Any]) -> set[tuple[str, str, str, str]]:
@@ -73,7 +73,7 @@ def test_migration_handles_embedding_and_rejects_invalid_graph() -> None:
 )
 def test_migrated_graph_passes_v4_parser(original: dict[str, Any]) -> None:
     """旧版から変換した接続が版 4 の検証を通り、実行線も維持される。"""
-    from waha_emulator.studio.flow_v4 import parse_flow_v4
+    from waha_emulator.workflows.flow_v4 import parse_flow_v4
 
     result = migrate_v3(original)
     flow = parse_flow_v4(result)
@@ -84,7 +84,7 @@ def test_migrated_graph_passes_v4_parser(original: dict[str, Any]) -> None:
 
 def test_v4_parser_rejects_legacy_flags_and_malformed_edges() -> None:
     """旧チェック項目や不正なデータ線を新版の保存時に拒否する。"""
-    from waha_emulator.studio.flow_v4 import parse_flow_v4
+    from waha_emulator.workflows.flow_v4 import parse_flow_v4
 
     result = migrate_v3(chat_flow_data())
     node = next(n for n in result["nodes"] if n["id"] == "answer")
@@ -100,7 +100,7 @@ def test_v4_parser_rejects_legacy_flags_and_malformed_edges() -> None:
 def test_branch_and_explicit_source_survive_migration() -> None:
     """分岐を維持し、固定文や明示された上流出力を正しく表す。"""
     from tests.studio_support import rag_check_flow_data
-    from waha_emulator.studio.flow_v4 import parse_flow_v4
+    from waha_emulator.workflows.flow_v4 import parse_flow_v4
 
     original = rag_check_flow_data()
     migrated = migrate_v3(original)
@@ -115,7 +115,7 @@ def test_branch_and_explicit_source_survive_migration() -> None:
 def test_v4_rejects_input_to_fixed_text_end() -> None:
     """固定文の終了にデータ線をつなぐ矛盾を拒否する。"""
     from tests.studio_support import rag_check_flow_data
-    from waha_emulator.studio.flow_v4 import parse_flow_v4
+    from waha_emulator.workflows.flow_v4 import parse_flow_v4
 
     graph = migrate_v3(rag_check_flow_data())
     graph["edges"].append(

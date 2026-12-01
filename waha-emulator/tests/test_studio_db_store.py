@@ -20,7 +20,7 @@ from psycopg import sql
 from tests.conftest import make_settings, running_emulator
 from tests.studio_support import flow_data
 from waha_emulator.main import create_app
-from waha_emulator.studio.db_store import (
+from waha_emulator.workflows.db_store import (
     DbGraphStore,
     ServiceIdConflictError,
     StoreDataError,
@@ -216,7 +216,7 @@ def test_migration_is_conditional_and_records_one_history_row(schema: str) -> No
     """元定義が一致する時だけ移行し、競合時は値も履歴も変えない。"""
     import copy
 
-    from waha_emulator.studio.flow_migration import migrate_v3
+    from waha_emulator.workflows.flow_migration import migrate_v3
 
     store = DbGraphStore(DATABASE_URL, schema)
     original = flow_data("wf-1", service_ids=["service"])
@@ -245,7 +245,7 @@ def test_migration_waits_for_user_update_and_does_not_overwrite_it(schema: str) 
 
     from psycopg.types.json import Jsonb
 
-    from waha_emulator.studio.flow_migration import migrate_v3
+    from waha_emulator.workflows.flow_migration import migrate_v3
 
     store = DbGraphStore(DATABASE_URL, schema)
     original = flow_data("wf-1")
@@ -281,7 +281,7 @@ def test_migration_waits_for_user_update_and_does_not_overwrite_it(schema: str) 
 
 def test_migration_rolls_back_if_history_write_fails(schema: str) -> None:
     """履歴追記で失敗した場合、定義と版番号もトランザクション全体で戻る。"""
-    from waha_emulator.studio.flow_migration import migrate_v3
+    from waha_emulator.workflows.flow_migration import migrate_v3
 
     class BrokenHistoryStore(DbGraphStore):
         def _add_history(self, *args: Any, **kwargs: Any) -> None:

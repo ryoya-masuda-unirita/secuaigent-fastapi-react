@@ -417,7 +417,7 @@ Docker では、公開ポート・認証キー・ストリームファイルの�
 
 ## フォルダと画面・API の対応
 
-`waha_emulator/` 直下は、起動と共通（`main.py`・`config.py`・`errors.py`）だけ。役割ごとにフォルダを分ける（#653）。
+`waha_emulator/` の直下に、ワークフロー全体を扱う `workflows/` と各ノードを実装する `nodes/` を置く。HTTP の入り口は `admin/` と `servicerun/` に分ける。
 
 | フォルダ・ファイル | 画面・API | 内容 |
 |---|---|---|
@@ -425,20 +425,20 @@ Docker では、公開ポート・認証キー・ストリームファイルの�
 | `servicerun/sessions.py`・`jobs.py`・`stream_file.py` | 同上 | セッション・スロット、ジョブ（別タスクで動かす）、ストリームファイル |
 | `servicerun/executions.py` | `GET /admin/executions`（サービス ID を調べる → 最近の呼び出し） | 最近の呼び出しの記録 |
 | `admin/router.py` | 管理用 API（`/admin/…`。画面 `ui/` が呼ぶ） | ワークフローの作成・取得・更新・削除・検証・試し実行、候補、サービス ID の解決 |
-| `studio/service.py` | ワークフロー（画面の上部バー・保存・試し実行） | 作成・更新・削除・試し実行と、サービス ID → ワークフロー |
-| `studio/service_ids.py` | サービス ID を調べる | サービス ID の当て方（完全一致・末尾 `*`・受け皿）と、呼び出しの種類 |
-| `studio/flow.py`・`validation.py` | ワークフローの保存形式（版 3） | 定義の検証（項目・線のつなぎ方・サービス ID） |
-| `studio/engine.py` | ワークフローを動かす | 開始から線をたどり、ノードを順に動かす |
-| `studio/nodes/start.py` | ノード「開始」 | server-local から来たものを受け取る |
-| `studio/nodes/llm.py` | ノード「生成AI」 | 生成AIアダプタを動かす |
-| `studio/nodes/retrieval.py` | ノード「検索」 | 検索アダプタを動かす |
-| `studio/nodes/branch.py` | ノード「条件分岐」 | 「はい」「いいえ」の線に分ける |
-| `studio/nodes/embedding.py` | ノード「埋め込み」（学習・削除・同期） | 埋め込みアダプタを動かす |
-| `studio/nodes/end.py` | ノード「終了」 | server-local に返す回答を作る |
-| `studio/context.py` | - | ワークフローの入出力・ノードの間で渡すもの・試し実行の記録 |
-| `studio/properties.py` | サイドパネルの「接続先」「詳細設定」 | 接続のプロパティの検証（`${環境変数}`・`{name}`） |
-| `studio/catalog.py` | `GET /admin/property-catalog` | 接続先・詳細設定の候補 |
-| `studio/db_store.py` | - | DB（`waha` スキーマ）への保存 |
+| `workflows/service.py` | ワークフロー（画面の上部バー・保存・試し実行） | 作成・更新・削除・試し実行と、サービス ID → ワークフロー |
+| `workflows/service_ids.py` | サービス ID を調べる | サービス ID の当て方（完全一致・末尾 `*`・受け皿）と、呼び出しの種類 |
+| `workflows/flow.py`・`validation.py` | ワークフローの保存形式（版 3〜5） | 定義の検証（項目・線のつなぎ方・サービス ID） |
+| `workflows/engine.py` | ワークフローを動かす | 開始から線をたどり、ノードを順に動かす |
+| `nodes/start.py` | ノード「開始」 | server-local から来たものを受け取る |
+| `nodes/llm.py` | ノード「生成AI」 | 生成AIアダプタを動かす |
+| `nodes/retrieval.py` | ノード「検索」 | 検索アダプタを動かす |
+| `nodes/branch.py` | ノード「条件分岐」 | 「はい」「いいえ」の線に分ける |
+| `nodes/embedding.py` | ノード「埋め込み」（学習・削除・同期） | 埋め込みアダプタを動かす |
+| `nodes/end.py` | ノード「終了」 | server-local に返す回答を作る |
+| `workflows/context.py` | - | ワークフローの入出力・ノードの間で渡すもの・試し実行の記録 |
+| `workflows/properties.py` | サイドパネルの「接続先」「詳細設定」 | 接続のプロパティの検証（`${環境変数}`・`{name}`） |
+| `workflows/catalog.py` | `GET /admin/property-catalog` | 接続先・詳細設定の候補 |
+| `workflows/db_store.py` | - | DB（`waha` スキーマ）への保存 |
 | `scripts/import_legacy_workflows.py` | - | 以前の設定ファイルの定義を、版 3 にして DB に入れる（一度きり） |
 | `examples/echo/` | - | 版 3 のワークフローの例（Echo） |
 
@@ -467,6 +467,6 @@ uv run mypy
 
 ### ノード仕様の変更・追加
 
-`waha_emulator/studio/nodes/` の各モジュールに、設定の検証・ポート・実行をまとめた `SPEC` がある。新しい種類はここで定義し、`nodes/__init__.py` の `NODES` に登録する。グラフの保存や実行順は共通側が担当する。
+`waha_emulator/nodes/` の各モジュールに、設定の検証・ポート・実行をまとめた `SPEC` がある。新しい種類はここで定義し、`nodes/__init__.py` の `NODES` に登録する。グラフの保存や実行順は共通側が担当する。
 
 ポートを変更したら、このディレクトリで `uv run python -m scripts.generate_node_ports` を実行し、生成された JSON を含めてコミットする。オンプレの Compose では UI と API を同じソースからビルドするため、UI はこの生成物を使用する。CI は `--check` で差分を検出する。

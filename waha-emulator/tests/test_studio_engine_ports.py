@@ -5,6 +5,7 @@ import os
 from typing import Any
 
 from tests.studio_support import flow_data
+from waha_emulator.nodes import llm
 from waha_emulator.servicerun.sessions import (
     SLOT_ATTACHMENT,
     SLOT_HISTORY,
@@ -12,12 +13,11 @@ from waha_emulator.servicerun.sessions import (
     SLOT_TEXTDATA,
     SlotFile,
 )
-from waha_emulator.studio.context import WorkflowRequest
-from waha_emulator.studio.engine import FlowWorkflow
-from waha_emulator.studio.flow import compile_flow
-from waha_emulator.studio.flow_migration import migrate_v3
-from waha_emulator.studio.flow_v4 import parse_flow_v4
-from waha_emulator.studio.nodes import llm
+from waha_emulator.workflows.context import WorkflowRequest
+from waha_emulator.workflows.engine import FlowWorkflow
+from waha_emulator.workflows.flow import compile_flow
+from waha_emulator.workflows.flow_migration import migrate_v3
+from waha_emulator.workflows.flow_v4 import parse_flow_v4
 
 
 def _slot(text: str) -> SlotFile:
@@ -123,7 +123,7 @@ async def test_v4_graph_can_be_saved_reloaded_and_run() -> None:
     """版 4 のデータ線が保存・再読込後も試し実行に反映される。"""
     from tests.fake_store import MemoryStore
     from tests.studio_support import chat_flow_data
-    from waha_emulator.studio.service import RunInputs, StudioService
+    from waha_emulator.workflows.service import RunInputs, StudioService
 
     store = MemoryStore()
     service = StudioService(store, environ=os.environ)
@@ -138,7 +138,7 @@ async def test_v4_graph_can_be_saved_reloaded_and_run() -> None:
 
 async def test_migrated_v3_matches_old_runtime_inputs(monkeypatch: Any) -> None:
     """旧設定から移した線が、元のワークフローと同じ入力を渡す。"""
-    from waha_emulator.studio.flow import parse_flow
+    from waha_emulator.workflows.flow import parse_flow
 
     original = flow_data()
     next(n for n in original["nodes"] if n["id"] == "draft")["config"].update(

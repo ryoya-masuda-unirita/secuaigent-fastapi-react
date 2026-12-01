@@ -3,8 +3,8 @@
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from waha_emulator.studio.nodes import NODES
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.nodes import NODES
+from waha_emulator.workflows.validation import GraphError
 
 
 def validate_data_edges(

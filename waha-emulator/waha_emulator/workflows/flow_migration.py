@@ -3,9 +3,9 @@
 from copy import deepcopy
 from typing import Any
 
-from waha_emulator.studio.flow import parse_flow
-from waha_emulator.studio.service_ids import WorkflowKind
-from waha_emulator.studio.validation import GraphError
+from waha_emulator.workflows.flow import parse_flow
+from waha_emulator.workflows.service_ids import WorkflowKind
+from waha_emulator.workflows.validation import GraphError
 
 
 def migrate_v3(data: dict[str, Any]) -> dict[str, Any]:

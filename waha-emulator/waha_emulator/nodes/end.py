@@ -12,14 +12,14 @@
 import json
 from typing import Any
 
-from waha_emulator.studio.context import (
+from waha_emulator.workflows.context import (
     NodeContext,
     NodeResult,
     NodeSpec,
     PortSpec,
     item,
 )
-from waha_emulator.studio.validation import GraphError, text_value
+from waha_emulator.workflows.validation import GraphError, text_value
 
 TYPE = "end"
 CONFIG_KEYS = frozenset({"source", "fixedText"})
