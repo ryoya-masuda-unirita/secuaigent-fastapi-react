@@ -145,4 +145,7 @@ jobs:
       - name: Docker イメージをビルドし、nginx の設定を検証
         run: |
           docker build -t waha-emulator-ui .
-          docker run --rm -e WAHA_UPSTREAM=http://waha-emulator:8080 waha-emulator-ui nginx -t
+          docker run --rm \
+            -e WAHA_UPSTREAM=http://waha-emulator:8080 \
+            -e WAHA_ADMIN_AUTH_KEY=ci-admin-key-that-is-at-least-32-characters \
+            waha-emulator-ui nginx -t
