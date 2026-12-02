@@ -232,6 +232,7 @@ describe('App', () => {
       new api.ApiError(
         409,
         '別の画面でワークフローが更新されました。編集内容を退避するか、最新を読み込んでください',
+        'revision_conflict',
       ),
     );
     const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:backup');

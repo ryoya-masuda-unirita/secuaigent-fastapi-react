@@ -55,7 +55,7 @@ const SAVED_TEXT = '保存しました';
 const VALID_TEXT = '検証しました。問題ありません';
 const REPLACED_TEXT = '前の線を、新しい線に置き換えました';
 const RUN_FAILED_TEXT = '試し実行に失敗しました';
-const REVISION_CONFLICT_MARKER = '別の画面でワークフローが更新されました';
+const REVISION_CONFLICT_CODE = 'revision_conflict';
 
 /** 競合した編集を、秘密の伏せ字を維持したJSONとして端末へ退避する。 */
 function downloadBackup(graph: GraphData): void {
@@ -299,7 +299,7 @@ export function useEditor() {
       if (
         error instanceof ApiError &&
         error.status === 409 &&
-        error.message.includes(REVISION_CONFLICT_MARKER)
+        error.code === REVISION_CONFLICT_CODE
       ) {
         const backup = current;
         notify(

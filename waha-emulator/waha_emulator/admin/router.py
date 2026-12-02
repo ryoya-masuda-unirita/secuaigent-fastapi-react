@@ -31,6 +31,7 @@ from waha_emulator.workflows.validation import GraphError
 ADMIN_PATH = "/admin/workflows"
 NOT_FOUND_MESSAGE = "ワークフローがありません"
 REVISION_REQUIRED_MESSAGE = "revision は1以上の整数で指定してください"
+REVISION_CONFLICT_CODE = "revision_conflict"
 REVISION_CONFLICT_MESSAGE = "別の画面でワークフローが更新されました。編集内容を退避するか、最新を読み込んでください"
 
 router = APIRouter(prefix=ADMIN_PATH)
@@ -289,7 +290,13 @@ def update_workflow(
     except StudioConflictError as e:
         raise _conflict(e) from e
     except StudioRevisionConflictError as e:
-        raise HTTPException(HTTPStatus.CONFLICT, REVISION_CONFLICT_MESSAGE) from e
+        raise HTTPException(
+            HTTPStatus.CONFLICT,
+            {
+                "code": REVISION_CONFLICT_CODE,
+                "message": REVISION_CONFLICT_MESSAGE,
+            },
+        ) from e
 
 
 @router.delete("/{graph_id}", status_code=HTTPStatus.NO_CONTENT)

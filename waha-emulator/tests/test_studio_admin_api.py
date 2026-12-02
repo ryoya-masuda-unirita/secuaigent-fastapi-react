@@ -155,7 +155,8 @@ async def test_update_rejects_stale_revision_without_overwriting(
     assert first.status_code == 200
     assert first.json()["revision"] == 2
     assert stale.status_code == 409
-    assert "別の画面" in stale.json()["detail"]
+    assert stale.json()["detail"]["code"] == "revision_conflict"
+    assert "別の画面" in stale.json()["detail"]["message"]
     assert current.json()["serviceIds"] == ["first"]
     assert current.json()["revision"] == 2
 
