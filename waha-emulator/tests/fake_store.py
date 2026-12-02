@@ -89,13 +89,8 @@ class MemoryStore:
         self.history.append((graph_id, ChangeAction.UPDATE))
         return True
 
-    def write(
-        self,
-        graph_id: str,
-        data: dict[str, Any],
-        expected_revision: int | None = None,
-    ) -> int:
-        """ワークフローを保存する（なければ作成・あれば更新）。
+    def create(self, graph_id: str, data: dict[str, Any]) -> int:
+        """ワークフローを新規作成する。
 
         Parameters
         ----------
@@ -103,9 +98,6 @@ class MemoryStore:
             ワークフローの ID。
         data : dict[str, Any]
             保存する定義。
-        expected_revision : int | None
-            更新時に一致を要求するrevision。
-
         Returns
         -------
         int
@@ -118,11 +110,28 @@ class MemoryStore:
         RevisionConflictError
             期待revisionと現在値が一致しないとき。
         """
-        if (
-            expected_revision is not None
-            and self.revisions.get(graph_id) != expected_revision
-        ):
+        if graph_id in self.data:
+            raise ServiceIdConflictError(f"id「{graph_id}」は、すでにあります")
+        self._check_service_ids(graph_id, data)
+        self.data[graph_id] = copy.deepcopy(data)
+        self.revisions[graph_id] = 1
+        self.history.append((graph_id, ChangeAction.CREATE))
+        return 1
+
+    def update(
+        self, graph_id: str, data: dict[str, Any], expected_revision: int
+    ) -> int:
+        """revisionが一致する既存ワークフローを更新する。"""
+        if self.revisions.get(graph_id) != expected_revision:
             raise RevisionConflictError(graph_id)
+        self._check_service_ids(graph_id, data)
+        self.data[graph_id] = copy.deepcopy(data)
+        self.revisions[graph_id] += 1
+        self.history.append((graph_id, ChangeAction.UPDATE))
+        return self.revisions[graph_id]
+
+    def _check_service_ids(self, graph_id: str, data: dict[str, Any]) -> None:
+        """別ワークフローとのサービスID重複を確認する。"""
         taken = {
             service_id
             for key, other in self.data.items()
@@ -134,11 +143,6 @@ class MemoryStore:
             raise ServiceIdConflictError(
                 f"サービス ID {sorted(duplicated)} が重なります"
             )
-        action = ChangeAction.UPDATE if graph_id in self.data else ChangeAction.CREATE
-        self.data[graph_id] = copy.deepcopy(data)
-        self.revisions[graph_id] = self.revisions.get(graph_id, 0) + 1
-        self.history.append((graph_id, action))
-        return self.revisions[graph_id]
 
     def delete(self, graph_id: str) -> None:
         """ワークフローの保存を消す。なければ何もしない。

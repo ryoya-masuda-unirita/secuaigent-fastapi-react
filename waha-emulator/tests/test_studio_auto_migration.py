@@ -23,7 +23,7 @@ async def test_load_migrates_once_and_preserves_identity_and_execution() -> None
     """旧データを一度だけ永続化し、呼出し元・接続設定・実行結果を保つ。"""
     original = flow_data("wf-1", service_ids=["my-service"])
     store = MemoryStore()
-    store.write("wf-1", original)
+    store.create("wf-1", original)
     service = _service(store)
     service.load()
     assert store.data["wf-1"]["version"] == 5
@@ -54,7 +54,7 @@ class _ConcurrentUpdateStore(MemoryStore):
             edited = copy.deepcopy(expected)
             edited["name"] = "別の利用者が更新"
             edited["serviceIds"] = ["new-service"]
-            self.write(graph_id, edited)
+            self.update(graph_id, edited, self.revisions[graph_id])
         return super().migrate_if_unchanged(graph_id, expected, migrated)
 
 

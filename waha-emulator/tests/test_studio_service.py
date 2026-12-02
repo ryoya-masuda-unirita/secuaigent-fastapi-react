@@ -198,6 +198,34 @@ def test_service_rejects_duplicate_id() -> None:
     assert service.get("wf-1")["serviceIds"] == ["wf-1"]
 
 
+class _ConcurrentCreateStore(MemoryStore):
+    """存在確認の直後に、別プロセスの作成が完了した状況を再現する。"""
+
+    def exists(self, graph_id: str) -> bool:
+        """初回の存在確認では競合作成を割り込ませたうえで False を返す。"""
+        if graph_id not in self.data:
+            super().create(
+                graph_id, flow_data(graph_id, service_ids=["concurrent-winner"])
+            )
+            return False
+        return super().exists(graph_id)
+
+
+def test_service_concurrent_create_keeps_first_definition() -> None:
+    """存在確認後に同じIDが作られても、後続を競合にして先行定義を上書きしないこと"""
+    store = _ConcurrentCreateStore()
+    service = _service(store)
+
+    with pytest.raises(StudioConflictError, match="すでにあります"):
+        service.create(flow_data("wf-1", service_ids=["late-writer"]))
+
+    assert store.data["wf-1"]["serviceIds"] == ["concurrent-winner"]
+    assert store.revisions == {"wf-1": 1}
+    assert store.history == [("wf-1", ChangeAction.CREATE)]
+    assert service.list_workflows() == []
+    assert isinstance(_resolved(service, "late-writer"), FailingWorkflow)
+
+
 def test_service_rejects_duplicate_service_id() -> None:
     """他のワークフローと同じサービス ID は競合になり、保存も登録も変わらないこと"""
     store = MemoryStore()
@@ -426,14 +454,11 @@ def test_service_rejects_malformed_body_with_graph_error(body: Any) -> None:
         service.create(body)
 
 
-class _FailingWriteStore(MemoryStore):
+class _FailingUpdateStore(MemoryStore):
     """2 回目の書き込みで失敗する保存場所（DB の障害の代わり）。"""
 
-    def write(
-        self,
-        graph_id: str,
-        data: dict[str, Any],
-        expected_revision: int | None = None,
+    def update(
+        self, graph_id: str, data: dict[str, Any], expected_revision: int
     ) -> int:
         """2 回目からは失敗する。
 
@@ -443,7 +468,7 @@ class _FailingWriteStore(MemoryStore):
             ワークフローの ID。
         data : dict[str, Any]
             定義。
-        expected_revision : int | None
+        expected_revision : int
             更新時に一致を要求するrevision。
 
         Returns
@@ -456,14 +481,12 @@ class _FailingWriteStore(MemoryStore):
         RuntimeError
             2 回目から。
         """
-        if self.history:
-            raise RuntimeError("write failed")
-        return super().write(graph_id, data, expected_revision)
+        raise RuntimeError("write failed")
 
 
 def test_service_update_is_atomic_when_store_write_fails() -> None:
     """更新で保存に失敗しても、元の保存・登録・一覧が残ること"""
-    store = _FailingWriteStore()
+    store = _FailingUpdateStore()
     service = _service(store)
     service.create(flow_data("wf-1", service_ids=["svc"]))
 

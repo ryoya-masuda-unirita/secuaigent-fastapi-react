@@ -117,13 +117,8 @@ class WorkflowStore(Protocol):
         """元定義が一致するときだけ、移行結果と履歴を一括保存する。"""
         ...
 
-    def write(
-        self,
-        graph_id: str,
-        data: dict[str, Any],
-        expected_revision: int | None = None,
-    ) -> int:
-        """ワークフローを保存する（なければ作成・あれば更新）。
+    def create(self, graph_id: str, data: dict[str, Any]) -> int:
+        """ワークフローを新規作成する。
 
         Parameters
         ----------
@@ -131,9 +126,6 @@ class WorkflowStore(Protocol):
             ワークフローの ID。
         data : dict[str, Any]
             保存する定義（検証済み）。
-        expected_revision : int | None
-            更新時に一致を要求するrevision。Noneは作成または内部の無条件更新。
-
         Returns
         -------
         int
@@ -143,9 +135,13 @@ class WorkflowStore(Protocol):
         ------
         ServiceIdConflictError
             サービス ID が別のワークフローと重なるとき。
-        RevisionConflictError
-            期待revisionと現在値が一致しないとき。
         """
+        ...
+
+    def update(
+        self, graph_id: str, data: dict[str, Any], expected_revision: int
+    ) -> int:
+        """revisionが一致するワークフローを更新し、新revisionを返す。"""
         ...
 
     def delete(self, graph_id: str) -> None:
@@ -336,22 +332,15 @@ class DbGraphStore:
             )
         return True
 
-    def write(
-        self,
-        graph_id: str,
-        data: dict[str, Any],
-        expected_revision: int | None = None,
-    ) -> int:
-        """ワークフロー・サービス ID・変更履歴を、1 つのトランザクションで書く。
+    def create(self, graph_id: str, data: dict[str, Any]) -> int:
+        """ワークフロー・サービスID・作成履歴を原子的に追加する。
 
         Parameters
         ----------
         graph_id : str
             ワークフローの ID。
         data : dict[str, Any]
-            保存する定義（検証済み）。変更履歴には、なければ作成・あれば更新と残す。
-        expected_revision : int | None
-            更新時に一致を要求するrevision。Noneは作成または内部の無条件更新。
+            保存する定義（検証済み）。
 
         Returns
         -------
@@ -367,72 +356,58 @@ class DbGraphStore:
             （何も書かない）。
         StoreDataError
             定義の値を DB に入れられないとき（何も書かない）。
-        RevisionConflictError
-            期待revisionと現在値が一致しないとき（何も書かない）。
         """
+        self._validate_graph_id(graph_id)
+        with self._translate_write_errors(graph_id, data), self._connect() as conn:
+            conn.execute(
+                self._query(
+                    "INSERT INTO {schema}.workflows (id, name, revision, definition)"
+                    " VALUES (%s, %s, %s, %s)"
+                ),
+                (graph_id, str(data.get("name", "")), FIRST_REVISION, Jsonb(data)),
+            )
+            self._replace_service_ids(conn, graph_id, data)
+            self._add_history(conn, graph_id, FIRST_REVISION, ChangeAction.CREATE, data)
+        return FIRST_REVISION
+
+    def update(
+        self, graph_id: str, data: dict[str, Any], expected_revision: int
+    ) -> int:
+        """revision一致時だけ定義・サービスID・更新履歴を原子的に更新する。"""
+        self._validate_graph_id(graph_id)
+        with self._translate_write_errors(graph_id, data), self._connect() as conn:
+            updated = conn.execute(
+                self._query(
+                    "UPDATE {schema}.workflows SET name = %s,"
+                    " revision = revision + 1, definition = %s, updated_at = now()"
+                    " WHERE id = %s AND revision = %s RETURNING revision"
+                ),
+                (
+                    str(data.get("name", "")),
+                    Jsonb(data),
+                    graph_id,
+                    expected_revision,
+                ),
+            ).fetchone()
+            if updated is None:
+                raise RevisionConflictError(graph_id)
+            revision = int(updated[0])
+            self._replace_service_ids(conn, graph_id, data)
+            self._add_history(conn, graph_id, revision, ChangeAction.UPDATE, data)
+        return revision
+
+    def _validate_graph_id(self, graph_id: str) -> None:
+        """DBへ渡すワークフローIDが安全な形か確認する。"""
         if GRAPH_ID_PATTERN.fullmatch(graph_id) is None:
             raise ValueError(f"ワークフローの id が不正です: {graph_id}")
-        name = str(data.get("name", ""))
+
+    @contextmanager
+    def _translate_write_errors(
+        self, graph_id: str, data: dict[str, Any]
+    ) -> Iterator[None]:
+        """DB制約・JSON値の例外を保存層の例外へ変換する。"""
         try:
-            with self._connect() as conn:
-                current = None
-                if expected_revision is None:
-                    current = conn.execute(
-                        self._query(
-                            "SELECT revision FROM {schema}.workflows"
-                            " WHERE id = %s FOR UPDATE"
-                        ),
-                        (graph_id,),
-                    ).fetchone()
-                if expected_revision is None and current is None:
-                    revision = FIRST_REVISION
-                    conn.execute(
-                        self._query(
-                            "INSERT INTO {schema}.workflows (id, name, revision, definition)"
-                            " VALUES (%s, %s, %s, %s)"
-                        ),
-                        (graph_id, name, revision, Jsonb(data)),
-                    )
-                    action = ChangeAction.CREATE
-                elif expected_revision is None:
-                    assert current is not None
-                    revision = int(current[0]) + 1
-                    conn.execute(
-                        self._query(
-                            "UPDATE {schema}.workflows SET name = %s, revision = %s,"
-                            " definition = %s, updated_at = now() WHERE id = %s"
-                        ),
-                        (name, revision, Jsonb(data), graph_id),
-                    )
-                    action = ChangeAction.UPDATE
-                else:
-                    updated = conn.execute(
-                        self._query(
-                            "UPDATE {schema}.workflows SET name = %s,"
-                            " revision = revision + 1, definition = %s, updated_at = now()"
-                            " WHERE id = %s AND revision = %s RETURNING revision"
-                        ),
-                        (name, Jsonb(data), graph_id, expected_revision),
-                    ).fetchone()
-                    if updated is None:
-                        raise RevisionConflictError(graph_id)
-                    revision = int(updated[0])
-                    action = ChangeAction.UPDATE
-                conn.execute(
-                    self._query(
-                        "DELETE FROM {schema}.workflow_service_ids WHERE workflow_id = %s"
-                    ),
-                    (graph_id,),
-                )
-                for service_id in _service_ids(data):
-                    conn.execute(
-                        self._query(
-                            "INSERT INTO {schema}.workflow_service_ids"
-                            " (service_id, workflow_id) VALUES (%s, %s)"
-                        ),
-                        (service_id, graph_id),
-                    )
-                self._add_history(conn, graph_id, revision, action, data)
+            yield
         except psycopg.errors.UniqueViolation as e:
             if e.diag.constraint_name == WORKFLOWS_PRIMARY_KEY:
                 raise ServiceIdConflictError(
@@ -443,7 +418,28 @@ class DbGraphStore:
             ) from e
         except psycopg.DataError as e:
             raise StoreDataError(f"定義を DB に保存できません: {e.sqlstate}") from e
-        return revision
+
+    def _replace_service_ids(
+        self,
+        conn: psycopg.Connection[Any],
+        graph_id: str,
+        data: dict[str, Any],
+    ) -> None:
+        """トランザクション内で対象ワークフローのサービスIDを入れ替える。"""
+        conn.execute(
+            self._query(
+                "DELETE FROM {schema}.workflow_service_ids WHERE workflow_id = %s"
+            ),
+            (graph_id,),
+        )
+        for service_id in _service_ids(data):
+            conn.execute(
+                self._query(
+                    "INSERT INTO {schema}.workflow_service_ids"
+                    " (service_id, workflow_id) VALUES (%s, %s)"
+                ),
+                (service_id, graph_id),
+            )
 
     def delete(self, graph_id: str) -> None:
         """変更履歴を残してから、ワークフローを消す（サービス ID も消える）。

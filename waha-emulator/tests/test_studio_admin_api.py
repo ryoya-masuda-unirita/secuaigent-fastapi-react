@@ -80,9 +80,12 @@ async def test_create_duplicate_returns_409(admin: httpx.AsyncClient) -> None:
 
     same_id = await admin.post(ADMIN, json=flow_data("wf-1", service_ids=["x"]))
     same_service = await admin.post(ADMIN, json=flow_data("wf-2", service_ids=["svc"]))
+    current = await admin.get(f"{ADMIN}/wf-1")
 
     assert same_id.status_code == 409
     assert same_service.status_code == 409
+    assert current.json()["serviceIds"] == ["svc"]
+    assert current.json()["revision"] == 1
 
 
 async def test_validate_endpoint_does_not_save(admin: httpx.AsyncClient) -> None:
