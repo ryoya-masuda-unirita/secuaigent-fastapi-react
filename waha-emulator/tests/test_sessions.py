@@ -84,6 +84,29 @@ async def test_idle_sessions_are_discarded_on_create() -> None:
     assert store.get(recent.id) is recent
 
 
+async def test_idle_sessions_are_discarded_periodically_without_create() -> None:
+    """新しいセッションを作らなくても、周期掃除で期限切れが破棄されること"""
+    clock = _Clock()
+    store = _store(clock)
+    idle = store.create()
+    cleanup = asyncio.create_task(
+        store.discard_idle_periodically(interval_seconds=0.001)
+    )
+
+    clock.now += IDLE_TIMEOUT_SECONDS
+    try:
+        for _ in range(100):
+            if len(store) == 0:
+                break
+            await asyncio.sleep(0.001)
+        assert len(store) == 0
+        with pytest.raises(EmulatorError):
+            store.get(idle.id)
+    finally:
+        cleanup.cancel()
+        await asyncio.gather(cleanup, return_exceptions=True)
+
+
 async def test_access_keeps_session_alive() -> None:
     """使われたセッションは破棄の対象にならないこと"""
     clock = _Clock()
@@ -116,6 +139,28 @@ async def test_session_with_running_job_is_kept() -> None:
 
     assert kept is session
     assert job.status == JobStatus.SUCCESS
+
+
+async def test_completed_job_is_discarded_on_next_cleanup() -> None:
+    """期限切れでも実行中は残り、ジョブ完了後の次回掃除で破棄されること"""
+    clock = _Clock()
+    store = _store(clock)
+    session = store.create()
+    workflow = _WaitingWorkflow()
+    job = start_job(
+        session, workflow, service_id="svc", params={}, stream_allowed_dir=None
+    )
+    clock.now += IDLE_TIMEOUT_SECONDS
+
+    store.discard_idle_sessions()
+    assert len(store) == 1
+
+    workflow.release.set()
+    await job.task
+    store.discard_idle_sessions()
+
+    assert job.status == JobStatus.SUCCESS
+    assert len(store) == 0
 
 
 async def test_job_cancelled_before_start_is_failure() -> None:

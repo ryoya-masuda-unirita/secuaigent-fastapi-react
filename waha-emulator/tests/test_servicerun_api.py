@@ -42,6 +42,19 @@ async def test_start_session_returns_session_id(client: httpx.AsyncClient) -> No
     assert len(response.text) == 32
 
 
+async def test_idle_session_is_discarded_without_later_request() -> None:
+    """後続のstartsessionがなくても、lifespanの周期掃除で期限切れになること"""
+    settings = make_settings(SESSION_IDLE_TIMEOUT_SECONDS=0.01)
+    async with running_emulator(settings) as (app, client):
+        await start_session(client)
+        for _ in range(100):
+            if len(app.state.session_store) == 0:
+                break
+            await asyncio.sleep(0.005)
+
+        assert len(app.state.session_store) == 0
+
+
 async def test_start_session_rejects_wrong_authkey(client: httpx.AsyncClient) -> None:
     """authkey が違うと 401 になり、本文に受け取った authkey が出ないこと"""
     response = await client.get(
