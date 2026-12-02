@@ -20,7 +20,7 @@ from app.core.config import (
     SESSION_END_STATUS_HEADER,
     SESSION_END_UNCONFIRMED,
 )
-from app.core.deps import SessionDep, WahaDep
+from app.core.deps import DeletionRetryPolicyDep, SessionDep, WahaDep
 from app.core.errors import BadRequestError
 from app.models import FileStatus
 from app.repositories.file_repository import FileSearchCondition
@@ -429,6 +429,7 @@ async def delete_file_with_retry(
     body: DeleteIndexFileRequest,
     session: SessionDep,
     waha: WahaDep,
+    retry_policy: DeletionRetryPolicyDep,
     tenant_id: TenantHeader,
 ) -> Response:
     """学習ファイルを、二重実行を防いで削除する（再試行できる版）。
@@ -445,6 +446,8 @@ async def delete_file_with_retry(
         DB セッション。
     waha : WahaClient
         Waha! クライアント。
+    retry_policy : DeletionRetryPolicy
+        削除ジョブを再試行できる対象か判定するポリシー。
     tenant_id : str
         ``X-Tenant-ID`` ヘッダーのテナント ID。
 
@@ -471,6 +474,7 @@ async def delete_file_with_retry(
         index_id=indexId,
         tenant_id=tenant_id,
         physical_delete=bool(body.physicalDelete),
+        retry_policy=retry_policy,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -607,6 +611,7 @@ async def delete_feedback_learning_file_with_retry(
     body: DeleteFeedbackLearningFileRequest,
     session: SessionDep,
     waha: WahaDep,
+    retry_policy: DeletionRetryPolicyDep,
     tenant_id: TenantHeader,
 ) -> Response:
     """学習ファイルの解除を、二重実行を防いで行う（再試行できる版）。
@@ -623,6 +628,8 @@ async def delete_feedback_learning_file_with_retry(
         DB セッション。
     waha : WahaClient
         Waha! クライアント。
+    retry_policy : DeletionRetryPolicy
+        削除ジョブを再試行できる対象か判定するポリシー。
     tenant_id : str
         ``X-Tenant-ID`` ヘッダーのテナント ID。
 
@@ -651,6 +658,7 @@ async def delete_feedback_learning_file_with_retry(
         tenant_id=tenant_id,
         feedback_id=body.feedbackId,
         room_id=body.roomId,
+        retry_policy=retry_policy,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

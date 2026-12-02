@@ -55,6 +55,7 @@ SSE（`POST /api/messages/content`）では、Waha! がストリームファイ�
 | `SECURITY_SERVER_AUTH_KEY` | なし（必須） | `X-SERVER-AUTH-KEY` と照合する認証キー |
 | `WAHA_URL` | `http://localhost/` | Waha! の URL（末尾 `/` 付き） |
 | `WAHA_AUTHKEY` | 空 | Waha! の認証キー |
+| `WAHA_RETRYABLE_DELETION_SERVICES` | 空 | 異常終了が確定したときだけ再試行できる、冪等な削除サービスID（カンマ区切り） |
 | `NAW_BASE_URL` | 空 | ライブラリのスタブ作成・タイトル更新で呼ぶ NAW の origin |
 | `CONTEXT_PATH` | 空 | 例 `/secuaigent`。この配下で API を公開する |
 | `DATABASE_URL` | `sqlite+aiosqlite:///./data/nawdb.sqlite3` | コンテナでは `/app/data/nawdb.sqlite3` |
@@ -68,7 +69,7 @@ SSE（`POST /api/messages/content`）では、Waha! がストリームファイ�
 | `LOG_LEVEL` | `INFO` | ログレベル（下記） |
 | `TZ` | `Asia/Tokyo`（compose） | 学習ファイル一覧の更新日（`yyyy-MM-dd`）を、このタイムゾーンの 0 時として解釈する |
 
-移植元の設定名との対応: `SECURITY_SERVER_AUTH_KEY`=`security.server-auth-key`、`WAHA_URL`=`waha.url`、`WAHA_AUTHKEY`=`waha.authkey`、`NAW_BASE_URL`=`naw.base-url`、`DATABASE_URL`=`spring.datasource.url`、`STREAM_*`=`stream.*`（例: `STREAM_OUTPUT_DIR`=`stream.output-dir`）、`LOG_LEVEL`=`logging.level.root`。`CONTEXT_PATH` は Tomcat の war 名に当たる。`WAHA_RESULT_*` は移植元では定数。
+移植元の設定名との対応: `SECURITY_SERVER_AUTH_KEY`=`security.server-auth-key`、`WAHA_URL`=`waha.url`、`WAHA_AUTHKEY`=`waha.authkey`、`WAHA_RETRYABLE_DELETION_SERVICES`=`waha.retryable-deletion-services`、`NAW_BASE_URL`=`naw.base-url`、`DATABASE_URL`=`spring.datasource.url`、`STREAM_*`=`stream.*`（例: `STREAM_OUTPUT_DIR`=`stream.output-dir`）、`LOG_LEVEL`=`logging.level.root`。`CONTEXT_PATH` は Tomcat の war 名に当たる。`WAHA_RESULT_*` は移植元では定数。
 
 ### ログについて
 

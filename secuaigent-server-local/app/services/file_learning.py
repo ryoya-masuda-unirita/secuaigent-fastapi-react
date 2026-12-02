@@ -10,6 +10,7 @@ from app.core.errors import (
     BadRequestError,
     EntityNotFoundError,
     ResponseStatusError,
+    WahaJobFailedError,
 )
 from app.models import FileStatus
 from app.repositories import file_repository, operation_guard_repository
@@ -17,6 +18,7 @@ from app.schemas.index import (
     feedback_learning_file_to_dict,
 )
 from app.schemas.message import UploadedFile
+from app.services.deletion_retry import DeletionRetryPolicy
 
 
 def validate_operation_id(operation_id: str) -> None:
@@ -457,6 +459,8 @@ async def _delete_with_operation_guard(
     tenant_id: str,
     part_ids: list[str],
     physical_delete: bool,
+    index_id: str,
+    retry_policy: DeletionRetryPolicy,
 ) -> None:
     """ファイルごとに一度だけ Waha! の削除を実行する（移植元 runWahaServiceToDeleteFileWithRetry）。
 
@@ -476,6 +480,10 @@ async def _delete_with_operation_guard(
         Waha! から削除するパート ID。
     physical_delete : bool
         True なら DB から削除し、False なら論理削除する。
+    index_id : str
+        削除対象のインデックスID。
+    retry_policy : DeletionRetryPolicy
+        確定失敗後に再試行できる対象を決めるポリシー。
 
     Raises
     ------
@@ -492,7 +500,18 @@ async def _delete_with_operation_guard(
     )
 
     kind = operation_guard_repository.KIND_DELETE
-    if not await operation_guard_repository.begin(session, tenant_id, kind, file_id):
+    retry_target = retry_policy.target_for(
+        deletion_service_name, index_id, physical_delete, part_ids
+    )
+    first_attempt = await operation_guard_repository.begin(
+        session, tenant_id, kind, file_id
+    )
+    if not first_attempt and (
+        retry_target is None
+        or not await operation_guard_repository.claim_deletion_retry(
+            session, tenant_id, file_id, retry_target
+        )
+    ):
         raise ResponseStatusError(HTTPStatus.CONFLICT, DELETE_IN_PROGRESS_MESSAGE)
     progress = JobProgress()
     try:
@@ -505,8 +524,21 @@ async def _delete_with_operation_guard(
     except Exception as e:
         # 依頼したあとの失敗は結果が分からないので、記録を残して再実行を止める
         if progress.requested:
+            if (
+                retry_target is not None
+                and isinstance(e, WahaJobFailedError)
+                and not e.session_end_failed
+            ):
+                await operation_guard_repository.mark_deletion_retryable(
+                    session, tenant_id, file_id, retry_target
+                )
             raise
-        await operation_guard_repository.release(session, tenant_id, kind, file_id)
+        if first_attempt:
+            await operation_guard_repository.release(session, tenant_id, kind, file_id)
+        elif retry_target is not None:
+            await operation_guard_repository.mark_deletion_retryable(
+                session, tenant_id, file_id, retry_target
+            )
         raise ResponseStatusError(
             HTTPStatus.UNPROCESSABLE_ENTITY, DELETE_NOT_STARTED_MESSAGE
         ) from e
@@ -524,6 +556,7 @@ async def delete_feedback_learning_file_with_retry(
     tenant_id: str,
     feedback_id: str | None,
     room_id: str | None,
+    retry_policy: DeletionRetryPolicy,
 ) -> None:
     """学習ファイルの解除を、二重実行を防いで行う（再試行できる版）。
 
@@ -545,6 +578,8 @@ async def delete_feedback_learning_file_with_retry(
         フィードバック ID。``room_id`` とどちらか一方を指定する。
     room_id : str | None
         ルーム ID。
+    retry_policy : DeletionRetryPolicy
+        削除再試行ポリシー。
 
     Raises
     ------
@@ -573,6 +608,8 @@ async def delete_feedback_learning_file_with_retry(
         tenant_id=tenant_id,
         part_ids=part_ids,
         physical_delete=False,
+        index_id=index_id,
+        retry_policy=retry_policy,
     )
 
 
@@ -585,6 +622,7 @@ async def delete_file_with_retry(
     index_id: str,
     tenant_id: str,
     physical_delete: bool,
+    retry_policy: DeletionRetryPolicy,
 ) -> None:
     """学習ファイルの削除を、二重実行を防いで行う（移植元 deleteFileWithRetry）。
 
@@ -606,6 +644,8 @@ async def delete_file_with_retry(
         テナント ID。
     physical_delete : bool
         True なら DB から削除し、False なら論理削除する。
+    retry_policy : DeletionRetryPolicy
+        削除再試行ポリシー。
 
     Raises
     ------
@@ -640,4 +680,6 @@ async def delete_file_with_retry(
         tenant_id=tenant_id,
         part_ids=part_ids,
         physical_delete=physical_delete,
+        index_id=index_id,
+        retry_policy=retry_policy,
     )

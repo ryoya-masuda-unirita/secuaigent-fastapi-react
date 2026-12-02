@@ -4,8 +4,12 @@ from http import HTTPStatus
 import httpx
 import pytest
 
-from app.clients.waha_client import ResultStatus, WahaClient
-from app.core.errors import ExternalServiceError, WahaJobCompletionUnconfirmedError
+from app.clients.waha_client import ResultStatus, WahaClient, is_confirmed_failure
+from app.core.errors import (
+    ExternalServiceError,
+    WahaJobCompletionUnconfirmedError,
+    WahaJobFailedError,
+)
 
 API = "http://waha.test/WahaServer/servicerun/api"
 ENCODED_AUTH_KEY = "key%2B%2F%3D"
@@ -148,6 +152,25 @@ async def test_execute_variants() -> None:
     assert dict(urls[3].params) == {"sessionid": "s1", "start": "0", "end": "100"}
 
 
+async def test_execute_deletion_uses_empty_post() -> None:
+    """削除実行は固定長の空POSTで送ること"""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """リクエストを記録して成功を返す。"""
+        requests.append(request)
+        return httpx.Response(200, text="OK")
+
+    client, http = make_client(handler)
+    async with http:
+        await client.execute_deletion("s1", "delete")
+    request = requests[0]
+    assert request.method == "POST"
+    assert str(request.url) == f"{API}/execute/delete?sessionid=s1"
+    assert request.content == b""
+    assert request.headers["content-length"] == "0"
+
+
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
@@ -198,6 +221,34 @@ async def test_get_results_failure() -> None:
     client, http = make_client(lambda _r: httpx.Response(200, text="FAILURE"))
     async with http:
         with pytest.raises(ExternalServiceError, match="ジョブの実行に失敗しました。"):
+            await client.get_results("s1")
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("FAILURE rc=1", True),
+        ("FAILURE rc=-1", True),
+        ("FAILURE rc=0", False),
+        ("FAILURE rc=4009", False),
+        ("FAILURE rc=4011", False),
+        ("FAILURE rc=1 extra", False),
+        ("FAILURE", False),
+        (None, False),
+    ],
+)
+def test_is_confirmed_failure(body: str | None, expected: bool) -> None:
+    """異常終了コードだけを含む応答だけ確定失敗にすること"""
+    assert is_confirmed_failure(body) is expected
+
+
+async def test_get_results_raises_confirmed_failure() -> None:
+    """異常終了コードを確認したら専用例外を投げること"""
+    client, http = make_client(
+        lambda _request: httpx.Response(200, text="FAILURE rc=5")
+    )
+    async with http:
+        with pytest.raises(WahaJobFailedError):
             await client.get_results("s1")
 
 

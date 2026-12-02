@@ -16,6 +16,7 @@ from app.core.errors import (
     ExternalServiceError,
     WahaHttpStatusError,
     WahaJobCompletionUnconfirmedError,
+    WahaJobFailedError,
 )
 from app.main import create_app
 
@@ -52,6 +53,7 @@ def make_settings(tmp_path: Path, **overrides: Any) -> Settings:
         "WAHA_RESULT_RETRY_INTERVAL_MS": 0,
         "WAHA_URL": "http://waha.test/",
         "WAHA_AUTHKEY": "waha-key",
+        "WAHA_RETRYABLE_DELETION_SERVICES": "d",
         "NAW_BASE_URL": "http://naw.test",
     }
     values.update(overrides)
@@ -81,6 +83,8 @@ class FakeWahaClient:
     fail_on: set[str] = field(default_factory=set)
     # True なら get_results が「完了を確認できない」（結果照会が上限に達した）例外になる
     unconfirmed: bool = False
+    # True なら get_results が Waha! の明示的な異常終了になる
+    confirmed_failure: bool = False
     # 設定すると end_session が、そのステータスの HTTP エラーで失敗する（Waha! の 5xx・4xx の再現）
     end_session_http_status: int | None = None
     on_execute_with_stream_file: Callable[[str], None] | None = None
@@ -197,6 +201,18 @@ class FakeWahaClient:
         """
         self._record("execute", session_id, service_id)
 
+    async def execute_deletion(self, session_id: str, service_id: str) -> None:
+        """削除サービスのPOST実行を記録する。
+
+        Parameters
+        ----------
+        session_id : str
+            セッションID。
+        service_id : str
+            削除サービスID。
+        """
+        self._record("execute_deletion", session_id, service_id)
+
     async def execute_with_stream_file(
         self, session_id: str, service_id: str, stream_file_path: str
     ) -> None:
@@ -293,6 +309,8 @@ class FakeWahaClient:
         self._record("get_results", session_id)
         if self.unconfirmed:
             raise WahaJobCompletionUnconfirmedError()
+        if self.confirmed_failure:
+            raise WahaJobFailedError()
         if self.on_get_results is not None:
             await self.on_get_results()
 

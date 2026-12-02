@@ -108,12 +108,30 @@ async def test_execute_with_empty_service_id_uses_catch_all_workflow(
     assert response.text == "SUCCESS"
 
 
+@pytest.mark.parametrize("service_id", ["svc", ""])
+async def test_execute_accepts_empty_post(
+    client: httpx.AsyncClient, service_id: str
+) -> None:
+    """削除クライアントの固定長空POSTでもGETと同じ実行を開始すること"""
+    session_id = await start_session(client)
+    await upload(client, session_id, "question", b"q")
+
+    response = await client.post(
+        f"{API}/execute/{service_id}",
+        params={"sessionid": session_id},
+        content=b"",
+    )
+
+    assert response.text == "SUCCESS"
+
+
 @pytest.mark.parametrize(
     ("method", "path"),
     [
         ("GET", "/endsession"),
         ("POST", "/upload/question"),
         ("GET", "/execute/svc"),
+        ("POST", "/execute/svc"),
         ("GET", "/result"),
         ("GET", "/download/outputfile"),
     ],

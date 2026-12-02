@@ -76,6 +76,15 @@ class WahaJobCompletionUnconfirmedError(ExternalServiceError):
         super().__init__(UNCONFIRMED_MESSAGE)
 
 
+class WahaJobFailedError(ExternalServiceError):
+    """Waha! が異常終了コードを明示し、ジョブ失敗が確定した。"""
+
+    def __init__(self) -> None:
+        """移植元と同じ固定メッセージで作る。"""
+        super().__init__("ジョブの実行に失敗しました。")
+        self.session_end_failed = False
+
+
 class ResponseStatusError(StarletteHTTPException):
     """移植元 ResponseStatusException 相当。Spring 既定の形のエラー本文になる。
 
