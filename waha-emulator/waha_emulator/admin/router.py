@@ -21,6 +21,7 @@ from waha_emulator.workflows.flow_migration import migrate_to_v5, migrate_v3
 from waha_emulator.workflows.service import (
     StudioConflictError,
     StudioNotFoundError,
+    StudioRevisionConflictError,
     StudioRunError,
     StudioService,
     parse_run_inputs,
@@ -29,6 +30,8 @@ from waha_emulator.workflows.validation import GraphError
 
 ADMIN_PATH = "/admin/workflows"
 NOT_FOUND_MESSAGE = "ワークフローがありません"
+REVISION_REQUIRED_MESSAGE = "revision は1以上の整数で指定してください"
+REVISION_CONFLICT_MESSAGE = "別の画面でワークフローが更新されました。編集内容を退避するか、最新を読み込んでください"
 
 router = APIRouter(prefix=ADMIN_PATH)
 # 候補は /admin/workflows の下ではないため、別のルーターにする
@@ -205,8 +208,18 @@ def migrate_workflow(
         raise HTTPException(
             HTTPStatus.BAD_REQUEST, "ワークフローの定義はオブジェクトにしてください"
         )
+    revision = body.get("revision")
+    definition = {key: value for key, value in body.items() if key != "revision"}
     try:
-        return migrate_to_v5(body) if target_version == "5" else migrate_v3(body)
+        migrated = (
+            migrate_to_v5(definition)
+            if target_version == "5"
+            else migrate_v3(definition)
+        )
+        return {
+            **migrated,
+            **({"revision": revision} if type(revision) is int else {}),
+        }
     except GraphError as e:
         raise _bad_request(e) from e
 
@@ -263,14 +276,20 @@ def update_workflow(
     HTTPException
         ワークフローがない（404）、定義が不正（400）、サービス ID が重なる（409）とき。
     """
+    revision = body.get("revision") if isinstance(body, dict) else None
+    if isinstance(revision, bool) or not isinstance(revision, int) or revision < 1:
+        raise HTTPException(HTTPStatus.BAD_REQUEST, REVISION_REQUIRED_MESSAGE)
+    definition = {key: value for key, value in body.items() if key != "revision"}
     try:
-        return _service(request).update(graph_id, body)
+        return _service(request).update(graph_id, definition, revision)
     except StudioNotFoundError as e:
         raise _not_found() from e
     except GraphError as e:
         raise _bad_request(e) from e
     except StudioConflictError as e:
         raise _conflict(e) from e
+    except StudioRevisionConflictError as e:
+        raise HTTPException(HTTPStatus.CONFLICT, REVISION_CONFLICT_MESSAGE) from e
 
 
 @router.delete("/{graph_id}", status_code=HTTPStatus.NO_CONTENT)

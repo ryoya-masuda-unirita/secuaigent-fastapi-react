@@ -188,12 +188,14 @@ export function toFlow(graph: GraphData): { nodes: FlowNode[]; edges: Edge[] } {
 }
 
 export function fromFlow(
-  base: Pick<GraphData, 'id' | 'name' | 'serviceIds'> & Partial<Pick<GraphData, 'version'>>,
+  base: Pick<GraphData, 'id' | 'name' | 'serviceIds'> &
+    Partial<Pick<GraphData, 'version' | 'revision'>>,
   nodes: FlowNode[],
   edges: Edge[],
 ): GraphData {
   const portEdges = base.version === 4 || base.version === 5 ? edges.map(edgeToGraph) : [];
   return {
+    ...(base.revision === undefined ? {} : { revision: base.revision }),
     version: base.version ?? GRAPH_VERSION,
     id: base.id,
     name: base.name,

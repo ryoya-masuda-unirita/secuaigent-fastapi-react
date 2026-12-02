@@ -36,7 +36,11 @@ from waha_emulator.workflows.context import (
     WorkflowError,
     WorkflowRequest,
 )
-from waha_emulator.workflows.db_store import ServiceIdConflictError, WorkflowStore
+from waha_emulator.workflows.db_store import (
+    RevisionConflictError,
+    ServiceIdConflictError,
+    WorkflowStore,
+)
 from waha_emulator.workflows.engine import FlowWorkflow
 from waha_emulator.workflows.flow import FlowDefinition, compile_flow, parse_flow
 from waha_emulator.workflows.flow_migration import migrate_to_v5
@@ -254,6 +258,10 @@ def parse_run_history(value: Any) -> SlotFile | None:
 
 class StudioConflictError(ValueError):
     """ワークフローの id、またはサービス ID が、他と重なっている。"""
+
+
+class StudioRevisionConflictError(ValueError):
+    """取得後に別の更新が保存され、期待revisionが古くなった。"""
 
 
 @dataclass(frozen=True)
@@ -623,11 +631,16 @@ class StudioService:
         StudioNotFoundError
             ワークフローがないとき。
         """
+        snapshot = self._store.load_one_with_revision(graph_id)
+        if snapshot is None:
+            raise StudioNotFoundError(graph_id)
+        raw, revision = snapshot
         with self._maps_lock:
-            raw = self._raw.get(graph_id)
-            if raw is None:
-                raise StudioNotFoundError(graph_id)
-            return mask_secrets(raw)
+            if graph_id in self._migration_pending:
+                raw = self._raw.get(graph_id, raw)
+        if not isinstance(raw, dict):
+            raise StudioNotFoundError(graph_id)
+        return {**mask_secrets(raw), "revision": revision}
 
     # ---- サービス ID → ワークフロー ----
 
@@ -970,6 +983,8 @@ class StudioService:
             サービス ID が、他のワークフローと重なるとき。
         """
         with self._lock:
+            if isinstance(data, dict) and "revision" in data:
+                data = {key: value for key, value in data.items() if key != "revision"}
             resolved = self._resolve_masked(data)
             self._check_plaintext_secrets(resolved)
             graph, _ = self._build(resolved)
@@ -1003,11 +1018,13 @@ class StudioService:
             if graph.id in self._graphs or self._store.exists(graph.id):
                 raise StudioConflictError(f"id「{graph.id}」は、すでにあります")
             self._check_service_ids(graph)
-            self._write(graph.id, checked)
+            revision = self._write(graph.id, checked)
             self._activate(graph, checked, plans)
-            return mask_secrets(checked)
+            return {**mask_secrets(checked), "revision": revision}
 
-    def update(self, graph_id: str, data: Any) -> dict[str, Any]:
+    def update(
+        self, graph_id: str, data: Any, expected_revision: int | None = None
+    ) -> dict[str, Any]:
         """ワークフローを更新し、すぐ反映する。
 
         Parameters
@@ -1016,6 +1033,8 @@ class StudioService:
             更新するワークフローの ID。
         data : Any
             定義（JSON の値）。伏せた値（`********`）は、保存済みの値を引き継ぐ。
+        expected_revision : int | None
+            取得時のrevision。内部呼び出しで省略した場合は保存層の現在値を使う。
 
         Returns
         -------
@@ -1030,11 +1049,27 @@ class StudioService:
             定義が不正なとき・id が一致しないとき。
         StudioConflictError
             サービス ID が他と重なるとき。
+        StudioRevisionConflictError
+            取得後に別の更新が保存されたとき。
         """
         with self._lock:
             if graph_id not in self._graphs:
                 raise StudioNotFoundError(graph_id)
-            restored = restore_masked_values(data, self._raw[graph_id])
+            supplied_revision = data.get("revision") if isinstance(data, dict) else None
+            if isinstance(data, dict) and "revision" in data:
+                data = {key: value for key, value in data.items() if key != "revision"}
+            snapshot = self._store.load_one_with_revision(graph_id)
+            if snapshot is None:
+                raise StudioNotFoundError(graph_id)
+            stored, current_revision = snapshot
+            if expected_revision is None:
+                expected_revision = (
+                    supplied_revision
+                    if isinstance(supplied_revision, int)
+                    and not isinstance(supplied_revision, bool)
+                    else current_revision
+                )
+            restored = restore_masked_values(data, stored)
             self._check_plaintext_secrets(restored)
             graph, plans = self._build(restored)
             if graph.id != graph_id:
@@ -1042,10 +1077,10 @@ class StudioService:
             self._check_service_ids(graph)
             # 失敗しうる処理（組み立て・保存）を、登録を変える前に済ませる。
             # 途中で失敗しても、元の保存と登録が残る
-            self._write(graph_id, restored)
+            revision = self._write(graph_id, restored, expected_revision)
             self._deactivate(graph_id)
             self._activate(graph, restored, plans)
-            return mask_secrets(restored)
+            return {**mask_secrets(restored), "revision": revision}
 
     def delete(self, graph_id: str) -> None:
         """ワークフローを消し、サービス ID の登録を外す。
@@ -1096,7 +1131,12 @@ class StudioService:
                 "${環境変数} の参照で書いてください"
             )
 
-    def _write(self, graph_id: str, data: dict[str, Any]) -> None:
+    def _write(
+        self,
+        graph_id: str,
+        data: dict[str, Any],
+        expected_revision: int | None = None,
+    ) -> int:
         """保存場所に書く。DB の一意制約によるサービス ID の重なりは 409 にする。
 
         Parameters
@@ -1105,14 +1145,25 @@ class StudioService:
             ワークフローの ID。
         data : dict[str, Any]
             定義。
+        expected_revision : int | None
+            更新時に一致を要求するrevision。
+
+        Returns
+        -------
+        int
+            保存後のrevision。
 
         Raises
         ------
         StudioConflictError
             サービス ID が、別のワークフローと重なるとき。
+        StudioRevisionConflictError
+            期待revisionと現在値が一致しないとき。
         """
         try:
-            self._store.write(graph_id, data)
+            return self._store.write(graph_id, data, expected_revision)
+        except RevisionConflictError as e:
+            raise StudioRevisionConflictError(graph_id) from e
         except ServiceIdConflictError as e:
             raise StudioConflictError(str(e)) from e
 

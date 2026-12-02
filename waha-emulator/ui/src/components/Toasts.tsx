@@ -21,6 +21,7 @@ function ToastItem({
   onShowNode: (id: string) => void;
 }) {
   useEffect(() => {
+    if (toast.persistent) return;
     const timer = window.setTimeout(() => onDismiss(toast.id), DURATION_MS[toast.kind]);
     return () => window.clearTimeout(timer);
   }, [toast, onDismiss]);
@@ -44,6 +45,23 @@ function ToastItem({
           >
             場所を表示
           </button>
+        )}
+        {toast.actions && (
+          <div className="mt-2 flex flex-wrap gap-2">
+            {toast.actions.map((action) => (
+              <button
+                key={action.label}
+                type="button"
+                onClick={() => {
+                  action.onClick();
+                  onDismiss(toast.id);
+                }}
+                className="text-xs font-medium text-primary hover:underline"
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
         )}
       </div>
       <button

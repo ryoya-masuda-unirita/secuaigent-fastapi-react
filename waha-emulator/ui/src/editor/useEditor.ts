@@ -35,12 +35,18 @@ import {
 } from './model';
 
 export type ToastKind = 'success' | 'error' | 'info';
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+}
 export interface Toast {
   id: number;
   kind: ToastKind;
   text: string;
   /** エラーで問題のあるノード（「場所を表示」で、そのノードに移る）。 */
   nodeIds?: string[];
+  actions?: ToastAction[];
+  persistent?: boolean;
 }
 export type Busy = 'idle' | 'validating' | 'saving';
 export type Rejection = { ok: false; reason: string };
@@ -49,6 +55,18 @@ const SAVED_TEXT = '保存しました';
 const VALID_TEXT = '検証しました。問題ありません';
 const REPLACED_TEXT = '前の線を、新しい線に置き換えました';
 const RUN_FAILED_TEXT = '試し実行に失敗しました';
+const REVISION_CONFLICT_MARKER = '別の画面でワークフローが更新されました';
+
+/** 競合した編集を、秘密の伏せ字を維持したJSONとして端末へ退避する。 */
+function downloadBackup(graph: GraphData): void {
+  const blob = new Blob([JSON.stringify(graph, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `${graph.id}-conflict-backup.json`;
+  anchor.click();
+  URL.revokeObjectURL(url);
+}
 
 function errorText(error: unknown): string {
   return error instanceof ApiError ? error.message : '予期しないエラーが起きました';
@@ -102,9 +120,15 @@ export function useEditor() {
     nodesRef.current = nodes;
   }, [nodes]);
 
-  const notify = useCallback((kind: ToastKind, text: string, nodeIds?: string[]) => {
+  const notify = useCallback((
+    kind: ToastKind,
+    text: string,
+    nodeIds?: string[],
+    actions?: ToastAction[],
+    persistent = false,
+  ) => {
     toastSeq.current += 1;
-    const toast: Toast = { id: toastSeq.current, kind, text, nodeIds };
+    const toast: Toast = { id: toastSeq.current, kind, text, nodeIds, actions, persistent };
     setToasts((previous) => [...previous, toast]);
   }, []);
   const dismissToast = useCallback((id: number) => {
@@ -139,7 +163,13 @@ export function useEditor() {
   }, []);
 
   const current = useMemo<GraphData | null>(
-    () => (saved ? fromFlow({ id: saved.id, version: saved.version, name, serviceIds }, nodes, edges) : null),
+    () => (saved ? fromFlow({
+      id: saved.id,
+      version: saved.version,
+      revision: saved.revision,
+      name,
+      serviceIds,
+    }, nodes, edges) : null),
     [saved, name, serviceIds, nodes, edges],
   );
   const dirty =
@@ -266,12 +296,30 @@ export function useEditor() {
       notify('success', SAVED_TEXT);
       return true;
     } catch (error) {
-      fail(error);
+      if (
+        error instanceof ApiError &&
+        error.status === 409 &&
+        error.message.includes(REVISION_CONFLICT_MARKER)
+      ) {
+        const backup = current;
+        notify(
+          'error',
+          error.message,
+          undefined,
+          [
+            { label: '編集内容をJSONに退避', onClick: () => downloadBackup(backup) },
+            { label: '最新を読み込む', onClick: () => void open(saved.id) },
+          ],
+          true,
+        );
+      } else {
+        fail(error);
+      }
       return false;
     } finally {
       end();
     }
-  }, [current, saved, isNew, selectedNode, apply, refreshList, begin, end, notify, fail]);
+  }, [current, saved, isNew, selectedNode, apply, refreshList, begin, end, notify, fail, open]);
 
   /** 試し実行する。未保存の変更があれば、先に保存する（動くのは、保存したもの）。 */
   const run = useCallback(

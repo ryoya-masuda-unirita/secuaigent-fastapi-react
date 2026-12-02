@@ -107,13 +107,22 @@ class WorkflowStore(Protocol):
         """指定された定義を再取得する。存在しなければ None。"""
         ...
 
+    def load_one_with_revision(self, graph_id: str) -> tuple[Any, int] | None:
+        """指定された定義と現在のrevisionを再取得する。"""
+        ...
+
     def migrate_if_unchanged(
         self, graph_id: str, expected: dict[str, Any], migrated: dict[str, Any]
     ) -> bool:
         """元定義が一致するときだけ、移行結果と履歴を一括保存する。"""
         ...
 
-    def write(self, graph_id: str, data: dict[str, Any]) -> None:
+    def write(
+        self,
+        graph_id: str,
+        data: dict[str, Any],
+        expected_revision: int | None = None,
+    ) -> int:
         """ワークフローを保存する（なければ作成・あれば更新）。
 
         Parameters
@@ -122,11 +131,20 @@ class WorkflowStore(Protocol):
             ワークフローの ID。
         data : dict[str, Any]
             保存する定義（検証済み）。
+        expected_revision : int | None
+            更新時に一致を要求するrevision。Noneは作成または内部の無条件更新。
+
+        Returns
+        -------
+        int
+            保存後のrevision。
 
         Raises
         ------
         ServiceIdConflictError
             サービス ID が別のワークフローと重なるとき。
+        RevisionConflictError
+            期待revisionと現在値が一致しないとき。
         """
         ...
 
@@ -147,6 +165,10 @@ class ServiceIdConflictError(ValueError):
 
 class StoreDataError(ValueError):
     """定義の値を DB に入れられない（jsonb に入らない文字など）。"""
+
+
+class RevisionConflictError(ValueError):
+    """期待revisionと保存済みrevisionが一致せず、更新できなかった。"""
 
 
 def _service_ids(data: dict[str, Any]) -> list[str]:
@@ -276,6 +298,17 @@ class DbGraphStore:
             ).fetchone()
         return None if row is None else row[0]
 
+    def load_one_with_revision(self, graph_id: str) -> tuple[Any, int] | None:
+        """現在の定義とrevisionを一つの読み取りで返す。"""
+        with self._connect() as conn:
+            row = conn.execute(
+                self._query(
+                    "SELECT definition, revision FROM {schema}.workflows WHERE id = %s"
+                ),
+                (graph_id,),
+            ).fetchone()
+        return None if row is None else (row[0], int(row[1]))
+
     def migrate_if_unchanged(
         self, graph_id: str, expected: dict[str, Any], migrated: dict[str, Any]
     ) -> bool:
@@ -303,7 +336,12 @@ class DbGraphStore:
             )
         return True
 
-    def write(self, graph_id: str, data: dict[str, Any]) -> None:
+    def write(
+        self,
+        graph_id: str,
+        data: dict[str, Any],
+        expected_revision: int | None = None,
+    ) -> int:
         """ワークフロー・サービス ID・変更履歴を、1 つのトランザクションで書く。
 
         Parameters
@@ -312,6 +350,13 @@ class DbGraphStore:
             ワークフローの ID。
         data : dict[str, Any]
             保存する定義（検証済み）。変更履歴には、なければ作成・あれば更新と残す。
+        expected_revision : int | None
+            更新時に一致を要求するrevision。Noneは作成または内部の無条件更新。
+
+        Returns
+        -------
+        int
+            保存後のrevision。
 
         Raises
         ------
@@ -322,19 +367,24 @@ class DbGraphStore:
             （何も書かない）。
         StoreDataError
             定義の値を DB に入れられないとき（何も書かない）。
+        RevisionConflictError
+            期待revisionと現在値が一致しないとき（何も書かない）。
         """
         if GRAPH_ID_PATTERN.fullmatch(graph_id) is None:
             raise ValueError(f"ワークフローの id が不正です: {graph_id}")
         name = str(data.get("name", ""))
         try:
             with self._connect() as conn:
-                current = conn.execute(
-                    self._query(
-                        "SELECT revision FROM {schema}.workflows WHERE id = %s FOR UPDATE"
-                    ),
-                    (graph_id,),
-                ).fetchone()
-                if current is None:
+                current = None
+                if expected_revision is None:
+                    current = conn.execute(
+                        self._query(
+                            "SELECT revision FROM {schema}.workflows"
+                            " WHERE id = %s FOR UPDATE"
+                        ),
+                        (graph_id,),
+                    ).fetchone()
+                if expected_revision is None and current is None:
                     revision = FIRST_REVISION
                     conn.execute(
                         self._query(
@@ -343,7 +393,9 @@ class DbGraphStore:
                         ),
                         (graph_id, name, revision, Jsonb(data)),
                     )
-                else:
+                    action = ChangeAction.CREATE
+                elif expected_revision is None:
+                    assert current is not None
                     revision = int(current[0]) + 1
                     conn.execute(
                         self._query(
@@ -352,6 +404,20 @@ class DbGraphStore:
                         ),
                         (name, revision, Jsonb(data), graph_id),
                     )
+                    action = ChangeAction.UPDATE
+                else:
+                    updated = conn.execute(
+                        self._query(
+                            "UPDATE {schema}.workflows SET name = %s,"
+                            " revision = revision + 1, definition = %s, updated_at = now()"
+                            " WHERE id = %s AND revision = %s RETURNING revision"
+                        ),
+                        (name, Jsonb(data), graph_id, expected_revision),
+                    ).fetchone()
+                    if updated is None:
+                        raise RevisionConflictError(graph_id)
+                    revision = int(updated[0])
+                    action = ChangeAction.UPDATE
                 conn.execute(
                     self._query(
                         "DELETE FROM {schema}.workflow_service_ids WHERE workflow_id = %s"
@@ -366,7 +432,6 @@ class DbGraphStore:
                         ),
                         (service_id, graph_id),
                     )
-                action = ChangeAction.CREATE if current is None else ChangeAction.UPDATE
                 self._add_history(conn, graph_id, revision, action, data)
         except psycopg.errors.UniqueViolation as e:
             if e.diag.constraint_name == WORKFLOWS_PRIMARY_KEY:
@@ -378,6 +443,7 @@ class DbGraphStore:
             ) from e
         except psycopg.DataError as e:
             raise StoreDataError(f"定義を DB に保存できません: {e.sqlstate}") from e
+        return revision
 
     def delete(self, graph_id: str) -> None:
         """変更履歴を残してから、ワークフローを消す（サービス ID も消える）。
