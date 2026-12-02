@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -39,6 +39,17 @@ function migrated(graph: GraphData): GraphData {
   };
 }
 const SAVED = { ...migrated(newGraph('wf-1', '社内QA', ['assistant-1'])), revision: 1 };
+const OTHER = { ...migrated(newGraph('wf-2', '別', ['other'])), revision: 1 };
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
 
 beforeEach(() => {
   mocked.listWorkflows.mockResolvedValue([
@@ -120,6 +131,118 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'assistant-1' })).toBeInTheDocument();
     expect(saveState()).toHaveTextContent('保存済み');
     expect(screen.getByRole('complementary', { name: 'ノードのパレット' })).toBeInTheDocument();
+  });
+
+  it('A→Bの順で開いたら、Aの応答が遅くてもBを表示し続ける', async () => {
+    const first = deferred<GraphData>();
+    const second = deferred<GraphData>();
+    mocked.getWorkflow.mockImplementation((id) => (id === 'wf-1' ? first.promise : second.promise));
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^社内QA\s*assistant-1/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^別\s*other/ }));
+    await waitFor(() => expect(mocked.getWorkflow).toHaveBeenCalledTimes(2));
+    await act(async () => second.resolve(structuredClone(OTHER)));
+    expect(await screen.findByLabelText('ワークフロー名')).toHaveValue('別');
+
+    await act(async () => first.resolve(structuredClone(SAVED)));
+    expect(screen.getByLabelText('ワークフロー名')).toHaveValue('別');
+  });
+
+  it('古いワークフローの移行応答が、新しく開いたワークフローを上書きしない', async () => {
+    const migration = deferred<GraphData>();
+    const legacy = newGraph('wf-1', '旧版', ['assistant-1']);
+    mocked.getWorkflow.mockImplementation((id) =>
+      Promise.resolve(id === 'wf-1' ? structuredClone(legacy) : structuredClone(OTHER)),
+    );
+    mocked.migrateWorkflow.mockReturnValueOnce(migration.promise);
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^社内QA\s*assistant-1/ }));
+    await waitFor(() => expect(mocked.migrateWorkflow).toHaveBeenCalledWith(legacy));
+    fireEvent.click(screen.getByRole('button', { name: /^別\s*other/ }));
+    expect(await screen.findByLabelText('ワークフロー名')).toHaveValue('別');
+
+    await act(async () => migration.resolve(migrated(legacy)));
+    expect(screen.getByLabelText('ワークフロー名')).toHaveValue('別');
+  });
+
+  it('開く処理中に新規作成したら、古い取得応答で新規定義を上書きしない', async () => {
+    const loading = deferred<GraphData>();
+    mocked.getWorkflow.mockReturnValue(loading.promise);
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^社内QA\s*assistant-1/ }));
+    await userEvent.click(screen.getByRole('button', { name: '新しいワークフロー' }));
+    const dialog = screen.getByRole('dialog', { name: '新しいワークフロー' });
+    await userEvent.type(within(dialog).getByLabelText('ID'), 'new-one');
+    await userEvent.type(within(dialog).getByLabelText('名前'), '新規');
+    await userEvent.type(within(dialog).getByLabelText('サービス ID'), 'new-service');
+    await userEvent.click(within(dialog).getByRole('button', { name: '作成' }));
+    expect(await screen.findByLabelText('ワークフロー名')).toHaveValue('新規');
+
+    await act(async () => loading.resolve(structuredClone(SAVED)));
+    expect(screen.getByLabelText('ワークフロー名')).toHaveValue('新規');
+    expect(saveState()).toHaveTextContent('未保存（新規）');
+  });
+
+  it('取得処理中のワークフローを削除したら、古い取得応答で開き直さない', async () => {
+    const loading = deferred<GraphData>();
+    mocked.getWorkflow.mockReturnValue(loading.promise);
+    mocked.deleteWorkflow.mockResolvedValue(undefined);
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^社内QA\s*assistant-1/ }));
+    fireEvent.click(screen.getByRole('button', { name: '社内QAを削除' }));
+    await waitFor(() => expect(mocked.deleteWorkflow).toHaveBeenCalledWith('wf-1'));
+    await act(async () => loading.resolve(structuredClone(SAVED)));
+
+    expect(screen.queryByLabelText('ワークフロー名')).not.toBeInTheDocument();
+  });
+
+  it('削除処理中に別のワークフローを開いたら、遅い削除完了で新しい画面を閉じない', async () => {
+    const deleting = deferred<void>();
+    mocked.deleteWorkflow.mockReturnValue(deleting.promise);
+    mocked.getWorkflow.mockImplementation((id) =>
+      Promise.resolve(id === 'wf-1' ? structuredClone(SAVED) : structuredClone(OTHER)),
+    );
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<App />);
+    await openFirst();
+
+    await userEvent.click(screen.getByRole('button', { name: /^ワークフロー$/ }));
+    fireEvent.click(screen.getByRole('button', { name: '社内QAを削除' }));
+    fireEvent.click(screen.getByRole('button', { name: /^別\s*other/ }));
+    expect(await screen.findByLabelText('ワークフロー名')).toHaveValue('別');
+
+    await act(async () => deleting.resolve());
+    expect(screen.getByLabelText('ワークフロー名')).toHaveValue('別');
+  });
+
+  it('破棄された取得処理のエラーは、現在のワークフローへ通知しない', async () => {
+    const first = deferred<GraphData>();
+    mocked.getWorkflow.mockImplementation((id) =>
+      id === 'wf-1' ? first.promise : Promise.resolve(structuredClone(OTHER)),
+    );
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole('button', { name: /^社内QA\s*assistant-1/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^別\s*other/ }));
+    expect(await screen.findByLabelText('ワークフロー名')).toHaveValue('別');
+    await act(async () => first.reject(new api.ApiError(500, '古い取得の失敗')));
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('ワークフロー名')).toHaveValue('別');
+  });
+
+  it('最新のワークフロー取得が失敗したら、従来どおり通知する', async () => {
+    mocked.getWorkflow.mockRejectedValue(new api.ApiError(500, '取得に失敗しました'));
+    render(<App />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /^社内QA\s*assistant-1/ }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('取得に失敗しました');
   });
 
   it('入力元を選ぶと線を描かずに版5のノードへ保存する', async () => {

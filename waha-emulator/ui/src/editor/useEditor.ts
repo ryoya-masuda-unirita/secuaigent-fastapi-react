@@ -114,6 +114,8 @@ export function useEditor() {
   // 再描画の前に続けて呼ばれても、二重に送らないよう、state とは別に持つ
   const busyRef = useRef<Busy>('idle');
   const toastSeq = useRef(0);
+  // ワークフローを開く・作る操作の応答順が逆転しても、最後の操作だけを反映する
+  const navigationGeneration = useRef(0);
   // 非同期の処理の終わりで、最新のノードを読むため（メッセージのノード名を引く）
   const nodesRef = useRef<FlowNode[]>([]);
   useEffect(() => {
@@ -134,6 +136,22 @@ export function useEditor() {
   const dismissToast = useCallback((id: number) => {
     setToasts((previous) => previous.filter((toast) => toast.id !== id));
   }, []);
+
+  const beginNavigation = useCallback(() => {
+    navigationGeneration.current += 1;
+    return navigationGeneration.current;
+  }, []);
+  const isCurrentNavigation = useCallback(
+    (generation: number) => navigationGeneration.current === generation,
+    [],
+  );
+  useEffect(
+    () => () => {
+      // アンマウント後に完了した通信も、画面の状態を変えない
+      navigationGeneration.current += 1;
+    },
+    [],
+  );
 
   /** エラーを知らせ、メッセージにノードの名前があれば、そのノードを赤く光らせる。 */
   const fail = useCallback(
@@ -211,31 +229,36 @@ export function useEditor() {
   );
 
   const close = useCallback(() => {
+    beginNavigation();
     setSaved(null);
     setIsNew(false);
     setNodes([]);
     setEdges([]);
     setErrorNodeIds(new Set());
     resetRun();
-  }, [resetRun]);
+  }, [beginNavigation, resetRun]);
 
   const open = useCallback(
     async (id: string) => {
+      const generation = beginNavigation();
       try {
         const loaded = await api.getWorkflow(id);
+        if (!isCurrentNavigation(generation)) return;
         const migrated = loaded.version < 5 ? await api.migrateWorkflow(loaded) : loaded;
+        if (!isCurrentNavigation(generation)) return;
         resetRun();
         apply(migrated, false);
         setNeedsMigration(loaded.version < 5);
       } catch (error) {
-        fail(error);
+        if (isCurrentNavigation(generation)) fail(error);
       }
     },
-    [apply, fail, resetRun],
+    [apply, beginNavigation, fail, isCurrentNavigation, resetRun],
   );
 
   const createNew = useCallback(
     async (id: string, workflowName: string, ids: string[], template: TemplateId = 'chat') => {
+      const generation = beginNavigation();
       const graph = newGraph(id, workflowName, ids, template);
       try {
         const migrated = await api.migrateWorkflow(normalize({
@@ -245,20 +268,22 @@ export function useEditor() {
             config: initializeEcho(node.type, node.config ?? {}, catalog),
           })),
         }));
+        if (!isCurrentNavigation(generation)) return;
         resetRun();
         apply(migrated, true);
       } catch (error) {
-        fail(error);
+        if (isCurrentNavigation(generation)) fail(error);
       }
     },
-    [apply, catalog, resetRun, fail],
+    [apply, beginNavigation, catalog, resetRun, fail, isCurrentNavigation],
   );
 
   const remove = useCallback(
     async (id: string) => {
+      const generation = beginNavigation();
       try {
         await api.deleteWorkflow(id);
-        if (saved?.id === id) {
+        if (saved?.id === id && isCurrentNavigation(generation)) {
           close();
         }
         await refreshList();
@@ -267,7 +292,7 @@ export function useEditor() {
         fail(error);
       }
     },
-    [saved, close, refreshList, notify, fail],
+    [saved, beginNavigation, close, refreshList, notify, fail, isCurrentNavigation],
   );
 
   const validate = useCallback(async () => {
