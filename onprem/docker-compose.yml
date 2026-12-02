@@ -10,6 +10,7 @@ services:
       SECURITY_SERVER_AUTH_KEY: ${SERVER_LOCAL_AUTH_KEY:-onprem-local-key}
       WAHA_URL: http://waha-emulator:8080/
       WAHA_AUTHKEY: ${WAHA_AUTHKEY:-onprem-waha-key}
+      WAHA_RETRYABLE_DELETION_SERVICES: ${WAHA_RETRYABLE_DELETION_SERVICES:-}
       NAW_BASE_URL: ${NAW_BASE_URL:-http://host.docker.internal:8001}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TZ: Asia/Tokyo

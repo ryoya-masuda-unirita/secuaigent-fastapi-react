@@ -23,6 +23,7 @@ from app.core.errors import register_exception_handlers
 from app.core.middleware import MultipartSizeLimitMiddleware, UnhandledErrorMiddleware
 from app.core.security import ServerAuthKeyMiddleware
 from app.routers import hello, indexes, libraries, messages
+from app.services.deletion_retry import DeletionRetryPolicy
 from app.services.message_content_stream_service import MessageContentStreamService
 from app.services.stream.cleanup import run_cleanup_loop
 
@@ -146,6 +147,9 @@ def create_app(
                 await engine.dispose()
 
     app = FastAPI(title="secuaigent-server-local", lifespan=lifespan)
+    app.state.deletion_retry_policy = DeletionRetryPolicy(
+        settings.waha_url, settings.waha_retryable_deletion_services
+    )
     register_exception_handlers(app)
 
     for router in (hello.router, messages.router, libraries.router, indexes.router):

@@ -56,6 +56,28 @@ class Settings(DatabaseSettings):
     waha_result_max_retries: int = Field(
         default=10, alias="WAHA_RESULT_MAX_RETRIES", ge=1
     )
+    waha_retryable_deletion_services: frozenset[str] = Field(
+        default_factory=frozenset, alias="WAHA_RETRYABLE_DELETION_SERVICES"
+    )
+
+    @field_validator("waha_retryable_deletion_services", mode="before")
+    @classmethod
+    def parse_retryable_deletion_services(cls, v: object) -> object:
+        """カンマ区切りのサービスIDを重複のない集合にする。
+
+        Parameters
+        ----------
+        v : object
+            環境変数またはテストから渡された値。
+
+        Returns
+        -------
+        object
+            空白を除いたサービスIDの集合。
+        """
+        if isinstance(v, str):
+            return frozenset(part.strip() for part in v.split(",") if part.strip())
+        return v
 
     naw_base_url: str = Field(default="", alias="NAW_BASE_URL")
 

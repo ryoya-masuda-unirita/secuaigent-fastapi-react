@@ -196,6 +196,7 @@ async def upload(
 
 
 @router.get("/execute/{service_id}")
+@router.post("/execute/{service_id}")
 async def execute(
     request: Request, service_id: str, session_id: SessionIdQuery
 ) -> PlainTextResponse:
@@ -224,6 +225,7 @@ async def execute(
 
 
 @router.get("/execute/")
+@router.post("/execute/")
 async def execute_without_service_id(
     request: Request, session_id: SessionIdQuery
 ) -> PlainTextResponse:

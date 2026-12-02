@@ -11,6 +11,7 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.clients.waha_client import WahaClient
+from app.services.deletion_retry import DeletionRetryPolicy
 from app.services.message_content_stream_service import MessageContentStreamService
 
 
@@ -66,6 +67,25 @@ def get_stream_service(request: Request) -> MessageContentStreamService:
     return request.app.state.stream_service
 
 
+def get_deletion_retry_policy(request: Request) -> DeletionRetryPolicy:
+    """アプリで共有する削除再試行ポリシーを返す。
+
+    Parameters
+    ----------
+    request : Request
+        処理中のリクエスト。
+
+    Returns
+    -------
+    DeletionRetryPolicy
+        設定から作ったポリシー。
+    """
+    return request.app.state.deletion_retry_policy
+
+
 SessionDep = Annotated[AsyncSession, Depends(get_session)]
 WahaDep = Annotated[WahaClient, Depends(get_waha_client)]
 StreamServiceDep = Annotated[MessageContentStreamService, Depends(get_stream_service)]
+DeletionRetryPolicyDep = Annotated[
+    DeletionRetryPolicy, Depends(get_deletion_retry_policy)
+]

@@ -229,6 +229,6 @@ async def _run_waha_delete_job(
         )
         if progress is not None:
             progress.requested = True
-        await waha.execute(session_id, service_name or "")
+        await waha.execute_deletion(session_id, service_name or "")
         # 完了を確認できなければ例外になり、呼び出し側はファイルとチャンクを消さない
         await waha.get_results(session_id)

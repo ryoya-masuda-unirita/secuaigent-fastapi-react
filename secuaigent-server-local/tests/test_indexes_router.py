@@ -396,7 +396,7 @@ class TestUpdateFile:
         assert res.status_code == 200
         assert res.json()["id"] == "f-new"
         assert await get_file(session_factory, "f1") is None
-        assert ("execute", ("session-1", "delete")) in fake_waha.calls
+        assert ("execute_deletion", ("session-1", "delete")) in fake_waha.calls
         delete_upload = fake_waha.uploads[0]
         assert delete_upload.content == b"p1\np2\n"
         assert delete_upload.filename.startswith("ids")
@@ -509,7 +509,7 @@ class TestDeleteFile:
         assert fake_waha.call_names() == [
             "start_session",
             "upload_file",
-            "execute",
+            "execute_deletion",
             "get_results",
             "end_session",
         ]

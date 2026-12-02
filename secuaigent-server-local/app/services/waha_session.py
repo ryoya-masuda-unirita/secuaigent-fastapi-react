@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from app.clients.waha_client import WahaClient
-from app.core.errors import WahaHttpStatusError
+from app.core.errors import WahaHttpStatusError, WahaJobFailedError
 
 logger = logging.getLogger(__name__)
 
@@ -59,11 +59,13 @@ async def waha_session(waha: WahaClient, operation: str) -> AsyncIterator[WahaSe
     session = WahaSession(id=await waha.start_session(), operation=operation)
     try:
         yield session
-    except BaseException:
+    except BaseException as primary_error:
         try:
             await waha.end_session(session.id)
         except Exception:  # noqa: BLE001
             logger.warning("Waha! のセッション終了に失敗しました。操作=%s", operation)
+            if isinstance(primary_error, WahaJobFailedError):
+                primary_error.session_end_failed = True
         raise
     try:
         await waha.end_session(session.id)

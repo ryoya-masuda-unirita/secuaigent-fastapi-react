@@ -169,7 +169,7 @@ class TestDeleteFeedbackLearningFile:
             "DELETE", f"{LEARNING_FILES}/f1", headers=TENANT, json=delete_body()
         )
         assert res.status_code == 204
-        assert ("execute", ("session-1", "d")) in fake_waha.calls
+        assert ("execute_deletion", ("session-1", "d")) in fake_waha.calls
         assert fake_waha.uploads[0].content == b"f1-p1\n"
         file = await get_file(session_factory, "f1")
         assert file is not None
@@ -470,6 +470,94 @@ class TestDeleteWithRetry:
         file = await get_file(session_factory, "f1")
         assert file is not None
         assert file.status == int(FileStatus.ENABLE)
+
+    async def test_confirmed_failure_can_retry_same_deletion(
+        self,
+        client: httpx.AsyncClient,
+        fake_waha: FakeWahaClient,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        """対象サービスの確定失敗後は同じ削除を再試行できること"""
+        await insert_learning_file(session_factory, "f1")
+        url = f"{BASE}/files/f1/deletion"
+        fake_waha.confirmed_failure = True
+        res = await client.request(
+            "DELETE", url, headers=TENANT, json={"deletionServiceName": "d"}
+        )
+        assert res.status_code == 500
+        fake_waha.confirmed_failure = False
+        res = await client.request(
+            "DELETE", url, headers=TENANT, json={"deletionServiceName": "d"}
+        )
+        assert res.status_code == 204
+
+    async def test_retry_failure_before_request_keeps_retryable_state(
+        self,
+        client: httpx.AsyncClient,
+        fake_waha: FakeWahaClient,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        """再試行時の依頼前失敗後も、同じ削除をもう一度再試行できること"""
+        await insert_learning_file(session_factory, "f1")
+        url = f"{LEARNING_FILES}/f1/deletion"
+        fake_waha.confirmed_failure = True
+        first = await client.request("DELETE", url, headers=TENANT, json=delete_body())
+        assert first.status_code == 500
+
+        fake_waha.confirmed_failure = False
+        fake_waha.fail_on = {"upload_file"}
+        second = await client.request("DELETE", url, headers=TENANT, json=delete_body())
+        assert second.status_code == 422
+
+        fake_waha.fail_on = set()
+        third = await client.request("DELETE", url, headers=TENANT, json=delete_body())
+        assert third.status_code == 204
+
+    async def test_confirmed_failure_with_session_end_failure_is_blocked(
+        self,
+        client: httpx.AsyncClient,
+        fake_waha: FakeWahaClient,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        """異常終了後のセッション終了も失敗した場合は結果不明として再試行を止めること"""
+        await insert_learning_file(session_factory, "f1")
+        url = f"{BASE}/files/f1/deletion"
+        fake_waha.confirmed_failure = True
+        fake_waha.end_session_http_status = 503
+        first = await client.request(
+            "DELETE", url, headers=TENANT, json={"deletionServiceName": "d"}
+        )
+        assert first.status_code == 500
+
+        fake_waha.confirmed_failure = False
+        fake_waha.end_session_http_status = None
+        retry = await client.request(
+            "DELETE", url, headers=TENANT, json={"deletionServiceName": "d"}
+        )
+        assert retry.status_code == 409
+
+    async def test_confirmed_failure_with_different_target_is_blocked(
+        self,
+        client: httpx.AsyncClient,
+        fake_waha: FakeWahaClient,
+        session_factory: async_sessionmaker[AsyncSession],
+    ) -> None:
+        """確定失敗後でも削除方式が違う要求は409にすること"""
+        await insert_learning_file(session_factory, "f1")
+        url = f"{BASE}/files/f1/deletion"
+        fake_waha.confirmed_failure = True
+        first = await client.request(
+            "DELETE", url, headers=TENANT, json={"deletionServiceName": "d"}
+        )
+        assert first.status_code == 500
+        fake_waha.confirmed_failure = False
+        retry = await client.request(
+            "DELETE",
+            url,
+            headers=TENANT,
+            json={"deletionServiceName": "d", "physicalDelete": True},
+        )
+        assert retry.status_code == 409
 
     async def test_file_delete_physical(
         self,

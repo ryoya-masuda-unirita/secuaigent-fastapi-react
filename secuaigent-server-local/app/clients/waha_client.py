@@ -11,6 +11,7 @@ from app.core.errors import (
     ExternalServiceError,
     WahaHttpStatusError,
     WahaJobCompletionUnconfirmedError,
+    WahaJobFailedError,
 )
 
 logger = logging.getLogger(__name__)
@@ -40,6 +41,8 @@ NEWLINE_PATTERN = re.compile(r"[\n\r]")
 NEWLINE_REPLACEMENT = "<EOL>"
 CONTROL_CHARACTER_PATTERN = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 CONTROL_CHARACTER_REPLACEMENT = "?"
+CONFIRMED_FAILURE_PREFIX = "FAILURE rc="
+NON_FAILURE_RESULT_CODES = frozenset({0, 4009, 4011})
 
 
 class ResultStatus(StrEnum):
@@ -127,6 +130,32 @@ def parse_result_status(response: str | None) -> ResultStatus:
     if response == "RUNNING":
         return ResultStatus.RUNNING
     return ResultStatus.FAILURE
+
+
+def is_confirmed_failure(response: str | None) -> bool:
+    """Waha! の応答が異常終了コードだけを含む確定失敗か判定する。
+
+    Parameters
+    ----------
+    response : str | None
+        ``/result`` の応答本文。
+
+    Returns
+    -------
+    bool
+        再試行可能な異常終了が確定していればTrue。
+    """
+    if response is None or not response.startswith(CONFIRMED_FAILURE_PREFIX):
+        return False
+    raw_code = response[len(CONFIRMED_FAILURE_PREFIX) :]
+    try:
+        code = int(raw_code)
+    except ValueError:
+        return False
+    return (
+        code not in NON_FAILURE_RESULT_CODES
+        and response == f"{CONFIRMED_FAILURE_PREFIX}{code}"
+    )
 
 
 class WahaClient:
@@ -336,6 +365,28 @@ class WahaClient:
         """
         await self._get_text(f"{EXECUTE_PATH}/{service_id}", {"sessionid": session_id})
 
+    async def execute_deletion(self, session_id: str, service_id: str) -> None:
+        """削除サービスを、自動再送されにくい固定長の空POSTで実行する。
+
+        Parameters
+        ----------
+        session_id : str
+            ``start_session`` で得たセッションID。
+        service_id : str
+            削除に使うサービスID。
+
+        Raises
+        ------
+        ExternalServiceError
+            呼び出しに失敗した場合。
+        """
+        await self._send(
+            "POST",
+            f"{EXECUTE_PATH}/{service_id}",
+            params={"sessionid": session_id},
+            content=b"",
+        )
+
     async def execute_with_stream_file(
         self, session_id: str, service_id: str, stream_file_path: str
     ) -> None:
@@ -490,6 +541,11 @@ class WahaClient:
                 logger.info("Response is RUNNING, retrying... (%d)", retry_count)
                 continue
             logger.error("Response is FAILURE.")
+            if is_confirmed_failure(response):
+                logger.warning(
+                    "Waha! ジョブの異常終了を確認しました。結果=%s", response
+                )
+                raise WahaJobFailedError()
             raise ExternalServiceError("ジョブの実行に失敗しました。")
         logger.warning(
             "Waha! の処理完了を確認できません。段階=結果照会, 照会回数=%d, 最終状態=RUNNING",

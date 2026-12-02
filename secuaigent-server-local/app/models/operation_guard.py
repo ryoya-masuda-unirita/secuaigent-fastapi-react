@@ -20,3 +20,6 @@ class LocalOperationGuard(SQLModel, table=True):
     tenant_id: str = Field(sa_column=Column(String(32), nullable=False))
     kind: str = Field(sa_column=Column(String(16), nullable=False))
     operation_id: str = Field(sa_column=Column(String(64), nullable=False))
+    retry_target: str | None = Field(
+        default=None, sa_column=Column(String(64), nullable=True)
+    )
