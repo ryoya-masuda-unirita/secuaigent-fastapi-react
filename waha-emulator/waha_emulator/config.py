@@ -6,6 +6,11 @@ from pathlib import Path
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from waha_emulator.workflows.db_store import (
+    DEFAULT_LOCK_TIMEOUT_MS,
+    DEFAULT_STATEMENT_TIMEOUT_MS,
+)
+
 # server-local の SSE のタイムアウト（既定 10 分）より十分長くする
 DEFAULT_SESSION_IDLE_TIMEOUT_SECONDS = 3600.0
 DEFAULT_UPLOAD_MAX_FILE_BYTES = 50 * 1024 * 1024
@@ -49,6 +54,16 @@ class Settings(BaseSettings):
     upload_max_session_bytes: int = Field(
         default=DEFAULT_UPLOAD_MAX_SESSION_BYTES,
         alias="UPLOAD_MAX_SESSION_BYTES",
+        gt=0,
+    )
+    workflow_db_lock_timeout_ms: int = Field(
+        default=DEFAULT_LOCK_TIMEOUT_MS,
+        alias="WORKFLOW_DB_LOCK_TIMEOUT_MS",
+        gt=0,
+    )
+    workflow_db_statement_timeout_ms: int = Field(
+        default=DEFAULT_STATEMENT_TIMEOUT_MS,
+        alias="WORKFLOW_DB_STATEMENT_TIMEOUT_MS",
         gt=0,
     )
 

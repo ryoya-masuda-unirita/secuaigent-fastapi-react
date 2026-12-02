@@ -88,7 +88,12 @@ def create_app(
     if store is None:
         if settings.studio_database_url is None:
             raise ValueError(DATABASE_URL_REQUIRED_MESSAGE)
-        store = DbGraphStore(settings.studio_database_url, settings.studio_db_schema)
+        store = DbGraphStore(
+            settings.studio_database_url,
+            settings.studio_db_schema,
+            lock_timeout_ms=settings.workflow_db_lock_timeout_ms,
+            statement_timeout_ms=settings.workflow_db_statement_timeout_ms,
+        )
     deps = RuntimeDeps(
         chat_runtime_factory=chat_runtime_factory,
         retrieval_runtime_factory=retrieval_runtime_factory,

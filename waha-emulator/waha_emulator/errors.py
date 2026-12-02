@@ -1,7 +1,9 @@
 from http import HTTPStatus
 
 from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+
+from waha_emulator.workflows.db_store import StoreTimeoutError
 
 
 class EmulatorError(Exception):
@@ -52,3 +54,12 @@ def register_exception_handlers(app: FastAPI) -> None:
             エラーのメッセージを本文にしたテキスト応答。
         """
         return PlainTextResponse(exc.message, status_code=exc.status)
+
+    @app.exception_handler(StoreTimeoutError)
+    async def handle_store_timeout(
+        request: Request, exc: StoreTimeoutError
+    ) -> JSONResponse:
+        """DBタイムアウトを接続情報やSQLを含まない503 JSONにする。"""
+        return JSONResponse(
+            {"detail": str(exc)}, status_code=HTTPStatus.SERVICE_UNAVAILABLE
+        )

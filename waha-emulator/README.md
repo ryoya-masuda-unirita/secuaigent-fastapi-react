@@ -409,6 +409,8 @@ Docker では、公開ポート・認証キー・ストリームファイルの�
 | `UPLOAD_MAX_SESSION_BYTES` | `104857600`（100 MiB） | 1セッションの全スロットに保持するアップロードの合計上限。超過時は413を返す |
 | `WAHA_STUDIO_DATABASE_URL` | なし（必須。`onprem/` の compose では `secuaigent-onprem-db` の `secuaigent_onprem`） | ワークフローの保存先の DB（`postgresql://user:pass@host:port/db`）。未設定・空文字列なら起動を失敗させる。DB につながらなくても起動を失敗させる |
 | `WAHA_STUDIO_DB_SCHEMA` | `waha` | DB 保存の表を置くスキーマ。英小文字・数字・`_` のみ |
+| `WORKFLOW_DB_LOCK_TIMEOUT_MS` | `5000` | ワークフローDBのロック待ち上限（ミリ秒）。超過時は管理APIが503を返す |
+| `WORKFLOW_DB_STATEMENT_TIMEOUT_MS` | `30000` | ワークフローDBのSQL実行上限（ミリ秒）。起動DDLを含む全操作に適用する |
 | `SECUAIGENT_ONPREM_DB_PASSWORD`・`BEDROCK_API_KEY`・`AZURE_OPENAI_*` など | なし | ノードの接続に `${名前}` で書く値（DB には秘密を保存しない）。画面の「環境変数」の候補には、`_API_KEY`・`_PASSWORD`・`_ENDPOINT`・`_DEPLOYMENT` で終わる名前が出る |
 | `VECTOR_DB_SCHEMA` | `public`（onprem の compose では `vector`） | アダプタがベクトルのテーブルを置くスキーマ |
 | `TIKA_SERVER_JAR` | Docker では `/opt/tika-server.jar`。ホストでは未設定 | Apache Tika のサーバーの jar。設定があると、旧形式の Office（`.doc`・`.xls`・`.ppt`）・RTF・HTML・EPUB・HWP など（専用のプロセッサが読まない形式）の取り出しに、必要になったとき（遅延起動）に起動して使う。未設定ならテキスト系の形式だけを自前で読む。詳細は [generative-ai-adapter の README](../generative-ai-adapter/README.md#apache-tika-の呼び方移植元との違い) |
