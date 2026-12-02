@@ -26,12 +26,14 @@ def test_admin_auth_key_is_required_strong_and_hidden_from_repr() -> None:
     """管理キーは必須かつ32文字以上で、reprに露出しないこと"""
     with pytest.raises(ValidationError, match="WAHA_ADMIN_AUTH_KEY"):
         Settings(_env_file=None, WAHA_AUTHKEY="waha-key")
-    with pytest.raises(ValidationError, match="WAHA_ADMIN_AUTH_KEY"):
-        make_settings(WAHA_ADMIN_AUTH_KEY="x" * 31)
+    short_secret = "short-secret-" + "x" * 18
+    with pytest.raises(ValidationError, match="WAHA_ADMIN_AUTH_KEY") as error:
+        make_settings(WAHA_ADMIN_AUTH_KEY=short_secret)
+    assert short_secret not in str(error.value)
 
     secret = "s" * 32
     settings = make_settings(WAHA_ADMIN_AUTH_KEY=secret)
-    assert settings.admin_auth_key == secret
+    assert settings.admin_auth_key.get_secret_value() == secret
     assert secret not in repr(settings)
 
     with pytest.raises(ValidationError, match="WAHA_AUTHKEY と別"):

@@ -24,7 +24,7 @@ def require_admin_auth(
 
     ログと応答には、受信した値も期待値も出さない。
     """
-    expected: str = request.app.state.settings.admin_auth_key
+    expected = request.app.state.settings.admin_auth_key.get_secret_value()
     authenticated = admin_key is not None and hmac.compare_digest(
         admin_key.encode("utf-8"), expected.encode("utf-8")
     )
