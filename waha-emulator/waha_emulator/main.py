@@ -120,9 +120,16 @@ def create_app(
         None
             起動中。
         """
+        cleanup_task = asyncio.create_task(
+            session_store.discard_idle_periodically(),
+            name="discard-idle-waha-sessions",
+        )
+        app.state.session_cleanup_task = cleanup_task
         try:
             yield
         finally:
+            cleanup_task.cancel()
+            await asyncio.gather(cleanup_task, return_exceptions=True)
             try:
                 await session_store.close()
             finally:
@@ -133,6 +140,7 @@ def create_app(
     app = FastAPI(title="secuaigent-waha-emulator", lifespan=lifespan)
     app.state.settings = settings
     app.state.session_store = session_store
+    app.state.session_cleanup_task = None
     app.state.studio = studio
     app.state.execution_log = ExecutionLog()
     register_exception_handlers(app)

@@ -28,6 +28,7 @@ INPUT_SLOTS = frozenset(
     {SLOT_FILE, SLOT_QUESTION, SLOT_ATTACHMENT, SLOT_HISTORY, SLOT_TEXTDATA}
 )
 CANCELLED_MESSAGE = "ジョブが中断されました"
+MAX_CLEANUP_INTERVAL_SECONDS = 60.0
 
 
 class JobStatus(StrEnum):
@@ -156,7 +157,7 @@ class SessionStore:
         Session
             作成したセッション。
         """
-        self._discard_idle_sessions()
+        self.discard_idle_sessions()
         session = Session(id=uuid.uuid4().hex, last_used=self._clock())
         self._sessions[session.id] = session
         return session
@@ -211,18 +212,39 @@ class SessionStore:
             job.cancel()
         await asyncio.gather(*(job.task for job in jobs), return_exceptions=True)
 
-    def _discard_idle_sessions(self) -> None:
+    def discard_idle_sessions(self) -> None:
         """一定時間使われていないセッションを破棄する。実行中のジョブがあるものは残す。"""
         # 実行中のジョブは、使われていなくても終わるまで残す
         deadline = self._clock() - self._idle_timeout
         idle = [
             s.id
             for s in self._sessions.values()
-            if s.last_used < deadline and not s.job_running
+            if s.last_used <= deadline and not s.job_running
         ]
         for session_id in idle:
             del self._sessions[session_id]
             logger.info("Idle session discarded: sessionId=%s", session_id)
+
+    async def discard_idle_periodically(
+        self, *, interval_seconds: float | None = None
+    ) -> None:
+        """アプリ起動中、一定間隔でアイドルセッションを破棄し続ける。
+
+        Parameters
+        ----------
+        interval_seconds : float | None
+            掃除間隔。Noneならタイムアウトと60秒の短い方。テストでは短い値を渡せる。
+        """
+        interval = (
+            min(self._idle_timeout, MAX_CLEANUP_INTERVAL_SECONDS)
+            if interval_seconds is None
+            else interval_seconds
+        )
+        if interval <= 0:
+            raise ValueError("セッションの掃除間隔は正の値にしてください")
+        while True:
+            await asyncio.sleep(interval)
+            self.discard_idle_sessions()
 
     def __len__(self) -> int:
         """保持しているセッションの数を返す。
