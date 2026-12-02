@@ -3,14 +3,17 @@
 import json
 import urllib.error
 from pathlib import Path
-from typing import Any
+from typing import Any, Self
 
 import pytest
 
 from scripts.import_legacy_workflows import (
+    ADMIN_AUTH_HEADER,
+    ADMIN_AUTH_KEY_ENV,
     convert_config,
     load_definitions,
     main,
+    post_workflow,
     workflow_id,
 )
 from tests.fake_store import MemoryStore
@@ -23,6 +26,54 @@ EXAMPLE_DIRS = (
     REPO_ROOT / "onprem" / "workflows" / "bedrock",
     REPO_ROOT / "waha-emulator" / "examples" / "echo",
 )
+
+
+class _Response:
+    """urlopenのcontext managerと最小応答を再現する。"""
+
+    status = 201
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return b"{}"
+
+
+def test_post_workflow_sends_admin_key_in_header_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """取り込みは環境変数の管理キーをヘッダーだけに設定すること"""
+    secret = "admin-key-that-is-never-put-in-the-url"
+    seen: dict[str, str] = {}
+
+    def fake_urlopen(request: urllib.request.Request, *, timeout: int) -> _Response:
+        seen["url"] = request.full_url
+        seen["key"] = request.get_header(ADMIN_AUTH_HEADER.capitalize()) or ""
+        seen["timeout"] = str(timeout)
+        return _Response()
+
+    monkeypatch.setenv(ADMIN_AUTH_KEY_ENV, secret)
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+
+    status, _ = post_workflow("http://waha.test", {"id": "wf"})
+
+    assert status == 201
+    assert seen["key"] == secret
+    assert secret not in seen["url"]
+
+
+def test_post_workflow_requires_admin_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """管理キー未設定ではAPIを呼ばないこと"""
+    monkeypatch.delenv(ADMIN_AUTH_KEY_ENV, raising=False)
+
+    with pytest.raises(ValueError, match=ADMIN_AUTH_KEY_ENV):
+        post_workflow("http://waha.test", {"id": "wf"})
+
+
 ENVIRON = {
     "BEDROCK_API_KEY": "bedrock-key",
     "SECUAIGENT_ONPREM_DB_PASSWORD": "secuaigent_onprem_password",

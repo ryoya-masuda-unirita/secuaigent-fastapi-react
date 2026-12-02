@@ -24,11 +24,14 @@ from generative_ai_core.provider.runtime import ExecutionContext
 
 from tests.fake_store import MemoryStore
 from tests.studio_support import catch_all_echo_flow
+from waha_emulator.admin.auth import ADMIN_AUTH_HEADER
 from waha_emulator.config import Settings
 from waha_emulator.main import create_app
 from waha_emulator.workflows.db_store import WorkflowStore
 
 AUTH_KEY = "waha-key"
+ADMIN_AUTH_KEY = "test-admin-key-that-is-at-least-32-characters"
+ADMIN_AUTH_HEADERS = {ADMIN_AUTH_HEADER: ADMIN_AUTH_KEY}
 API = "/WahaServer/servicerun/api"
 # ゲートが解放されないままでもテストが止まり続けないよう、待つ上限を決めておく
 GATE_TIMEOUT_SECONDS = 10.0
@@ -56,7 +59,10 @@ def make_settings(**overrides: Any) -> Settings:
     Settings
         設定。
     """
-    values: dict[str, Any] = {"WAHA_AUTHKEY": AUTH_KEY}
+    values: dict[str, Any] = {
+        "WAHA_AUTHKEY": AUTH_KEY,
+        "WAHA_ADMIN_AUTH_KEY": ADMIN_AUTH_KEY,
+    }
     values.update(overrides)
     return Settings(_env_file=None, **values)
 
@@ -270,7 +276,9 @@ async def running_emulator(
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
-                transport=transport, base_url="http://waha.test"
+                transport=transport,
+                base_url="http://waha.test",
+                headers=ADMIN_AUTH_HEADERS,
             ) as client:
                 yield app, client
     finally:

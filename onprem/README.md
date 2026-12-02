@@ -1,15 +1,16 @@
 # onprem
 
 顧客の社内（オンプレ）側の環境を、Docker でまとめて立ち上げるローカル検証用の compose（Issue #301）。
-server-local・Waha! の代わり（waha-emulator）・オンプレの DB（secuaigent-onprem-db）が一度に起動する。compose のプロジェクト名は `secuaigent-onprem`。`.env` がなくても動く。
+server-local・Waha! の代わり（waha-emulator）・オンプレの DB（secuaigent-onprem-db）が一度に起動する。compose のプロジェクト名は `secuaigent-onprem`。
 
-- 既定値を変えるときだけ、`.env.example` を `.env` にコピーする
+- 管理API専用鍵は共通の既定値を持たない。初回に `.env` を作る
 - ルートの compose（クラウド側）とつなぐと、SECURE アシスタントの経路（backend → server-local → Waha!）を通しで確かめられる
 
 ## まず動かす
 
 ```bash
 cd onprem
+printf 'WAHA_ADMIN_AUTH_KEY=%s\n' "$(openssl rand -hex 32)" > .env  # 初回だけ
 docker compose up -d --build   # 初回はオンプレの DB のビルド（Apache AGE のコンパイル）に数分かかる
 docker compose ps              # すべて healthy になれば起動完了
 docker compose down            # 停止（データも消すなら down -v）
@@ -19,12 +20,14 @@ docker compose down            # 停止（データも消すなら down -v）
 
 ```bash
 cd ../waha-emulator
+set -a; . ../onprem/.env; set +a
 uv run python scripts/import_legacy_workflows.py examples/echo              # Echo（キー不要。質問をそのまま返す）
 uv run python scripts/import_legacy_workflows.py ../onprem/workflows/bedrock  # Bedrock（「Bedrock で動かす」）
 ```
 
 - どちらも、登録のないチャット（`onprem-chat` など）を受ける受け皿（サービス ID `*`）と、学習・同期・削除（`kb-learn`・`kb-sync`・`kb-delete`）が入る。サービス ID が重なるため、2 組は一緒に入れられない（後から入れたほうは 409 で飛ばす）
 - 画面（http://127.0.0.1:18092）で組んでもよい（下の「画面で組んだワークフローを、server-local から呼ぶ」）
+- 既存の `.env` がある場合は上書きせず、`WAHA_ADMIN_AUTH_KEY=` の値を32文字以上のランダム値に追加・変更する。変更後は `docker compose up -d --force-recreate waha-emulator waha-emulator-ui` で両方に反映する
 
 質問を送って確かめる。
 

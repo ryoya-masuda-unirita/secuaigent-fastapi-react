@@ -37,6 +37,7 @@ services:
       - "127.0.0.1:18091:8080"
     environment:
       WAHA_AUTHKEY: ${WAHA_AUTHKEY:-onprem-waha-key}
+      WAHA_ADMIN_AUTH_KEY: ${WAHA_ADMIN_AUTH_KEY:?WAHA_ADMIN_AUTH_KEY must be set in onprem/.env}
       # ノードの接続に ${AZURE_OPENAI_API_KEY} などと書くための値（DB には秘密を保存しない）
       AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:-}
       AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
@@ -80,6 +81,7 @@ services:
       - "127.0.0.1:18092:80"
     environment:
       WAHA_UPSTREAM: http://waha-emulator:8080
+      WAHA_ADMIN_AUTH_KEY: ${WAHA_ADMIN_AUTH_KEY:?WAHA_ADMIN_AUTH_KEY must be set in onprem/.env}
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
       interval: 5s

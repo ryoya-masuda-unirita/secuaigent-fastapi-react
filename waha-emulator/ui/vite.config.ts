@@ -15,7 +15,11 @@ export default defineConfig(({ mode }) => {
       host: DEV_HOST,
       port: DEV_PORT,
       proxy: {
-        '/admin': env.WAHA_URL || DEFAULT_WAHA_URL,
+        '/admin': {
+          target: env.WAHA_URL || DEFAULT_WAHA_URL,
+          // Viteサーバーが上流へ付与する。ブラウザーのバンドルには入らない。
+          headers: { 'X-Waha-Admin-Key': env.WAHA_ADMIN_AUTH_KEY || '' },
+        },
       },
     },
   };
