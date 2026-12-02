@@ -1018,7 +1018,7 @@ class StudioService:
             if graph.id in self._graphs or self._store.exists(graph.id):
                 raise StudioConflictError(f"id「{graph.id}」は、すでにあります")
             self._check_service_ids(graph)
-            revision = self._write(graph.id, checked)
+            revision = self._create(graph.id, checked)
             self._activate(graph, checked, plans)
             return {**mask_secrets(checked), "revision": revision}
 
@@ -1077,7 +1077,7 @@ class StudioService:
             self._check_service_ids(graph)
             # 失敗しうる処理（組み立て・保存）を、登録を変える前に済ませる。
             # 途中で失敗しても、元の保存と登録が残る
-            revision = self._write(graph_id, restored, expected_revision)
+            revision = self._update(graph_id, restored, expected_revision)
             self._deactivate(graph_id)
             self._activate(graph, restored, plans)
             return {**mask_secrets(restored), "revision": revision}
@@ -1131,13 +1131,8 @@ class StudioService:
                 "${環境変数} の参照で書いてください"
             )
 
-    def _write(
-        self,
-        graph_id: str,
-        data: dict[str, Any],
-        expected_revision: int | None = None,
-    ) -> int:
-        """保存場所に書く。DB の一意制約によるサービス ID の重なりは 409 にする。
+    def _create(self, graph_id: str, data: dict[str, Any]) -> int:
+        """保存場所へ作成し、DB一意制約の競合を409用例外にする。
 
         Parameters
         ----------
@@ -1145,9 +1140,6 @@ class StudioService:
             ワークフローの ID。
         data : dict[str, Any]
             定義。
-        expected_revision : int | None
-            更新時に一致を要求するrevision。
-
         Returns
         -------
         int
@@ -1157,11 +1149,18 @@ class StudioService:
         ------
         StudioConflictError
             サービス ID が、別のワークフローと重なるとき。
-        StudioRevisionConflictError
-            期待revisionと現在値が一致しないとき。
         """
         try:
-            return self._store.write(graph_id, data, expected_revision)
+            return self._store.create(graph_id, data)
+        except ServiceIdConflictError as e:
+            raise StudioConflictError(str(e)) from e
+
+    def _update(
+        self, graph_id: str, data: dict[str, Any], expected_revision: int
+    ) -> int:
+        """保存場所をrevision付きで更新し、保存層の競合をサービス例外にする。"""
+        try:
+            return self._store.update(graph_id, data, expected_revision)
         except RevisionConflictError as e:
             raise StudioRevisionConflictError(graph_id) from e
         except ServiceIdConflictError as e:

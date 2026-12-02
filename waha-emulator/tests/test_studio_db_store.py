@@ -10,6 +10,8 @@
 import os
 import uuid
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 from typing import Any
 
 import httpx
@@ -77,7 +79,7 @@ def test_write_inserts_rows_and_history(schema: str) -> None:
     """作成すると、ワークフロー・サービス ID・履歴（create）が入り、読み直せること"""
     store = DbGraphStore(DATABASE_URL, schema)
 
-    store.write("wf-1", flow_data("wf-1", service_ids=["a", "b"]))
+    store.create("wf-1", flow_data("wf-1", service_ids=["a", "b"]))
 
     assert store.exists("wf-1")
     assert store.load_all() == [("wf-1", flow_data("wf-1", service_ids=["a", "b"]))]
@@ -97,9 +99,9 @@ def test_write_inserts_rows_and_history(schema: str) -> None:
 def test_update_increments_revision_and_replaces_service_ids(schema: str) -> None:
     """更新すると、版が増え、サービス ID が入れ替わり、履歴（update）が足されること"""
     store = DbGraphStore(DATABASE_URL, schema)
-    store.write("wf-1", flow_data("wf-1", service_ids=["a"]))
+    store.create("wf-1", flow_data("wf-1", service_ids=["a"]))
 
-    store.write("wf-1", flow_data("wf-1", service_ids=["b"]))
+    store.update("wf-1", flow_data("wf-1", service_ids=["b"]), 1)
 
     assert _rows(schema, "SELECT revision FROM {schema}.workflows") == [(2,)]
     assert _rows(schema, "SELECT service_id FROM {schema}.workflow_service_ids") == [
@@ -115,18 +117,11 @@ def test_update_increments_revision_and_replaces_service_ids(schema: str) -> Non
 def test_update_with_stale_revision_changes_nothing(schema: str) -> None:
     """条件付き更新は先行だけ成功し、古いrevisionでは定義・ID・履歴を変えないこと"""
     store = DbGraphStore(DATABASE_URL, schema)
-    assert store.write("wf-1", flow_data("wf-1", service_ids=["a"])) == 1
-    assert (
-        store.write(
-            "wf-1", flow_data("wf-1", service_ids=["first"]), expected_revision=1
-        )
-        == 2
-    )
+    assert store.create("wf-1", flow_data("wf-1", service_ids=["a"])) == 1
+    assert store.update("wf-1", flow_data("wf-1", service_ids=["first"]), 1) == 2
 
     with pytest.raises(RevisionConflictError):
-        store.write(
-            "wf-1", flow_data("wf-1", service_ids=["stale"]), expected_revision=1
-        )
+        store.update("wf-1", flow_data("wf-1", service_ids=["stale"]), 1)
 
     snapshot = store.load_one_with_revision("wf-1")
     assert snapshot is not None
@@ -143,7 +138,7 @@ def test_update_with_stale_revision_changes_nothing(schema: str) -> None:
 def test_delete_keeps_history(schema: str) -> None:
     """削除すると、行とサービス ID が消え、履歴（delete）は残ること。なくても失敗しないこと"""
     store = DbGraphStore(DATABASE_URL, schema)
-    store.write("wf-1", flow_data("wf-1"))
+    store.create("wf-1", flow_data("wf-1"))
 
     store.delete("wf-1")
     store.delete("wf-1")
@@ -162,7 +157,7 @@ def test_value_rejected_by_jsonb_raises_store_data_error(schema: str) -> None:
     data["name"] = "bad\u0000name"
 
     with pytest.raises(StoreDataError):
-        store.write("wf-1", data)
+        store.create("wf-1", data)
 
     assert not store.exists("wf-1")
     assert _rows(schema, "SELECT count(*) FROM {schema}.workflow_history") == [(0,)]
@@ -171,18 +166,50 @@ def test_value_rejected_by_jsonb_raises_store_data_error(schema: str) -> None:
 def test_duplicate_service_id_is_rejected_by_unique_constraint(schema: str) -> None:
     """別のワークフローと同じサービス ID を書くと一意制約で弾かれ、何も書かれないこと"""
     store = DbGraphStore(DATABASE_URL, schema)
-    store.write("wf-1", flow_data("wf-1", service_ids=["shared"]))
+    store.create("wf-1", flow_data("wf-1", service_ids=["shared"]))
 
     with pytest.raises(ServiceIdConflictError):
-        store.write("wf-2", flow_data("wf-2", service_ids=["shared"]))
+        store.create("wf-2", flow_data("wf-2", service_ids=["shared"]))
 
     assert [graph_id for graph_id, _ in store.load_all()] == ["wf-1"]
     assert _rows(schema, "SELECT count(*) FROM {schema}.workflow_history") == [(1,)]
 
 
+def test_concurrent_create_same_id_keeps_exactly_one_definition(schema: str) -> None:
+    """別接続から同じIDを同時作成しても、一方だけ成功し先行定義を上書きしないこと"""
+    first_store = DbGraphStore(DATABASE_URL, schema)
+    second_store = DbGraphStore(DATABASE_URL, schema)
+    barrier = Barrier(2)
+    definitions = [
+        flow_data("wf-1", service_ids=["candidate-a"]),
+        flow_data("wf-1", service_ids=["candidate-b"]),
+    ]
+
+    def create(store: DbGraphStore, data: dict[str, Any]) -> object:
+        barrier.wait()
+        try:
+            return store.create("wf-1", data)
+        except ServiceIdConflictError as error:
+            return error
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(create, (first_store, second_store), definitions))
+
+    assert sum(result == 1 for result in results) == 1
+    assert sum(isinstance(result, ServiceIdConflictError) for result in results) == 1
+    stored = first_store.load_one_with_revision("wf-1")
+    assert stored is not None
+    definition, revision = stored
+    assert definition in definitions
+    assert revision == 1
+    assert _rows(schema, "SELECT count(*) FROM {schema}.workflows") == [(1,)]
+    assert _rows(schema, "SELECT count(*) FROM {schema}.workflow_history") == [(1,)]
+    assert _rows(schema, "SELECT count(*) FROM {schema}.workflow_service_ids") == [(1,)]
+
+
 def test_ensure_schema_keeps_existing_rows(schema: str) -> None:
     """表があるときに作り直しても、データが残ること"""
-    DbGraphStore(DATABASE_URL, schema).write("wf-1", flow_data("wf-1"))
+    DbGraphStore(DATABASE_URL, schema).create("wf-1", flow_data("wf-1"))
 
     store = DbGraphStore(DATABASE_URL, schema)
 
@@ -249,7 +276,7 @@ def test_migration_is_conditional_and_records_one_history_row(schema: str) -> No
 
     store = DbGraphStore(DATABASE_URL, schema)
     original = flow_data("wf-1", service_ids=["service"])
-    store.write("wf-1", original)
+    store.create("wf-1", original)
     outdated = copy.deepcopy(original)
     outdated["nodes"][1]["config"]["instruction"] = "古い内容"
     migrated = migrate_v3(original)
@@ -278,7 +305,7 @@ def test_migration_waits_for_user_update_and_does_not_overwrite_it(schema: str) 
 
     store = DbGraphStore(DATABASE_URL, schema)
     original = flow_data("wf-1")
-    store.write("wf-1", original)
+    store.create("wf-1", original)
     edited = flow_data("wf-1")
     edited["name"] = "並行更新"
     started = Event()
@@ -318,7 +345,7 @@ def test_migration_rolls_back_if_history_write_fails(schema: str) -> None:
 
     store = DbGraphStore(DATABASE_URL, schema)
     original = flow_data("wf-1")
-    store.write("wf-1", original)
+    store.create("wf-1", original)
     failing = BrokenHistoryStore(DATABASE_URL, schema)
     with pytest.raises(RuntimeError, match="history write failed"):
         failing.migrate_if_unchanged("wf-1", original, migrate_v3(original))
