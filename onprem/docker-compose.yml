@@ -43,6 +43,8 @@ services:
       AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-}
       # 埋め込みの学習で、filepath で渡されたパスを読んでよいディレクトリ（下の file-server のマウント先）
       SOURCE_ALLOWED_DIR: ${SOURCE_ALLOWED_DIR:-/mnt/file-server}
+      UPLOAD_MAX_FILE_BYTES: ${UPLOAD_MAX_FILE_BYTES:-52428800}
+      UPLOAD_MAX_SESSION_BYTES: ${UPLOAD_MAX_SESSION_BYTES:-104857600}
       # ワークフロー（画面で組むもの）の保存先は、オンプレの DB の waha スキーマだけ（#644・#652）
       WAHA_STUDIO_DATABASE_URL: ${WAHA_STUDIO_DATABASE_URL:-postgresql://secuaigent_onprem:secuaigent_onprem_password@secuaigent-onprem-db:5432/secuaigent_onprem}
       WAHA_STUDIO_DB_SCHEMA: ${WAHA_STUDIO_DB_SCHEMA:-waha}

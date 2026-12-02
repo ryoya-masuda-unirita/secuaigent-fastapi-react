@@ -4,6 +4,10 @@ import pytest
 from pydantic import ValidationError
 
 from tests.conftest import make_settings
+from waha_emulator.config import (
+    DEFAULT_UPLOAD_MAX_FILE_BYTES,
+    DEFAULT_UPLOAD_MAX_SESSION_BYTES,
+)
 from waha_emulator.main import create_app
 
 
@@ -55,3 +59,15 @@ def test_create_app_requires_database_url() -> None:
     """保存場所も DB の接続先もなければ、起動を失敗させること（ワークフローは DB だけに置く）"""
     with pytest.raises(ValueError, match="WAHA_STUDIO_DATABASE_URL"):
         create_app(make_settings())
+
+
+def test_upload_limits_have_safe_defaults_and_must_be_positive() -> None:
+    """アップロード上限は安全な既定値を持ち、0以下を拒否すること"""
+    settings = make_settings()
+    assert settings.upload_max_file_bytes == DEFAULT_UPLOAD_MAX_FILE_BYTES
+    assert settings.upload_max_session_bytes == DEFAULT_UPLOAD_MAX_SESSION_BYTES
+
+    with pytest.raises(ValidationError, match="UPLOAD_MAX_FILE_BYTES"):
+        make_settings(UPLOAD_MAX_FILE_BYTES=0)
+    with pytest.raises(ValidationError, match="UPLOAD_MAX_SESSION_BYTES"):
+        make_settings(UPLOAD_MAX_SESSION_BYTES=-1)

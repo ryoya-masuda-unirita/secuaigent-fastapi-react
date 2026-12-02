@@ -92,6 +92,7 @@ class Session:
     last_used: float
     slots: dict[str, SlotFile] = field(default_factory=dict)
     job: Job | None = None
+    upload_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     @property
     def job_running(self) -> bool:
@@ -103,6 +104,11 @@ class Session:
             実行中なら True。
         """
         return self.job is not None and self.job.status == JobStatus.RUNNING
+
+    @property
+    def uploaded_bytes(self) -> int:
+        """全スロットに保持しているアップロードデータの合計byte数を返す。"""
+        return sum(len(slot.data) for slot in self.slots.values())
 
     def result_text(self) -> str:
         """`/result` の応答を作る。

@@ -8,6 +8,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # server-local の SSE のタイムアウト（既定 10 分）より十分長くする
 DEFAULT_SESSION_IDLE_TIMEOUT_SECONDS = 3600.0
+DEFAULT_UPLOAD_MAX_FILE_BYTES = 50 * 1024 * 1024
+DEFAULT_UPLOAD_MAX_SESSION_BYTES = 100 * 1024 * 1024
 # ワークフローを DB に保存するときのスキーマ（onprem の DB の waha スキーマ。#645）
 DEFAULT_STUDIO_DB_SCHEMA = "waha"
 # スキーマ名は SQL に埋め込むため、安全な形だけを許す
@@ -38,6 +40,15 @@ class Settings(BaseSettings):
     session_idle_timeout_seconds: float = Field(
         default=DEFAULT_SESSION_IDLE_TIMEOUT_SECONDS,
         alias="SESSION_IDLE_TIMEOUT_SECONDS",
+        gt=0,
+    )
+    # servicerun はアップロードをセッション終了までメモリに保持するため、枯渇を防ぐ
+    upload_max_file_bytes: int = Field(
+        default=DEFAULT_UPLOAD_MAX_FILE_BYTES, alias="UPLOAD_MAX_FILE_BYTES", gt=0
+    )
+    upload_max_session_bytes: int = Field(
+        default=DEFAULT_UPLOAD_MAX_SESSION_BYTES,
+        alias="UPLOAD_MAX_SESSION_BYTES",
         gt=0,
     )
 

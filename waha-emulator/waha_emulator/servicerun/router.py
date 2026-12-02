@@ -26,10 +26,35 @@ SERVICE_RUN_PATH = "/WahaServer/servicerun/api"
 SESSION_ID_PARAM = "sessionid"
 OK_TEXT = "OK"
 UPLOAD_FALLBACK_FILENAME = "upload"
+UPLOAD_CHUNK_BYTES = 64 * 1024
 
 router = APIRouter(prefix=SERVICE_RUN_PATH, default_response_class=PlainTextResponse)
 
 SessionIdQuery = Annotated[str, Query(alias=SESSION_ID_PARAM)]
+
+
+async def _read_upload(
+    file: UploadFile,
+    *,
+    max_file_bytes: int,
+    session_bytes_without_slot: int,
+    max_session_bytes: int,
+) -> bytes:
+    """Content-Lengthに依存せず、固定チャンクで上限までアップロードを読む。"""
+    data = bytearray()
+    while chunk := await file.read(UPLOAD_CHUNK_BYTES):
+        data.extend(chunk)
+        if len(data) > max_file_bytes:
+            raise EmulatorError(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                f"ファイルサイズの上限（{max_file_bytes} bytes）を超えています",
+            )
+        if session_bytes_without_slot + len(data) > max_session_bytes:
+            raise EmulatorError(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                f"セッションのアップロード合計上限（{max_session_bytes} bytes）を超えています",
+            )
+    return bytes(data)
 
 
 def _settings(request: Request) -> Settings:
@@ -179,12 +204,23 @@ async def upload(
         raise EmulatorError(
             HTTPStatus.BAD_REQUEST, f"入力スロットではありません: {slot}"
         )
-    data = await file.read()
-    session.slots[slot] = SlotFile(
-        filename=file.filename or UPLOAD_FALLBACK_FILENAME,
-        content_type=file.content_type,
-        data=data,
-    )
+    async with session.upload_lock:
+        previous = session.slots.get(slot)
+        session_bytes_without_slot = session.uploaded_bytes - (
+            len(previous.data) if previous is not None else 0
+        )
+        settings = _settings(request)
+        data = await _read_upload(
+            file,
+            max_file_bytes=settings.upload_max_file_bytes,
+            session_bytes_without_slot=session_bytes_without_slot,
+            max_session_bytes=settings.upload_max_session_bytes,
+        )
+        session.slots[slot] = SlotFile(
+            filename=file.filename or UPLOAD_FALLBACK_FILENAME,
+            content_type=file.content_type,
+            data=data,
+        )
     logger.info(
         "File uploaded: sessionId=%s, slot=%s, filename=%s, size=%d",
         session_id,

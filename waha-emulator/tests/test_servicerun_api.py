@@ -1,6 +1,7 @@
 import asyncio
 import json
 import threading
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +174,97 @@ async def test_upload_overwrites_slot(
 
     assert first.text == "OK"
     assert provider.received[0].last_user_text() == "上書き"
+
+
+async def test_upload_accepts_exact_file_limit_and_rejects_larger_file() -> None:
+    """1ファイル上限丁度は保存し、1byte超過は413でスロットを作らないこと"""
+    settings = make_settings(UPLOAD_MAX_FILE_BYTES=4, UPLOAD_MAX_SESSION_BYTES=10)
+    async with running_emulator(settings) as (app, client):
+        session_id = await start_session(client)
+
+        accepted = await upload(client, session_id, "question", b"1234")
+        rejected = await upload(client, session_id, "file", b"12345")
+        session = app.state.session_store.get(session_id)
+
+    assert accepted.status_code == 200
+    assert rejected.status_code == 413
+    assert session.slots["question"].data == b"1234"
+    assert "file" not in session.slots
+
+
+async def test_oversized_replacement_keeps_previous_slot() -> None:
+    """既存スロットへの過大な上書きは413となり、以前のデータを維持すること"""
+    settings = make_settings(UPLOAD_MAX_FILE_BYTES=4, UPLOAD_MAX_SESSION_BYTES=10)
+    async with running_emulator(settings) as (app, client):
+        session_id = await start_session(client)
+        await upload(client, session_id, "question", b"old")
+
+        response = await upload(client, session_id, "question", b"12345")
+        session = app.state.session_store.get(session_id)
+
+    assert response.status_code == 413
+    assert session.slots["question"].data == b"old"
+
+
+async def test_upload_rejects_session_total_limit_without_partial_slot() -> None:
+    """複数スロットの合計上限を超えたファイルは413で、先行データだけを維持すること"""
+    settings = make_settings(UPLOAD_MAX_FILE_BYTES=10, UPLOAD_MAX_SESSION_BYTES=10)
+    async with running_emulator(settings) as (app, client):
+        session_id = await start_session(client)
+        await upload(client, session_id, "question", b"123456")
+
+        response = await upload(client, session_id, "attachmentfile", b"12345")
+        session = app.state.session_store.get(session_id)
+
+    assert response.status_code == 413
+    assert session.uploaded_bytes == 6
+    assert "attachmentfile" not in session.slots
+
+
+async def test_concurrent_uploads_cannot_bypass_session_total_limit() -> None:
+    """同じセッションへの並行アップロードも合計上限内で一方だけ成功すること"""
+    settings = make_settings(UPLOAD_MAX_FILE_BYTES=10, UPLOAD_MAX_SESSION_BYTES=10)
+    async with running_emulator(settings) as (app, client):
+        session_id = await start_session(client)
+
+        responses = await asyncio.gather(
+            upload(client, session_id, "question", b"123456"),
+            upload(client, session_id, "attachmentfile", b"abcdef"),
+        )
+        session = app.state.session_store.get(session_id)
+
+    assert sorted(response.status_code for response in responses) == [200, 413]
+    assert session.uploaded_bytes == 6
+    assert len(session.slots) == 1
+
+
+async def test_streaming_upload_without_content_length_cannot_exceed_limit() -> None:
+    """Content-Lengthのないmultipartストリームも、実データを読んで上限超過を413にすること"""
+    settings = make_settings(UPLOAD_MAX_FILE_BYTES=4, UPLOAD_MAX_SESSION_BYTES=10)
+    boundary = "waha-test-boundary"
+
+    async def multipart_stream() -> AsyncIterator[bytes]:
+        yield (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="large.bin"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode()
+        yield b"123"
+        yield b"45"
+        yield f"\r\n--{boundary}--\r\n".encode()
+
+    async with running_emulator(settings) as (app, client):
+        session_id = await start_session(client)
+        response = await client.post(
+            f"{API}/upload/file",
+            params={"sessionid": session_id},
+            headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+            content=multipart_stream(),
+        )
+        session = app.state.session_store.get(session_id)
+
+    assert response.status_code == 413
+    assert "file" not in session.slots
 
 
 @pytest.mark.parametrize("slot", ["outputfile", "unknown"])

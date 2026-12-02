@@ -404,7 +404,9 @@ Docker では、公開ポート・認証キー・ストリームファイルの�
 | `EXECUTE_WAIT_FOR_COMPLETION` | `true` | `true`: execute はジョブの完了まで応答しない。`false`: すぐ応答する。server-local の同期 API・学習は execute の後に「間隔 × 回数」（既定 2 秒 × 10 回）しか結果を待たないため、`false` で LLM が遅いと失敗する |
 | `SOURCE_ALLOWED_DIR` | 未設定（`onprem/` の compose では、`/mnt/file-server`（サンプル文書）に設定済み） | 埋め込みの学習で `file` スロットが空のとき、`filepath` で渡されたパスを読んでよいディレクトリ。未設定だと `filepath` による学習は失敗にする（任意のファイルを読ませないため） |
 | `STREAM_ALLOWED_DIR` | 未設定（Docker では `/app/data/stream-output`） | 設定すると `streamfilepath` をこのディレクトリの中だけに制限する。未設定だと、セッションを開ければ（authkey を知っていれば）任意の既存ファイルに追記できるため、ホストで動かすときも設定する |
-| `SESSION_IDLE_TIMEOUT_SECONDS` | `3600` | この時間使われていないセッション（実行中のジョブがないもの）を、次の `startsession` で破棄する。server-local は失敗時に `endsession` を呼ばない経路がある（学習データの同期など）ため |
+| `SESSION_IDLE_TIMEOUT_SECONDS` | `3600` | この時間使われていないセッション（実行中のジョブがないもの）を周期的に破棄する。server-local は失敗時に `endsession` を呼ばない経路がある（学習データの同期など）ため |
+| `UPLOAD_MAX_FILE_BYTES` | `52428800`（50 MiB） | servicerunで1ファイルに許可する最大byte数。超過時は413を返し、スロットを変更しない |
+| `UPLOAD_MAX_SESSION_BYTES` | `104857600`（100 MiB） | 1セッションの全スロットに保持するアップロードの合計上限。超過時は413を返す |
 | `WAHA_STUDIO_DATABASE_URL` | なし（必須。`onprem/` の compose では `secuaigent-onprem-db` の `secuaigent_onprem`） | ワークフローの保存先の DB（`postgresql://user:pass@host:port/db`）。未設定・空文字列なら起動を失敗させる。DB につながらなくても起動を失敗させる |
 | `WAHA_STUDIO_DB_SCHEMA` | `waha` | DB 保存の表を置くスキーマ。英小文字・数字・`_` のみ |
 | `SECUAIGENT_ONPREM_DB_PASSWORD`・`BEDROCK_API_KEY`・`AZURE_OPENAI_*` など | なし | ノードの接続に `${名前}` で書く値（DB には秘密を保存しない）。画面の「環境変数」の候補には、`_API_KEY`・`_PASSWORD`・`_ENDPOINT`・`_DEPLOYMENT` で終わる名前が出る |
