@@ -67,6 +67,8 @@ export interface GraphEdgeData {
 }
 
 export interface GraphData {
+  /** 保存先の楽観ロック用revision。新規作成前は未設定。 */
+  revision?: number;
   version: number;
   id: string;
   name: string;

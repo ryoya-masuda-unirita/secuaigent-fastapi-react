@@ -4,7 +4,11 @@ import copy
 import json
 from typing import Any
 
-from waha_emulator.workflows.db_store import ChangeAction, ServiceIdConflictError
+from waha_emulator.workflows.db_store import (
+    ChangeAction,
+    RevisionConflictError,
+    ServiceIdConflictError,
+)
 
 
 class MemoryStore:
@@ -23,9 +27,11 @@ class MemoryStore:
             ワークフローの定義（`id` を持つ JSON の値）。
         """
         self.data: dict[str, dict[str, Any]] = {}
+        self.revisions: dict[str, int] = {}
         self.history: list[tuple[str, ChangeAction]] = []
         for workflow in workflows or []:
             self.data[str(workflow["id"])] = copy.deepcopy(workflow)
+            self.revisions[str(workflow["id"])] = 1
 
     def exists(self, graph_id: str) -> bool:
         """保存されているかを返す。
@@ -56,6 +62,13 @@ class MemoryStore:
         """保存中の定義の複製を返す。"""
         return copy.deepcopy(self.data.get(graph_id))
 
+    def load_one_with_revision(self, graph_id: str) -> tuple[Any, int] | None:
+        """保存中の定義の複製とrevisionを返す。"""
+        data = self.data.get(graph_id)
+        if data is None:
+            return None
+        return copy.deepcopy(data), self.revisions[graph_id]
+
     def migrate_if_unchanged(
         self, graph_id: str, expected: dict[str, Any], migrated: dict[str, Any]
     ) -> bool:
@@ -72,10 +85,16 @@ class MemoryStore:
         ) != json.dumps(expected, sort_keys=True):
             return False
         self.data[graph_id] = copy.deepcopy(migrated)
+        self.revisions[graph_id] += 1
         self.history.append((graph_id, ChangeAction.UPDATE))
         return True
 
-    def write(self, graph_id: str, data: dict[str, Any]) -> None:
+    def write(
+        self,
+        graph_id: str,
+        data: dict[str, Any],
+        expected_revision: int | None = None,
+    ) -> int:
         """ワークフローを保存する（なければ作成・あれば更新）。
 
         Parameters
@@ -84,12 +103,26 @@ class MemoryStore:
             ワークフローの ID。
         data : dict[str, Any]
             保存する定義。
+        expected_revision : int | None
+            更新時に一致を要求するrevision。
+
+        Returns
+        -------
+        int
+            保存後のrevision。
 
         Raises
         ------
         ServiceIdConflictError
             サービス ID が、別のワークフローと重なるとき（DB の一意制約の代わり）。
+        RevisionConflictError
+            期待revisionと現在値が一致しないとき。
         """
+        if (
+            expected_revision is not None
+            and self.revisions.get(graph_id) != expected_revision
+        ):
+            raise RevisionConflictError(graph_id)
         taken = {
             service_id
             for key, other in self.data.items()
@@ -103,7 +136,9 @@ class MemoryStore:
             )
         action = ChangeAction.UPDATE if graph_id in self.data else ChangeAction.CREATE
         self.data[graph_id] = copy.deepcopy(data)
+        self.revisions[graph_id] = self.revisions.get(graph_id, 0) + 1
         self.history.append((graph_id, action))
+        return self.revisions[graph_id]
 
     def delete(self, graph_id: str) -> None:
         """ワークフローの保存を消す。なければ何もしない。
@@ -114,4 +149,5 @@ class MemoryStore:
             ワークフローの ID。
         """
         if self.data.pop(graph_id, None) is not None:
+            self.revisions.pop(graph_id, None)
             self.history.append((graph_id, ChangeAction.DELETE))

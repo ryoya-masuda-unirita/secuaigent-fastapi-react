@@ -38,7 +38,7 @@ function migrated(graph: GraphData): GraphData {
     edges: graph.edges.map((edge) => ({ ...edge, kind: 'control' })),
   };
 }
-const SAVED = migrated(newGraph('wf-1', '社内QA', ['assistant-1']));
+const SAVED = { ...migrated(newGraph('wf-1', '社内QA', ['assistant-1'])), revision: 1 };
 
 beforeEach(() => {
   mocked.listWorkflows.mockResolvedValue([
@@ -49,8 +49,10 @@ beforeEach(() => {
   mocked.migrateWorkflow.mockImplementation((graph) => Promise.resolve(migrated(graph)));
   mocked.getPropertyCatalog.mockResolvedValue(CATALOG);
   mocked.validateWorkflow.mockResolvedValue({ ok: true });
-  mocked.updateWorkflow.mockImplementation((_id, graph) => Promise.resolve(graph));
-  mocked.createWorkflow.mockImplementation((graph) => Promise.resolve(graph));
+  mocked.updateWorkflow.mockImplementation((_id, graph) =>
+    Promise.resolve({ ...graph, revision: (graph.revision ?? 0) + 1 }),
+  );
+  mocked.createWorkflow.mockImplementation((graph) => Promise.resolve({ ...graph, revision: 1 }));
   mocked.listServiceIds.mockResolvedValue({ services: [], templates: [], catchAll: [] });
   mocked.listExecutions.mockResolvedValue([]);
   mocked.resolveServiceId.mockImplementation((serviceId) =>
@@ -223,6 +225,40 @@ describe('App', () => {
     await userEvent.click(screen.getByRole('button', { name: '保存' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('サービス ID は使われています');
+  });
+
+  it('更新競合では編集を保持し、JSON退避か最新再読込を選べる', async () => {
+    mocked.updateWorkflow.mockRejectedValue(
+      new api.ApiError(
+        409,
+        '別の画面でワークフローが更新されました。編集内容を退避するか、最新を読み込んでください',
+        'revision_conflict',
+      ),
+    );
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:backup');
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    render(<App />);
+    await openFirst();
+    await userEvent.type(screen.getByLabelText('ワークフロー名'), '（編集中）');
+    await userEvent.click(screen.getByRole('button', { name: '保存' }));
+
+    let alert = await screen.findByRole('alert');
+    expect(screen.getByLabelText('ワークフロー名')).toHaveValue('社内QA（編集中）');
+    await userEvent.click(within(alert).getByRole('button', { name: '編集内容をJSONに退避' }));
+    expect(createObjectURL).toHaveBeenCalledOnce();
+    expect(click).toHaveBeenCalledOnce();
+    expect(revokeObjectURL).toHaveBeenCalledWith('blob:backup');
+
+    mocked.getWorkflow.mockResolvedValueOnce({ ...SAVED, name: '他者の更新', revision: 2 });
+    await userEvent.click(screen.getByRole('button', { name: '保存' }));
+    alert = await screen.findByRole('alert');
+    await userEvent.click(within(alert).getByRole('button', { name: '最新を読み込む' }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText('ワークフロー名')).toHaveValue('他者の更新'),
+    );
+    expect(saveState()).toHaveTextContent('保存済み');
   });
 
   it('検証ボタンで、保存せずに検証だけする', async () => {

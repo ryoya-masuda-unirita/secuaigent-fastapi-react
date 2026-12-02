@@ -21,15 +21,17 @@ export const CONNECTION_ERROR_MESSAGE = 'エミュレーターに接続できま
 /** 管理用 API の失敗。サーバーの理由（detail）か、通信の失敗を持つ。 */
 export class ApiError extends Error {
   readonly status: number;
+  readonly code?: string;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.code = code;
   }
 }
 
-async function errorMessage(response: Response): Promise<string> {
+async function errorDetail(response: Response): Promise<{ message: string; code?: string }> {
   try {
     const body: unknown = await response.json();
     if (
@@ -38,12 +40,26 @@ async function errorMessage(response: Response): Promise<string> {
       'detail' in body &&
       typeof body.detail === 'string'
     ) {
-      return body.detail;
+      return { message: body.detail };
+    }
+    if (
+      typeof body === 'object' &&
+      body !== null &&
+      'detail' in body &&
+      typeof body.detail === 'object' &&
+      body.detail !== null &&
+      'message' in body.detail &&
+      typeof body.detail.message === 'string'
+    ) {
+      const code = 'code' in body.detail && typeof body.detail.code === 'string'
+        ? body.detail.code
+        : undefined;
+      return { message: body.detail.message, code };
     }
   } catch {
     // 本文が JSON でないときは、ステータスだけで伝える
   }
-  return `エミュレーターがエラーを返しました（HTTP ${response.status}）`;
+  return { message: `エミュレーターがエラーを返しました（HTTP ${response.status}）` };
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -54,7 +70,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new ApiError(NETWORK_ERROR_STATUS, CONNECTION_ERROR_MESSAGE);
   }
   if (!response.ok) {
-    throw new ApiError(response.status, await errorMessage(response));
+    const detail = await errorDetail(response);
+    throw new ApiError(response.status, detail.message, detail.code);
   }
   if (response.status === NO_CONTENT) {
     return undefined as T;

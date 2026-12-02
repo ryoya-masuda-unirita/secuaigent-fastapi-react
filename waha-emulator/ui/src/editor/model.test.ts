@@ -65,6 +65,15 @@ function node(id: string, type: NodeType): FlowNode {
 }
 
 describe('toFlow / fromFlow', () => {
+  it('revisionを正規化と再構築で保持する', () => {
+    const graph = { ...newGraph('wf-1', '社内QA', ['svc']), revision: 7 };
+    const normalized = normalize(graph);
+    const { nodes, edges } = toFlow(normalized);
+
+    expect(normalized.revision).toBe(7);
+    expect(fromFlow(normalized, nodes, edges).revision).toBe(7);
+  });
+
   it.each(['chat', 'polish', 'rag', 'rag-check'] as const)(
     'ひな形「%s」は、キャンバスを経由しても、定義の内容が変わらない',
     (template) => {

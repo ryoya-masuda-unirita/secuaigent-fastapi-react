@@ -99,10 +99,19 @@ async def test_validate_endpoint_does_not_save(admin: httpx.AsyncClient) -> None
     assert listed.json() == []
 
 
+async def test_validate_accepts_revision_metadata(admin: httpx.AsyncClient) -> None:
+    """取得した定義をrevision付きのまま検証できること"""
+    created = await admin.post(ADMIN, json=flow_data("wf-1"))
+
+    response = await admin.post(f"{ADMIN}/validate", json=created.json())
+
+    assert response.json() == {"ok": True}
+
+
 async def test_get_unknown_returns_404(admin: httpx.AsyncClient) -> None:
     """ないワークフローの取得・更新・削除は 404 になること"""
     get = await admin.get(f"{ADMIN}/none")
-    put = await admin.put(f"{ADMIN}/none", json=flow_data("none"))
+    put = await admin.put(f"{ADMIN}/none", json={**flow_data("none"), "revision": 1})
     delete = await admin.delete(f"{ADMIN}/none")
 
     assert (get.status_code, put.status_code, delete.status_code) == (404, 404, 404)
@@ -113,21 +122,68 @@ async def test_update_and_delete(admin: httpx.AsyncClient) -> None:
     await admin.post(ADMIN, json=flow_data("wf-1"))
     changed = flow_data("wf-1", service_ids=["renamed"])
 
-    updated = await admin.put(f"{ADMIN}/wf-1", json=changed)
+    updated = await admin.put(f"{ADMIN}/wf-1", json={**changed, "revision": 1})
     deleted = await admin.delete(f"{ADMIN}/wf-1")
     after = await admin.get(f"{ADMIN}/wf-1")
 
     assert updated.status_code == 200
+    assert updated.json()["revision"] == 2
     assert updated.json()["serviceIds"] == ["renamed"]
     assert deleted.status_code == 204
     assert after.status_code == 404
+
+
+async def test_update_rejects_stale_revision_without_overwriting(
+    admin: httpx.AsyncClient,
+) -> None:
+    """同じrevisionからの2更新は先行だけ成功し、後続を409にすること"""
+    created = await admin.post(ADMIN, json=flow_data("wf-1"))
+    assert created.json()["revision"] == 1
+    fetched = await admin.get(f"{ADMIN}/wf-1")
+    assert fetched.json()["revision"] == 1
+
+    first = await admin.put(
+        f"{ADMIN}/wf-1",
+        json={**flow_data("wf-1", service_ids=["first"]), "revision": 1},
+    )
+    stale = await admin.put(
+        f"{ADMIN}/wf-1",
+        json={**flow_data("wf-1", service_ids=["stale"]), "revision": 1},
+    )
+    current = await admin.get(f"{ADMIN}/wf-1")
+
+    assert first.status_code == 200
+    assert first.json()["revision"] == 2
+    assert stale.status_code == 409
+    assert stale.json()["detail"]["code"] == "revision_conflict"
+    assert "別の画面" in stale.json()["detail"]["message"]
+    assert current.json()["serviceIds"] == ["first"]
+    assert current.json()["revision"] == 2
+
+
+@pytest.mark.parametrize("revision", [None, 0, -1, True, "1"])
+async def test_update_requires_positive_integer_revision(
+    admin: httpx.AsyncClient, revision: object
+) -> None:
+    """更新のrevision欠落・不正値を400にすること"""
+    await admin.post(ADMIN, json=flow_data("wf-1"))
+    body = flow_data("wf-1")
+    if revision is not None:
+        body["revision"] = revision
+
+    response = await admin.put(f"{ADMIN}/wf-1", json=body)
+
+    assert response.status_code == 400
+    assert "revision" in response.json()["detail"]
 
 
 async def test_update_with_mismatched_id_returns_400(admin: httpx.AsyncClient) -> None:
     """本文の id とパスの id が違う更新は 400 になること"""
     await admin.post(ADMIN, json=flow_data("wf-1"))
 
-    response = await admin.put(f"{ADMIN}/wf-1", json=flow_data("wf-2"))
+    response = await admin.put(
+        f"{ADMIN}/wf-1", json={**flow_data("wf-2"), "revision": 1}
+    )
 
     assert response.status_code == 400
 
@@ -175,7 +231,8 @@ async def test_malformed_body_returns_400_not_500(
     await admin.post(ADMIN, json=flow_data("wf-1"))
 
     post = await admin.post(ADMIN, json=body)
-    put = await admin.put(f"{ADMIN}/wf-1", json=body)
+    update_body = {**body, "revision": 1} if isinstance(body, dict) else body
+    put = await admin.put(f"{ADMIN}/wf-1", json=update_body)
     validate = await admin.post(f"{ADMIN}/validate", json=body)
 
     assert (post.status_code, put.status_code, validate.status_code) == (400, 400, 400)
@@ -878,7 +935,10 @@ async def test_execute_reflects_update_and_delete_without_restart() -> None:
     provider = ScriptedProvider()
     async with running_emulator(provider=provider, workflows=[]) as (_, client):
         await client.post(ADMIN, json=flow_data("wf-1", service_ids=["old"]))
-        await client.put(f"{ADMIN}/wf-1", json=flow_data("wf-1", service_ids=["new"]))
+        await client.put(
+            f"{ADMIN}/wf-1",
+            json={**flow_data("wf-1", service_ids=["new"]), "revision": 1},
+        )
         old_executed, _ = await _ask(client, "old")
         _, new_output = await _ask(client, "new")
         await client.delete(f"{ADMIN}/wf-1")
@@ -1091,6 +1151,16 @@ async def test_migration_is_validated_and_does_not_save(
     assert (await admin.get(ADMIN)).json() == before.json()
     assert (await admin.post(f"{ADMIN}/migrate", json=result)).status_code == 400
     assert (await admin.post(f"{ADMIN}/migrate", json=[])).status_code == 400
+
+
+async def test_migration_preserves_revision_metadata(admin: httpx.AsyncClient) -> None:
+    """取得済みの旧定義を移行しても更新用revisionを失わないこと"""
+    body = {**flow_data("wf-migrate"), "revision": 8}
+
+    response = await admin.post(f"{ADMIN}/migrate?target_version=5", json=body)
+
+    assert response.status_code == 200
+    assert response.json()["revision"] == 8
 
 
 @pytest.mark.parametrize("invalid_type", [[], {}, 1, None])

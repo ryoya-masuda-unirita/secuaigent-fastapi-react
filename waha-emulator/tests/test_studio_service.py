@@ -24,6 +24,7 @@ from waha_emulator.workflows.service import (
     RunInputs,
     StudioConflictError,
     StudioNotFoundError,
+    StudioRevisionConflictError,
     StudioRunError,
     StudioService,
     mask_secrets,
@@ -231,6 +232,27 @@ def test_service_update_replaces_service_ids() -> None:
     assert isinstance(_resolved(service, "new"), FlowWorkflow)
 
 
+def test_service_rejects_stale_revision_without_replacing_active_workflow() -> None:
+    """古いrevisionの更新は保存も実行用キャッシュも上書きしないこと"""
+    store = MemoryStore()
+    service = _service(store)
+    created = service.create(flow_data("wf-1", service_ids=["original"]))
+    assert created["revision"] == 1
+
+    first = service.update(
+        "wf-1", flow_data("wf-1", service_ids=["first"]), expected_revision=1
+    )
+    assert first["revision"] == 2
+    with pytest.raises(StudioRevisionConflictError):
+        service.update(
+            "wf-1", flow_data("wf-1", service_ids=["stale"]), expected_revision=1
+        )
+
+    assert service.get("wf-1")["serviceIds"] == ["first"]
+    assert isinstance(_resolved(service, "first"), FlowWorkflow)
+    assert isinstance(_resolved(service, "stale"), FailingWorkflow)
+
+
 def test_service_update_unknown_id_is_not_found() -> None:
     """ないワークフローの更新は、見つからないエラーになること"""
     with pytest.raises(StudioNotFoundError):
@@ -407,7 +429,12 @@ def test_service_rejects_malformed_body_with_graph_error(body: Any) -> None:
 class _FailingWriteStore(MemoryStore):
     """2 回目の書き込みで失敗する保存場所（DB の障害の代わり）。"""
 
-    def write(self, graph_id: str, data: dict[str, Any]) -> None:
+    def write(
+        self,
+        graph_id: str,
+        data: dict[str, Any],
+        expected_revision: int | None = None,
+    ) -> int:
         """2 回目からは失敗する。
 
         Parameters
@@ -416,6 +443,13 @@ class _FailingWriteStore(MemoryStore):
             ワークフローの ID。
         data : dict[str, Any]
             定義。
+        expected_revision : int | None
+            更新時に一致を要求するrevision。
+
+        Returns
+        -------
+        int
+            保存後のrevision。
 
         Raises
         ------
@@ -424,7 +458,7 @@ class _FailingWriteStore(MemoryStore):
         """
         if self.history:
             raise RuntimeError("write failed")
-        super().write(graph_id, data)
+        return super().write(graph_id, data, expected_revision)
 
 
 def test_service_update_is_atomic_when_store_write_fails() -> None:

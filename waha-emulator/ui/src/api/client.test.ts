@@ -90,6 +90,18 @@ describe('失敗', () => {
     await expect(listWorkflows()).rejects.toThrow('HTTP 500');
   });
 
+  it('構造化された競合理由のcodeとmessageをApiErrorに保持する', async () => {
+    fetchMock.mockResolvedValue(respond(409, {
+      detail: { code: 'revision_conflict', message: '別の画面で更新されました' },
+    }));
+
+    await expect(getWorkflow('x')).rejects.toMatchObject({
+      status: 409,
+      code: 'revision_conflict',
+      message: '別の画面で更新されました',
+    });
+  });
+
   it('通信に失敗したら、接続できないことを伝える', async () => {
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
 

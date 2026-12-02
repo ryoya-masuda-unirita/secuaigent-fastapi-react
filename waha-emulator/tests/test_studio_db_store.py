@@ -22,6 +22,7 @@ from tests.studio_support import flow_data
 from waha_emulator.main import create_app
 from waha_emulator.workflows.db_store import (
     DbGraphStore,
+    RevisionConflictError,
     ServiceIdConflictError,
     StoreDataError,
 )
@@ -109,6 +110,34 @@ def test_update_increments_revision_and_replaces_service_ids(schema: str) -> Non
         "SELECT revision, action, definition->'serviceIds'"
         " FROM {schema}.workflow_history ORDER BY history_id",
     ) == [(1, "create", ["a"]), (2, "update", ["b"])]
+
+
+def test_update_with_stale_revision_changes_nothing(schema: str) -> None:
+    """条件付き更新は先行だけ成功し、古いrevisionでは定義・ID・履歴を変えないこと"""
+    store = DbGraphStore(DATABASE_URL, schema)
+    assert store.write("wf-1", flow_data("wf-1", service_ids=["a"])) == 1
+    assert (
+        store.write(
+            "wf-1", flow_data("wf-1", service_ids=["first"]), expected_revision=1
+        )
+        == 2
+    )
+
+    with pytest.raises(RevisionConflictError):
+        store.write(
+            "wf-1", flow_data("wf-1", service_ids=["stale"]), expected_revision=1
+        )
+
+    snapshot = store.load_one_with_revision("wf-1")
+    assert snapshot is not None
+    assert snapshot[0]["serviceIds"] == ["first"]
+    assert snapshot[1] == 2
+    assert _rows(schema, "SELECT service_id FROM {schema}.workflow_service_ids") == [
+        ("first",)
+    ]
+    assert _rows(
+        schema, "SELECT revision FROM {schema}.workflow_history ORDER BY history_id"
+    ) == [(1,), (2,)]
 
 
 def test_delete_keeps_history(schema: str) -> None:
