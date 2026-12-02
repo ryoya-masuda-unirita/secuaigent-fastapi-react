@@ -201,6 +201,25 @@ describe('App', () => {
     expect(screen.queryByLabelText('ワークフロー名')).not.toBeInTheDocument();
   });
 
+  it('削除処理中に別のワークフローを開いたら、遅い削除完了で新しい画面を閉じない', async () => {
+    const deleting = deferred<void>();
+    mocked.deleteWorkflow.mockReturnValue(deleting.promise);
+    mocked.getWorkflow.mockImplementation((id) =>
+      Promise.resolve(id === 'wf-1' ? structuredClone(SAVED) : structuredClone(OTHER)),
+    );
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<App />);
+    await openFirst();
+
+    await userEvent.click(screen.getByRole('button', { name: /^ワークフロー$/ }));
+    fireEvent.click(screen.getByRole('button', { name: '社内QAを削除' }));
+    fireEvent.click(screen.getByRole('button', { name: /^別\s*other/ }));
+    expect(await screen.findByLabelText('ワークフロー名')).toHaveValue('別');
+
+    await act(async () => deleting.resolve());
+    expect(screen.getByLabelText('ワークフロー名')).toHaveValue('別');
+  });
+
   it('破棄された取得処理のエラーは、現在のワークフローへ通知しない', async () => {
     const first = deferred<GraphData>();
     mocked.getWorkflow.mockImplementation((id) =>

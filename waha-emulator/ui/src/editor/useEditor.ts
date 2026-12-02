@@ -280,10 +280,10 @@ export function useEditor() {
 
   const remove = useCallback(
     async (id: string) => {
-      beginNavigation();
+      const generation = beginNavigation();
       try {
         await api.deleteWorkflow(id);
-        if (saved?.id === id) {
+        if (saved?.id === id && isCurrentNavigation(generation)) {
           close();
         }
         await refreshList();
@@ -292,7 +292,7 @@ export function useEditor() {
         fail(error);
       }
     },
-    [saved, beginNavigation, close, refreshList, notify, fail],
+    [saved, beginNavigation, close, refreshList, notify, fail, isCurrentNavigation],
   );
 
   const validate = useCallback(async () => {
