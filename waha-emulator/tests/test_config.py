@@ -7,6 +7,7 @@ from tests.conftest import make_settings
 from waha_emulator.config import (
     DEFAULT_UPLOAD_MAX_FILE_BYTES,
     DEFAULT_UPLOAD_MAX_SESSION_BYTES,
+    Settings,
 )
 from waha_emulator.main import create_app
 from waha_emulator.workflows.db_store import (
@@ -19,6 +20,22 @@ def test_authkey_is_required() -> None:
     """WAHA_AUTHKEY が空ならエラーにすること"""
     with pytest.raises(ValidationError):
         make_settings(WAHA_AUTHKEY="")
+
+
+def test_admin_auth_key_is_required_strong_and_hidden_from_repr() -> None:
+    """管理キーは必須かつ32文字以上で、reprに露出しないこと"""
+    with pytest.raises(ValidationError, match="WAHA_ADMIN_AUTH_KEY"):
+        Settings(_env_file=None, WAHA_AUTHKEY="waha-key")
+    with pytest.raises(ValidationError, match="WAHA_ADMIN_AUTH_KEY"):
+        make_settings(WAHA_ADMIN_AUTH_KEY="x" * 31)
+
+    secret = "s" * 32
+    settings = make_settings(WAHA_ADMIN_AUTH_KEY=secret)
+    assert settings.admin_auth_key == secret
+    assert secret not in repr(settings)
+
+    with pytest.raises(ValidationError, match="WAHA_AUTHKEY と別"):
+        make_settings(WAHA_AUTHKEY=secret, WAHA_ADMIN_AUTH_KEY=secret)
 
 
 def test_log_level_is_validated_and_normalized() -> None:

@@ -19,7 +19,7 @@
 使い方（エミュレーターを起動しておく）::
 
     cd waha-emulator
-    uv run python scripts/import_legacy_workflows.py ../onprem/config/workflows.json
+    WAHA_ADMIN_AUTH_KEY=... uv run python scripts/import_legacy_workflows.py ../onprem/config/workflows.json
     uv run python scripts/import_legacy_workflows.py ../onprem/config/workflows.json --dry-run
     uv run python scripts/import_legacy_workflows.py workflows.json --out ./converted
     uv run python scripts/import_legacy_workflows.py ../onprem/workflows/bedrock   # 版 3 の JSON の置き場
@@ -30,6 +30,7 @@
 import argparse
 import itertools
 import json
+import os
 import re
 import sys
 import urllib.error
@@ -42,6 +43,8 @@ from typing import Any
 FLOW_VERSION = 3
 DEFAULT_URL = "http://127.0.0.1:18091"
 WORKFLOWS_PATH = "/admin/workflows"
+ADMIN_AUTH_HEADER = "X-Waha-Admin-Key"
+ADMIN_AUTH_KEY_ENV = "WAHA_ADMIN_AUTH_KEY"
 REQUEST_TIMEOUT_SECONDS = 30
 # onprem の compose が、エミュレーターに secuaigent-onprem-db のパスワードを渡している名前
 DEFAULT_SECRET_ENV = {"VDB_PASSWORD": "SECUAIGENT_ONPREM_DB_PASSWORD"}
@@ -461,13 +464,21 @@ def post_workflow(base_url: str, workflow: Mapping[str, Any]) -> tuple[int, str]
 
     Raises
     ------
+    ValueError
+        `WAHA_ADMIN_AUTH_KEY` が未設定のとき。
     urllib.error.URLError
         エミュレーターにつながらないとき。
     """
+    admin_key = os.environ.get(ADMIN_AUTH_KEY_ENV)
+    if not admin_key:
+        raise ValueError(f"{ADMIN_AUTH_KEY_ENV} を設定してください")
     request = urllib.request.Request(
         base_url.rstrip("/") + WORKFLOWS_PATH,
         data=json.dumps(workflow, ensure_ascii=False).encode("utf-8"),
-        headers={"content-type": "application/json"},
+        headers={
+            "content-type": "application/json",
+            ADMIN_AUTH_HEADER: admin_key,
+        },
         method="POST",
     )
     try:
@@ -557,6 +568,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             continue
         try:
             status, body = post_workflow(args.url, workflow)
+        except ValueError as e:
+            print(f"error {e}")
+            return EXIT_FAILED
         except urllib.error.URLError as e:
             print(f"error エミュレーター（{args.url}）につながりません: {e.reason}")
             return EXIT_FAILED

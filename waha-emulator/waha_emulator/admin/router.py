@@ -1,7 +1,8 @@
 """ノードと線で組んだワークフローの管理用 API（画面 `ui/` が使う）。
 
-検証用の道具のため、認証は持たない。servicerun API（server-local が呼ぶ経路）とは別のパスに
-置く。ワークフローの保存先は DB だけ（`WAHA_STUDIO_DATABASE_URL`）。
+`main.py` で管理API専用の認証dependencyを適用する。servicerun API（server-local が
+呼ぶ経路）とはパスと認証キーを分ける。ワークフローの保存先は DB だけ
+（`WAHA_STUDIO_DATABASE_URL`）。
 
 | API | 画面 |
 |---|---|

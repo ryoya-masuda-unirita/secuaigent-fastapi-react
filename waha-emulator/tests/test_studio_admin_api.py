@@ -11,6 +11,7 @@ import pytest
 from generative_ai_adapter.vendor import RUNNABLE_PROVIDERS
 
 from tests.conftest import (
+    ADMIN_AUTH_HEADERS,
     API,
     ScriptedProvider,
     make_settings,
@@ -810,7 +811,9 @@ async def _admin_with_db(
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
-            transport=transport, base_url="http://waha.test"
+            transport=transport,
+            base_url="http://waha.test",
+            headers=ADMIN_AUTH_HEADERS,
         ) as client:
             yield client
 
@@ -1013,7 +1016,9 @@ async def _emulator_with_retrieval(
         async with app.router.lifespan_context(app):
             transport = httpx.ASGITransport(app=app)
             async with httpx.AsyncClient(
-                transport=transport, base_url="http://waha.test"
+                transport=transport,
+                base_url="http://waha.test",
+                headers=ADMIN_AUTH_HEADERS,
             ) as client:
                 yield client
     finally:

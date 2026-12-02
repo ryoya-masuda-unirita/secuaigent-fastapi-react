@@ -16,12 +16,13 @@ from dataclasses import replace
 from typing import Any
 
 from embedding_adapter.domain import VectorDBConfig
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from generative_ai_adapter.core_mappers import ChatRuntimeFactory
 from generative_ai_core.media import shutdown_tika
 from generative_ai_core.retrieval.runtime import CoreRetrievalRuntime
 
 from waha_emulator.admin import router as admin
+from waha_emulator.admin.auth import require_admin_auth
 from waha_emulator.config import Settings, get_settings
 from waha_emulator.errors import register_exception_handlers
 from waha_emulator.servicerun import router as servicerun
@@ -150,9 +151,10 @@ def create_app(
     app.state.execution_log = ExecutionLog()
     register_exception_handlers(app)
     app.include_router(servicerun.router)
-    app.include_router(admin.router)
-    app.include_router(admin.catalog_router)
-    app.include_router(admin.service_router)
+    admin_dependencies = [Depends(require_admin_auth)]
+    app.include_router(admin.router, dependencies=admin_dependencies)
+    app.include_router(admin.catalog_router, dependencies=admin_dependencies)
+    app.include_router(admin.service_router, dependencies=admin_dependencies)
     return app
 
 

@@ -3,7 +3,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from waha_emulator.workflows.db_store import (
@@ -31,6 +31,8 @@ class Settings(BaseSettings):
 
     # server-local の WAHA_AUTHKEY と同じ値を設定する。認証なしで動く事故を防ぐため必須
     authkey: str = Field(alias="WAHA_AUTHKEY", min_length=1)
+    # UIのリバースプロキシと管理スクリプトだけが使う。servicerunの鍵とは分ける
+    admin_auth_key: str = Field(alias="WAHA_ADMIN_AUTH_KEY", min_length=32, repr=False)
     # server-local の同期 API・学習は execute の後に回数制限付きで結果を待つため、
     # 既定はジョブの完了まで execute を返さない（docs/issue-274/02_基本設計.md）
     execute_wait_for_completion: bool = Field(
@@ -66,6 +68,15 @@ class Settings(BaseSettings):
         alias="WORKFLOW_DB_STATEMENT_TIMEOUT_MS",
         gt=0,
     )
+
+    @model_validator(mode="after")
+    def admin_key_must_be_distinct(self) -> "Settings":
+        """管理権限とservicerun権限の鍵を共用させない。"""
+        if self.admin_auth_key == self.authkey:
+            raise ValueError(
+                "WAHA_ADMIN_AUTH_KEY は WAHA_AUTHKEY と別の値にしてください"
+            )
+        return self
 
     @field_validator("source_allowed_dir", "studio_database_url", mode="before")
     @classmethod
@@ -150,7 +161,7 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    """環境変数・.env から設定を読む（必須値は WAHA_AUTHKEY）。
+    """環境変数・.env から設定を読む（認証キーは必須）。
 
     Returns
     -------

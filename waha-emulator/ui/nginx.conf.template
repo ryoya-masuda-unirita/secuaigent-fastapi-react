@@ -29,6 +29,8 @@ server {
         proxy_read_timeout 130s;
 
         set $upstream "${WAHA_UPSTREAM}";
+        # キーはnginxと上流の間だけで使い、ブラウザーのバンドルや応答には出さない
+        proxy_set_header X-Waha-Admin-Key "${WAHA_ADMIN_AUTH_KEY}";
         proxy_pass $upstream;
     }
 

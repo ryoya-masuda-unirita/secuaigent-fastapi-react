@@ -20,7 +20,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
-from tests.conftest import make_settings, running_emulator
+from tests.conftest import ADMIN_AUTH_HEADERS, make_settings, running_emulator
 from tests.studio_support import flow_data
 from waha_emulator.main import create_app
 from waha_emulator.workflows.db_store import (
@@ -346,7 +346,9 @@ async def test_create_app_uses_database_url_from_settings(schema: str) -> None:
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(
-            transport=transport, base_url="http://waha.test"
+            transport=transport,
+            base_url="http://waha.test",
+            headers=ADMIN_AUTH_HEADERS,
         ) as client:
             created = await client.post(ADMIN, json=flow_data("polish"))
 

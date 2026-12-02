@@ -22,7 +22,7 @@ Waha!（ユニリタの ETL 製品）の `servicerun` API を真似る、Python�
 cd onprem && docker compose up -d secuaigent-onprem-db && cd ..   # ホストから 127.0.0.1:15432
 cd waha-emulator
 uv sync
-WAHA_AUTHKEY=local-key \
+WAHA_AUTHKEY=local-key WAHA_ADMIN_AUTH_KEY=local-admin-key-change-this-123456 \
 WAHA_STUDIO_DATABASE_URL=postgresql://secuaigent_onprem:secuaigent_onprem_password@127.0.0.1:15432/secuaigent_onprem \
 SECUAIGENT_ONPREM_DB_PASSWORD=secuaigent_onprem_password VECTOR_DB_SCHEMA=vector \
   uv run python -m uvicorn waha_emulator.main:app_factory --factory --port 8091 --no-access-log
@@ -55,7 +55,7 @@ curl -s "$BASE/endsession?sessionid=$SID"                                   # �
 `onprem/` の compose で、server-local・エミュレーター・ベクトルDB をまとめて起動する。起動・停止、基本の質問の `curl`、認証キーの既定値は [onprem/README.md](../onprem/README.md) を参照。
 
 - 接続先（`WAHA_URL`）・認証キー・ストリームファイルの共有（named volume `stream-output`）は設定済み
-- 認証キーを変えるときは、`onprem/.env` の `SERVER_LOCAL_AUTH_KEY`・`WAHA_AUTHKEY` を変える
+- 管理API専用の `WAHA_ADMIN_AUTH_KEY` は `onprem/.env` で必須。servicerun用の `WAHA_AUTHKEY` とは別の32文字以上の値にする
 - エミュレーターだけを起動するなら、次のようにする。単体用の compose はない（#483 で廃止）
 
   ```bash
@@ -78,7 +78,7 @@ server-local の `WAHA_URL` をエミュレーターに向け、`WAHA_AUTHKEY` �
 mkdir -p secuaigent-server-local/data/stream-output
 cd waha-emulator
 uv sync
-WAHA_AUTHKEY=local-key STREAM_ALLOWED_DIR=../secuaigent-server-local/data/stream-output \
+WAHA_AUTHKEY=local-key WAHA_ADMIN_AUTH_KEY=local-admin-key-change-this-123456 STREAM_ALLOWED_DIR=../secuaigent-server-local/data/stream-output \
 WAHA_STUDIO_DATABASE_URL=postgresql://secuaigent_onprem:secuaigent_onprem_password@127.0.0.1:15432/secuaigent_onprem \
   uv run python -m uvicorn waha_emulator.main:app_factory --factory --port 8091 --no-access-log
 
@@ -95,13 +95,14 @@ uv run python -m uvicorn app.main:app_factory --factory --port 8090
 ```bash
 # エミュレーター（「まず動かす」と同じ。WAHA_STUDIO_DATABASE_URL は必須）
 cd waha-emulator
+export WAHA_ADMIN_AUTH_KEY=local-admin-key-change-this-123456
 WAHA_AUTHKEY=local-key WAHA_STUDIO_DATABASE_URL=postgresql://secuaigent_onprem:secuaigent_onprem_password@127.0.0.1:15432/secuaigent_onprem \
   uv run python -m uvicorn waha_emulator.main:app_factory --factory --port 8091
 
 # 画面（別のターミナル）
 cd waha-emulator/ui
 npm install
-npm run dev        # http://127.0.0.1:5174
+WAHA_ADMIN_AUTH_KEY=local-admin-key-change-this-123456 npm run dev  # http://127.0.0.1:5174
 ```
 
 使い方、API だけで保存する方法は、リファレンスの「ワークフローエディター（画面）」「ノードと線で組んだワークフロー（管理用 API）」を参照。
@@ -113,7 +114,7 @@ npm run dev        # http://127.0.0.1:5174
 ```bash
 cd waha-emulator
 uv run python scripts/import_legacy_workflows.py ../onprem/config/workflows.json --dry-run   # 何が入るかを見る
-uv run python scripts/import_legacy_workflows.py ../onprem/config/workflows.json              # 保存する（既定 http://127.0.0.1:18091）
+WAHA_ADMIN_AUTH_KEY=... uv run python scripts/import_legacy_workflows.py ../onprem/config/workflows.json  # 保存する
 ```
 
 | 設定ファイル | 版 3 のワークフロー |
@@ -191,7 +192,8 @@ uv run python scripts/import_legacy_workflows.py ../onprem/config/workflows.json
 | `GET /admin/executions` | server-local から呼ばれた最近の実行（新しい順に 100 件まで。`at`・`serviceId`・`kind`（`chat`・`learn`・`sync`・`delete`）・`source`・`pattern`・`workflowId`・`workflowName`・`error`）。メモリに持つため、再起動で消える |
 
 ```bash
-curl -s 'http://127.0.0.1:18091/admin/service-ids/resolve?serviceId=my-chat'
+curl -s -H "X-Waha-Admin-Key: $WAHA_ADMIN_AUTH_KEY" \
+  'http://127.0.0.1:18091/admin/service-ids/resolve?serviceId=my-chat'
 ```
 
 ### ノードと線で組んだワークフロー（管理用 API）
@@ -199,7 +201,7 @@ curl -s 'http://127.0.0.1:18091/admin/service-ids/resolve?serviceId=my-chat'
 ノードと線で組んだワークフローを、管理用 API（`/admin/workflows`）で作成・更新・削除できる（Issue #520）。保存したワークフローは、再起動なしで、そのサービス ID の execute で動く。
 
 - 保存先はオンプレの DB だけ（`WAHA_STUDIO_DATABASE_URL`・`WAHA_STUDIO_DB_SCHEMA` のスキーマ。既定 `waha`。#644・#652）。表（ワークフロー・サービス ID の一意制約・変更履歴）は起動時になければ作る。表の構成と DB クライアントでの確認は [onprem/README.md](../onprem/README.md#ワークフローの保存先db)
-- 認証はない（検証用の道具）
+- 全エンドポイントで `X-Waha-Admin-Key` と `WAHA_ADMIN_AUTH_KEY` を照合する。UIはnginxまたはViteプロキシがヘッダーを付与する
 - 秘密のプロパティ（名前が `API_KEY`・`PASSWORD`・`SECRET`・`TOKEN` で終わる）に平文を書くと 400。`${環境変数}` の参照だけを書く（`VENDOR` が `Echo` のノードの `API_KEY` はダミーのため平文でよい）
 - サービス ID は、ワークフローどうしで重ねられない（409）
 
@@ -401,6 +403,7 @@ Docker では、公開ポート・認証キー・ストリームファイルの�
 | 環境変数 | 既定値 | 説明 |
 |---|---|---|
 | `WAHA_AUTHKEY` | なし（必須） | `startsession` の `authkey` と照合する。server-local の `WAHA_AUTHKEY` と同じ値にする |
+| `WAHA_ADMIN_AUTH_KEY` | なし（必須、32文字以上） | `/admin` 専用の鍵。`WAHA_AUTHKEY` とは別のランダム値を設定し、UIのnginx/Viteと管理スクリプトに同じ値を渡す |
 | `EXECUTE_WAIT_FOR_COMPLETION` | `true` | `true`: execute はジョブの完了まで応答しない。`false`: すぐ応答する。server-local の同期 API・学習は execute の後に「間隔 × 回数」（既定 2 秒 × 10 回）しか結果を待たないため、`false` で LLM が遅いと失敗する |
 | `SOURCE_ALLOWED_DIR` | 未設定（`onprem/` の compose では、`/mnt/file-server`（サンプル文書）に設定済み） | 埋め込みの学習で `file` スロットが空のとき、`filepath` で渡されたパスを読んでよいディレクトリ。未設定だと `filepath` による学習は失敗にする（任意のファイルを読ませないため） |
 | `STREAM_ALLOWED_DIR` | 未設定（Docker では `/app/data/stream-output`） | 設定すると `streamfilepath` をこのディレクトリの中だけに制限する。未設定だと、セッションを開ければ（authkey を知っていれば）任意の既存ファイルに追記できるため、ホストで動かすときも設定する |
