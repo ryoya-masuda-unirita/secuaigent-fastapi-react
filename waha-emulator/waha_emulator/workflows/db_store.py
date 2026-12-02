@@ -27,7 +27,12 @@ logger = logging.getLogger(__name__)
 FIRST_REVISION = 1
 # DB が応答しないとき、保存の API（と、同じロックを待つ処理）が長く止まらないように
 CONNECT_TIMEOUT_SECONDS = 5
+DEFAULT_LOCK_TIMEOUT_MS = 5_000
+DEFAULT_STATEMENT_TIMEOUT_MS = 30_000
 WORKFLOWS_PRIMARY_KEY = "workflows_pkey"
+STORE_TIMEOUT_MESSAGE = (
+    "ワークフローDBの操作がタイムアウトしました。しばらく待ってから再実行してください"
+)
 
 # {schema} は sql.Identifier で埋める（スキーマ名は設定の検証も通している）
 _DDL = (
@@ -167,6 +172,10 @@ class RevisionConflictError(ValueError):
     """期待revisionと保存済みrevisionが一致せず、更新できなかった。"""
 
 
+class StoreTimeoutError(TimeoutError):
+    """ワークフローDBのロック待ちまたはSQL実行が設定時間を超えた。"""
+
+
 def _service_ids(data: dict[str, Any]) -> list[str]:
     """定義からサービス ID を取り出す（定義は検証済み）。
 
@@ -186,7 +195,14 @@ def _service_ids(data: dict[str, Any]) -> list[str]:
 class DbGraphStore:
     """PostgreSQL のスキーマの表に、ワークフローを読み書きする。"""
 
-    def __init__(self, database_url: str, schema: str) -> None:
+    def __init__(
+        self,
+        database_url: str,
+        schema: str,
+        *,
+        lock_timeout_ms: int = DEFAULT_LOCK_TIMEOUT_MS,
+        statement_timeout_ms: int = DEFAULT_STATEMENT_TIMEOUT_MS,
+    ) -> None:
         """接続先とスキーマを受け取り、表がなければ作る。
 
         Parameters
@@ -195,15 +211,25 @@ class DbGraphStore:
             接続先（`postgresql://user:pass@host:port/db`）。ログには出さない。
         schema : str
             表を置くスキーマ（設定で検証済み）。
+        lock_timeout_ms : int
+            PostgreSQLのロック待ち上限（ミリ秒）。
+        statement_timeout_ms : int
+            PostgreSQLのSQL実行上限（ミリ秒）。
 
         Raises
         ------
         psycopg.Error
             DB につながらない・表を作れないとき（保存できないまま動かさない）。
         """
+        if lock_timeout_ms <= 0 or statement_timeout_ms <= 0:
+            raise ValueError("DBタイムアウトは正のミリ秒で指定してください")
         self._database_url = database_url
         self._schema_name = schema
         self._schema = sql.Identifier(schema)
+        self._connection_options = (
+            f"-c lock_timeout={lock_timeout_ms}ms "
+            f"-c statement_timeout={statement_timeout_ms}ms"
+        )
         self.ensure_schema()
 
     def __repr__(self) -> str:
@@ -225,10 +251,20 @@ class DbGraphStore:
         psycopg.Connection[Any]
             接続。
         """
-        with psycopg.connect(
-            self._database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS
-        ) as conn:
-            yield conn
+        try:
+            with psycopg.connect(
+                self._database_url,
+                connect_timeout=CONNECT_TIMEOUT_SECONDS,
+                options=self._connection_options,
+            ) as conn:
+                yield conn
+        except (psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled) as e:
+            logger.warning(
+                "Workflow DB operation timed out: schema=%s, sqlstate=%s",
+                self._schema_name,
+                e.sqlstate,
+            )
+            raise StoreTimeoutError(STORE_TIMEOUT_MESSAGE) from e
 
     def _query(self, template: str) -> sql.Composed:
         """スキーマ名を埋めた SQL を作る。

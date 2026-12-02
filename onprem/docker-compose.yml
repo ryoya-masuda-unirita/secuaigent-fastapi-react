@@ -48,6 +48,8 @@ services:
       # ワークフロー（画面で組むもの）の保存先は、オンプレの DB の waha スキーマだけ（#644・#652）
       WAHA_STUDIO_DATABASE_URL: ${WAHA_STUDIO_DATABASE_URL:-postgresql://secuaigent_onprem:secuaigent_onprem_password@secuaigent-onprem-db:5432/secuaigent_onprem}
       WAHA_STUDIO_DB_SCHEMA: ${WAHA_STUDIO_DB_SCHEMA:-waha}
+      WORKFLOW_DB_LOCK_TIMEOUT_MS: ${WORKFLOW_DB_LOCK_TIMEOUT_MS:-5000}
+      WORKFLOW_DB_STATEMENT_TIMEOUT_MS: ${WORKFLOW_DB_STATEMENT_TIMEOUT_MS:-30000}
       # 画面の検索ノードの VDB_PASSWORD に ${SECUAIGENT_ONPREM_DB_PASSWORD} と書くための値（DB 保存では平文を書けない）
       SECUAIGENT_ONPREM_DB_PASSWORD: ${SECUAIGENT_ONPREM_DB_PASSWORD:-secuaigent_onprem_password}
       # アダプタがベクトルのテーブルを置くスキーマ（オンプレの DB の vector スキーマ。#645）

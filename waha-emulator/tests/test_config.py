@@ -9,6 +9,10 @@ from waha_emulator.config import (
     DEFAULT_UPLOAD_MAX_SESSION_BYTES,
 )
 from waha_emulator.main import create_app
+from waha_emulator.workflows.db_store import (
+    DEFAULT_LOCK_TIMEOUT_MS,
+    DEFAULT_STATEMENT_TIMEOUT_MS,
+)
 
 
 def test_authkey_is_required() -> None:
@@ -71,3 +75,15 @@ def test_upload_limits_have_safe_defaults_and_must_be_positive() -> None:
         make_settings(UPLOAD_MAX_FILE_BYTES=0)
     with pytest.raises(ValidationError, match="UPLOAD_MAX_SESSION_BYTES"):
         make_settings(UPLOAD_MAX_SESSION_BYTES=-1)
+
+
+def test_workflow_db_timeouts_have_defaults_and_must_be_positive() -> None:
+    """DBタイムアウトは安全な既定値を持ち、0以下を拒否すること"""
+    settings = make_settings()
+    assert settings.workflow_db_lock_timeout_ms == DEFAULT_LOCK_TIMEOUT_MS
+    assert settings.workflow_db_statement_timeout_ms == DEFAULT_STATEMENT_TIMEOUT_MS
+
+    with pytest.raises(ValidationError, match="WORKFLOW_DB_LOCK_TIMEOUT_MS"):
+        make_settings(WORKFLOW_DB_LOCK_TIMEOUT_MS=0)
+    with pytest.raises(ValidationError, match="WORKFLOW_DB_STATEMENT_TIMEOUT_MS"):
+        make_settings(WORKFLOW_DB_STATEMENT_TIMEOUT_MS=-1)

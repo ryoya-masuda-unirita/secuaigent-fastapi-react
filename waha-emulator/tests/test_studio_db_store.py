@@ -8,6 +8,7 @@
 """
 
 import os
+import time
 import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -23,10 +24,12 @@ from tests.conftest import make_settings, running_emulator
 from tests.studio_support import flow_data
 from waha_emulator.main import create_app
 from waha_emulator.workflows.db_store import (
+    STORE_TIMEOUT_MESSAGE,
     DbGraphStore,
     RevisionConflictError,
     ServiceIdConflictError,
     StoreDataError,
+    StoreTimeoutError,
 )
 
 DATABASE_URL = os.environ.get("WAHA_STUDIO_TEST_DATABASE_URL", "")
@@ -221,6 +224,89 @@ def test_repr_does_not_show_database_url(schema: str) -> None:
     store = DbGraphStore(DATABASE_URL, schema)
 
     assert DATABASE_URL not in repr(store)
+
+
+def test_connection_sets_lock_and_statement_timeouts(schema: str) -> None:
+    """各接続に設定したロック待ち・SQL実行タイムアウトが適用されること"""
+    store = DbGraphStore(
+        DATABASE_URL, schema, lock_timeout_ms=123, statement_timeout_ms=456
+    )
+
+    with store._connect() as conn:
+        settings = conn.execute(
+            "SELECT current_setting('lock_timeout'),"
+            " current_setting('statement_timeout')"
+        ).fetchone()
+
+    assert settings == ("123ms", "456ms")
+
+
+def test_row_lock_timeout_rolls_back_and_store_can_be_reused(schema: str) -> None:
+    """別接続の行ロックを短時間で打ち切り、解放後は同じStoreで更新できること"""
+    store = DbGraphStore(
+        DATABASE_URL, schema, lock_timeout_ms=100, statement_timeout_ms=2_000
+    )
+    store.create("wf-1", flow_data("wf-1", service_ids=["before"]))
+
+    with psycopg.connect(DATABASE_URL) as blocker:
+        blocker.execute(
+            sql.SQL("SELECT id FROM {}.workflows WHERE id = %s FOR UPDATE").format(
+                sql.Identifier(schema)
+            ),
+            ("wf-1",),
+        )
+        started = time.monotonic()
+        with pytest.raises(StoreTimeoutError, match="タイムアウト"):
+            store.update("wf-1", flow_data("wf-1", service_ids=["blocked"]), 1)
+        elapsed = time.monotonic() - started
+        assert elapsed < 1.0
+
+    assert store.update("wf-1", flow_data("wf-1", service_ids=["after"]), 1) == 2
+    updated = store.load_one("wf-1")
+    assert updated is not None
+    assert updated["serviceIds"] == ["after"]
+
+
+async def test_admin_api_returns_safe_503_for_row_lock_timeout(schema: str) -> None:
+    """DBロック待ち超過は秘密を含まない503となり、ロック解放後に更新できること"""
+    store = DbGraphStore(
+        DATABASE_URL, schema, lock_timeout_ms=100, statement_timeout_ms=2_000
+    )
+    store.create("wf-1", flow_data("wf-1"))
+    settings = make_settings(
+        WAHA_STUDIO_DATABASE_URL=DATABASE_URL,
+        WAHA_STUDIO_DB_SCHEMA=schema,
+        WORKFLOW_DB_LOCK_TIMEOUT_MS=100,
+        WORKFLOW_DB_STATEMENT_TIMEOUT_MS=2_000,
+    )
+
+    async with running_emulator(settings, store=store) as (_, client):
+        current = await client.get(f"{ADMIN}/wf-1")
+        revision = current.json()["revision"]
+        with psycopg.connect(DATABASE_URL) as blocker:
+            blocker.execute(
+                sql.SQL("SELECT id FROM {}.workflows WHERE id = %s FOR UPDATE").format(
+                    sql.Identifier(schema)
+                ),
+                ("wf-1",),
+            )
+            response = await client.put(
+                f"{ADMIN}/wf-1",
+                json={
+                    **flow_data("wf-1", service_ids=["blocked"]),
+                    "revision": revision,
+                },
+            )
+        assert response.status_code == 503
+        assert response.json() == {"detail": STORE_TIMEOUT_MESSAGE}
+        assert DATABASE_URL not in response.text
+
+        recovered = await client.put(
+            f"{ADMIN}/wf-1",
+            json={**flow_data("wf-1", service_ids=["after"]), "revision": revision},
+        )
+    assert recovered.status_code == 200
+    assert recovered.json()["serviceIds"] == ["after"]
 
 
 async def test_admin_api_saves_to_db_and_survives_restart(schema: str) -> None:
